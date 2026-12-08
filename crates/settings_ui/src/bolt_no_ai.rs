@@ -64,3 +64,36 @@ pub fn render_ollama_model_picker(
 ) -> AnyElement {
     gpui::Empty.into_any_element()
 }
+
+/// Stand-ins for the `agent` crate's remote global skill functions. Bolt has no remote development, so global
+/// skills are always local and the remote branches never run.
+pub(crate) mod agent {
+    use std::path::{Path, PathBuf};
+
+    use anyhow::{Result, anyhow};
+    use gpui::{App, Entity, Task};
+    use project::Project;
+
+    pub(crate) fn global_skills_are_remote(_: &Project) -> bool {
+        false
+    }
+
+    pub(crate) fn create_remote_global_skill(
+        _: &Entity<Project>,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: bool,
+        _: &App,
+    ) -> Task<Result<PathBuf>> {
+        Task::ready(Err(anyhow!("remote skills need the `ai` feature")))
+    }
+
+    pub(crate) fn trash_remote_global_skill(
+        _: &Entity<Project>,
+        _: &Path,
+        _: &App,
+    ) -> Task<Result<()>> {
+        Task::ready(Err(anyhow!("remote skills need the `ai` feature")))
+    }
+}

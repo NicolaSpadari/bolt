@@ -1438,7 +1438,11 @@ impl ScmPanel {
                         .color(Color::Muted),
                 );
                 match style {
-                    SuccessStyle::PushPrLink { label, url } => {
+                    SuccessStyle::CreatePullRequest {
+                        label,
+                        fallback_url: url,
+                    }
+                    | SuccessStyle::OpenPullRequest { label, url } => {
                         this.action(label, move |_, cx| cx.open_url(&url))
                     }
                     SuccessStyle::Toast | SuccessStyle::ToastWithLog { .. } => this,

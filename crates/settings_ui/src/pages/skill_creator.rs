@@ -27,6 +27,9 @@ use util::rel_path::RelPath;
 
 use super::skills_setup::{SkillLocation, remote_global_skills_project};
 use crate::{SettingsUiFile, SettingsWindow, all_projects};
+// BOLT: stand-ins for the `agent` crate when the `ai` feature is off.
+#[cfg(not(feature = "ai"))]
+use crate::bolt_no_ai::agent;
 
 actions!(
     skill_creator,

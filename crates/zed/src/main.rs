@@ -33,7 +33,7 @@ use fs::{Fs, RealFs};
 use futures::{
     FutureExt, StreamExt,
     channel::{mpsc, oneshot},
-    future::{self, FusedFuture},
+    future::FusedFuture,
 };
 use git::GitHostingProviderRegistry;
 use git_ui::clone::clone_and_open;

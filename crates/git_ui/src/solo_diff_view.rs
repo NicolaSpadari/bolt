@@ -105,7 +105,9 @@ impl SoloDiffView {
             workspace_entity.update(cx, |workspace, cx| {
                 workspace.activate_item(&existing, true, true, window, cx);
                 if !allow_preview && let Some(pane) = workspace.pane_for(&existing) {
-                    pane.update(cx, |pane, _| pane.unpreview_item_if_preview(existing.item_id()));
+                    pane.update(cx, |pane, _| {
+                        pane.unpreview_item_if_preview(existing.item_id())
+                    });
                 }
             });
             existing.focus_handle(cx).focus(window, cx);
@@ -190,7 +192,13 @@ impl SoloDiffView {
                         cx,
                     );
                 } else {
-                    workspace.add_item_to_active_pane(Box::new(view.clone()), None, true, window, cx);
+                    workspace.add_item_to_active_pane(
+                        Box::new(view.clone()),
+                        None,
+                        true,
+                        window,
+                        cx,
+                    );
                 }
                 view
             })

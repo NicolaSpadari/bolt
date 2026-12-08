@@ -44,7 +44,8 @@ impl TitleBar {
                     };
 
                 if let Some(repo_name) = display_name.and_then(|n| n.to_str()) {
-                    let visible_worktrees_in_repo = self.visible_worktrees_in_repository(repo, path_style, cx);
+                    let visible_worktrees_in_repo =
+                        self.visible_worktrees_in_repository(repo, path_style, cx);
                     let name = if visible_worktrees_in_repo == 1 {
                         if let Ok(relative) =
                             worktree_abs_path.strip_prefix(&*repo.work_directory_abs_path)

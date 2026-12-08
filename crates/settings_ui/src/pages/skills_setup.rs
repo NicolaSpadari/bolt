@@ -12,6 +12,9 @@ use util::ResultExt as _;
 use util::paths::PathExt as _;
 
 use crate::pages::SkillCreatorOpenMode;
+// BOLT: stand-ins for the `agent` crate when the `ai` feature is off.
+#[cfg(not(feature = "ai"))]
+use crate::bolt_no_ai::agent;
 use crate::{SettingsUiFile, SettingsWindow};
 
 /// The project of the window the settings were opened from, if its global

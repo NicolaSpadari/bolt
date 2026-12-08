@@ -473,3 +473,15 @@ Bolt-only files: `assets/themes/one_dark_pro_cursor/`, `assets/icons/bundled_ico
   header "+") asks "Are you sure you want to stage … with merge conflicts?" when a both-modified / both-added file still
   has markers (`^<{7}\s|^={7}$|^>{7}\s`) or the conflict is AU/UA/DD; deleted-by-one-side conflicts stage as before.
   More menu "Stage All Changes" now stages only the Changes group (VS Code `git.stageAll`), not conflicts.
+- 2026-12-08: upstream sync, Zed v1.29.3 → v1.31.0, on `sync/v1.31.0` (rollback tag `bolt-pre-v1.31.0`). Conflicts:
+  `onboarding.rs` (upstream pinned header: Bolt logo / "Welcome to Bolt" re-applied), `project_panel.rs` (upstream hides
+  the chevron of empty dirs, kept with Bolt's nesting-parent chevron), `title_bar.rs` (new `title_bar.show` setting: the
+  title bar is created/cleared by `apply_title_bar_visibility`; the status-bar project item reuses the visible TitleBar
+  or owns one, so it survives a hidden title bar), `workspace.rs` (`StatusBar::new` signature, left dock buttons stay in
+  the activity bar), `zed/Cargo.toml` (version, `authors` removed upstream), `zed/src/main.rs` (imports). API drift:
+  `Branch::tracking_status()` removed (git_ui branch picker, bolt_scm merge picker read `upstream.tracking.status()`),
+  `SuccessStyle::PushPrLink` → `CreatePullRequest` / `OpenPullRequest` (bolt_scm toast opens the remote's link as
+  before), `agent::{global_skills_are_remote, create_remote_global_skill, trash_remote_global_skill}` used by settings_ui
+  skill pages → stand-ins in `bolt_no_ai.rs`, zed tests need `futures::FutureExt` without `ai`. Environment: Xcode now
+  ships the Metal toolchain separately (`xcodebuild -downloadComponent MetalToolchain`, needed by `gpui_apple`'s shader
+  build).

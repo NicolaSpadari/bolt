@@ -258,16 +258,20 @@ impl PickerDelegate for MergePickerDelegate {
                                 ))
                                 // "n↓ m↑" against the upstream before the date, like VS Code's `BranchItem.description`, zeros hidden.
                                 .when_some(
-                                    branch.tracking_status().and_then(|status| {
-                                        let mut parts = Vec::new();
-                                        if status.behind > 0 {
-                                            parts.push(format!("{}↓", status.behind));
-                                        }
-                                        if status.ahead > 0 {
-                                            parts.push(format!("{}↑", status.ahead));
-                                        }
-                                        (!parts.is_empty()).then(|| parts.join(" "))
-                                    }),
+                                    branch
+                                        .upstream
+                                        .as_ref()
+                                        .and_then(|upstream| upstream.tracking.status())
+                                        .and_then(|status| {
+                                            let mut parts = Vec::new();
+                                            if status.behind > 0 {
+                                                parts.push(format!("{}↓", status.behind));
+                                            }
+                                            if status.ahead > 0 {
+                                                parts.push(format!("{}↑", status.ahead));
+                                            }
+                                            (!parts.is_empty()).then(|| parts.join(" "))
+                                        }),
                                     |this, label| {
                                         this.child(
                                             Label::new(label)

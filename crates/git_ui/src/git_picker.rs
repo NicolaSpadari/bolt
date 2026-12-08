@@ -196,70 +196,76 @@ impl GitPicker {
         let stash_focus_handle = focus_handle;
 
         // BOLT: `justify_between` + the "Create From…" button (VS Code's "Create Branch From…").
-        h_flex().p_2().pb_0p5().w_full().justify_between().child(
-            ToggleButtonGroup::single_row(
-                "git-picker-tabs",
-                [
-                    ToggleButtonSimple::new(
-                        GitPickerTab::Branches.to_string(),
-                        cx.listener(|this, _, window, cx| {
-                            this.tab = GitPickerTab::Branches;
-                            this.ensure_active_picker(window, cx);
-                            this.focus_active_picker(window, cx);
-                            cx.notify();
-                        }),
-                    )
-                    .tooltip(move |_, cx| {
-                        Tooltip::for_action_in(
-                            "Toggle Branch Picker",
-                            &ActivateBranchesTab,
-                            &branches_focus_handle,
-                            cx,
+        h_flex()
+            .p_2()
+            .pb_0p5()
+            .w_full()
+            .justify_between()
+            .child(
+                ToggleButtonGroup::single_row(
+                    "git-picker-tabs",
+                    [
+                        ToggleButtonSimple::new(
+                            GitPickerTab::Branches.to_string(),
+                            cx.listener(|this, _, window, cx| {
+                                this.tab = GitPickerTab::Branches;
+                                this.ensure_active_picker(window, cx);
+                                this.focus_active_picker(window, cx);
+                                cx.notify();
+                            }),
                         )
-                    }),
-                    ToggleButtonSimple::new(
-                        GitPickerTab::Stashes.to_string(),
-                        cx.listener(|this, _, window, cx| {
-                            this.tab = GitPickerTab::Stashes;
-                            this.ensure_active_picker(window, cx);
-                            this.focus_active_picker(window, cx);
-                            cx.notify();
+                        .tooltip(move |_, cx| {
+                            Tooltip::for_action_in(
+                                "Toggle Branch Picker",
+                                &ActivateBranchesTab,
+                                &branches_focus_handle,
+                                cx,
+                            )
                         }),
-                    )
-                    .tooltip(move |_, cx| {
-                        Tooltip::for_action_in(
-                            "Toggle Stash Picker",
-                            &ActivateStashTab,
-                            &stash_focus_handle,
-                            cx,
+                        ToggleButtonSimple::new(
+                            GitPickerTab::Stashes.to_string(),
+                            cx.listener(|this, _, window, cx| {
+                                this.tab = GitPickerTab::Stashes;
+                                this.ensure_active_picker(window, cx);
+                                this.focus_active_picker(window, cx);
+                                cx.notify();
+                            }),
                         )
-                    }),
-                ],
+                        .tooltip(move |_, cx| {
+                            Tooltip::for_action_in(
+                                "Toggle Stash Picker",
+                                &ActivateStashTab,
+                                &stash_focus_handle,
+                                cx,
+                            )
+                        }),
+                    ],
+                )
+                .label_size(LabelSize::Default)
+                .style(ToggleButtonGroupStyle::Outlined)
+                .auto_width()
+                .selected_index(match self.tab {
+                    GitPickerTab::Branches => 0,
+                    GitPickerTab::Stashes => 1,
+                }),
             )
-            .label_size(LabelSize::Default)
-            .style(ToggleButtonGroupStyle::Outlined)
-            .auto_width()
-            .selected_index(match self.tab {
-                GitPickerTab::Branches => 0,
-                GitPickerTab::Stashes => 1,
-            }),
-        )
-        // BOLT: handled by bolt_scm, which depends on git_ui, so the action is built by name.
-        .when(self.tab == GitPickerTab::Branches, |this| {
-            this.child(
-                Button::new("bolt-create-branch-from", "Create From…")
-                    .label_size(LabelSize::Small)
-                    .tooltip(Tooltip::text("Create Branch From…"))
-                    .on_click(cx.listener(|_, _, window, cx| {
-                        if let Some(action) =
-                            cx.build_action("bolt_scm::CreateBranchFrom", None).log_err()
-                        {
-                            window.dispatch_action(action, cx);
-                        }
-                        cx.emit(DismissEvent);
-                    })),
-            )
-        })
+            // BOLT: handled by bolt_scm, which depends on git_ui, so the action is built by name.
+            .when(self.tab == GitPickerTab::Branches, |this| {
+                this.child(
+                    Button::new("bolt-create-branch-from", "Create From…")
+                        .label_size(LabelSize::Small)
+                        .tooltip(Tooltip::text("Create Branch From…"))
+                        .on_click(cx.listener(|_, _, window, cx| {
+                            if let Some(action) = cx
+                                .build_action("bolt_scm::CreateBranchFrom", None)
+                                .log_err()
+                            {
+                                window.dispatch_action(action, cx);
+                            }
+                            cx.emit(DismissEvent);
+                        })),
+                )
+            })
     }
 
     fn render_active_picker(

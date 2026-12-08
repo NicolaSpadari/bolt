@@ -2983,6 +2983,9 @@ mod tests {
     };
     use extension::ExtensionHostProxy;
     use fs::FakeFs;
+    // BOLT: the module-level import exists only with `ai`; the startup tests poll tasks with it.
+    #[cfg(not(feature = "ai"))]
+    use futures::FutureExt as _;
     use gpui::{
         Action, AnyWindowHandle, App, AssetSource, BorrowAppContext, Modifiers, OwnedMenuItem,
         TestAppContext, UpdateGlobal, VisualTestContext, WindowHandle, actions, point, px,
