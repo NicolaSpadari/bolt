@@ -238,6 +238,20 @@ impl<const COLS: usize> Section<COLS> {
                     .filter_map(|(index, entry)| entry.render(index_offset + index, focus)),
             )
     }
+
+    // BOLT: `render` without the entry titled `skipped`.
+    fn bolt_render_without(self, skipped: &str, focus: &FocusHandle) -> impl IntoElement {
+        v_flex()
+            .min_w_full()
+            .child(SectionHeader::new(self.title))
+            .children(
+                self.entries
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, entry)| entry.title != skipped)
+                    .filter_map(|(index, entry)| entry.render(index, focus)),
+            )
+    }
 }
 
 pub struct WelcomePage {
@@ -439,6 +453,17 @@ impl Render for WelcomePage {
             })
             .collect::<Vec<_>>();
 
+        // BOLT: in the empty editor area of an open project the page only offers Get Started without Clone
+        // Repository: a click on a recent project replaced the open one without asking.
+        let bolt_project_open = self.workspace.upgrade().is_some_and(|workspace| {
+            workspace
+                .read(cx)
+                .project()
+                .read(cx)
+                .visible_worktrees(cx)
+                .next()
+                .is_some()
+        });
         let showing_recent_projects =
             self.fallback_to_recent_projects && !recent_projects.is_empty();
         let second_section = if showing_recent_projects {
@@ -491,8 +516,18 @@ impl Render for WelcomePage {
                                 ),
                             ),
                     )
-                    .child(first_section.render(Default::default(), &self.focus_handle))
-                    .child(second_section)
+                    .map(|this| {
+                        // BOLT
+                        if bolt_project_open {
+                            this.child(
+                                first_section
+                                    .bolt_render_without("Clone Repository", &self.focus_handle),
+                            )
+                        } else {
+                            this.child(first_section.render(Default::default(), &self.focus_handle))
+                                .child(second_section)
+                        }
+                    })
                     .when(ai_enabled && !showing_recent_projects, |this| {
                         let agent_tab_index = next_tab_index;
                         next_tab_index += 1;

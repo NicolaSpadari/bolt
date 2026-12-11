@@ -285,6 +285,7 @@ Every edit is marked `// BOLT:` (`git grep -n "BOLT:"`). Pure additions (new fil
 | `crates/workspace/src/dock.rs` | `PanelButtons::vertical()` (column, Medium icons, Large buttons, menu to the right) | activity bar |
 | `crates/workspace/src/pane.rs` (welcome) | welcome page also shown with worktrees (`should_display_welcome_page` only) | empty editor area like VS Code |
 | `crates/workspace/src/workspace.rs` (welcome) | `add_pane` sets `set_should_display_welcome_page(true)` | welcome page in restored / split empty panes |
+| `crates/workspace/src/welcome.rs` (open project) | with a visible worktree only Get Started is shown, without Clone Repository (`bolt_render_without`); no Recent Projects / Configure | a click on a recent project replaced the open one without asking |
 | `crates/workspace/src/workspace.rs` | `activity_bar` field, `render_activity_bar` before the left dock (4 layouts), left dock buttons out of status bar, drag resize minus `BOLT_ACTIVITY_BAR_WIDTH` | VS Code-style activity bar |
 | `crates/title_bar/src/title_bar.rs` | `mod bolt_project_status`, status item registration in `init`, project items hidden in title bar | project name + branch in status bar |
 | `crates/workspace/src/dock.rs` (width) | left dock: `should_resize_all_panels` always true; on panel switch the new panel takes the current width | one shared, resizable sidebar width |
