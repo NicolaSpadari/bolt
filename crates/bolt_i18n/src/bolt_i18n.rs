@@ -626,7 +626,7 @@ fn interpolate(message: &str, interpolation: &Interpolation) -> String {
     let message = PLACEHOLDER.replace_all(&message, |captures: &regex::Captures| {
         let whole = captures.get(0).map_or("", |whole| whole.as_str());
         match captures.get(1).and_then(|name| expression(name.as_str())) {
-            Some(expression) => format!("{{{expression}}}"),
+            Some(expression) => placeholder_text(expression),
             None => whole.to_string(),
         }
     });
@@ -637,11 +637,23 @@ fn interpolate(message: &str, interpolation: &Interpolation) -> String {
         .replace_all(&message, |captures: &regex::Captures| {
             let whole = captures.get(0).map_or("", |whole| whole.as_str());
             match captures.get(1).and_then(|name| expression(name.as_str())) {
-                Some(expression) => format!("{{{expression}}}"),
+                Some(expression) => placeholder_text(expression),
                 None => whole.to_string(),
             }
         })
         .into_owned()
+}
+
+/// What a placeholder shows: a string literal's text (x18n `fillParams`), any other expression as `{expression}`.
+fn placeholder_text(expression: &str) -> String {
+    let literal = ['\'', '"'].into_iter().find_map(|quote| {
+        let inner = expression.strip_prefix(quote)?.strip_suffix(quote)?;
+        (!inner.contains(quote) && !inner.contains('\\')).then_some(inner)
+    });
+    match literal {
+        Some(literal) => literal.to_string(),
+        None => format!("{{{expression}}}"),
+    }
 }
 
 fn unquote(text: &str) -> &str {
@@ -819,7 +831,8 @@ fn load_messages(path: &Path) -> Option<Arc<Messages>> {
         return Some(messages.clone());
     }
     let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
+        // serde_json rejects a leading UTF-8 BOM.
+        Ok(text) => text.strip_prefix('\u{feff}').map(str::to_string).unwrap_or(text),
         Err(error) => {
             log::error!("i18n: can't read {}: {error}", path.display());
             return None;
@@ -1180,6 +1193,11 @@ mod tests {
             "Some"
         );
         assert_eq!(label(r#"t('main.x', { a: f(1, 2) })"#, "{a}"), "{f(1, 2)}");
+        assert_eq!(
+            label(r#"t('main.hello', { name: 'Ada', role: a + 'b' })"#, "Hi {name} ({role})"),
+            "Hi Ada ({a + 'b'})"
+        );
+        assert_eq!(label(r#"__('main.hi', ['name' => "Ada"])"#, "Hi :name"), "Hi Ada");
     }
 
     #[test]

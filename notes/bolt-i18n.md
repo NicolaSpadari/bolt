@@ -13,7 +13,8 @@ Like x18n's VS Code in-place mode (`packages/vscode/src/model/inplace.ts`, `anno
   2026-11-06): x18n leaves long values unfolded with an inlay hint after the closing quote. Newlines in values → one
   space.
 - Interpolation (Bolt addition, user request 2026-11-05): placeholders show the expression passed for them,
-  `{name}` → `{user.name}`, from `t(key, { name: user.name })`, `t(key, [a, b])` (`{0}`), Laravel
+  `{name}` → `{user.name}`, from `t(key, { name: user.name })` (a string literal is filled in as its text, x18n
+  `fillParams`: `{ name: 'Ada' }` → `Ada`), `t(key, [a, b])` (`{0}`), Laravel
   `__(key, ['name' => $x])` (`:name`) and `<i18n-t>` slots (`<template #from>{{ from }}</template>`). `{n}` / `{count}`
   default to the plural count.
 - Plurals (`a | b | c`, Laravel `{0} …|[1,*] …`) only when a count is passed (`t(key, n)`, `:plural="…"`,
