@@ -447,8 +447,6 @@ pub enum Event {
     },
 }
 
-pub struct AgentLocationChanged;
-
 #[derive(Clone, Debug, Eq, PartialEq, Hash, PartialOrd, Ord)]
 pub struct ProjectPath {
     pub worktree_id: WorktreeId,

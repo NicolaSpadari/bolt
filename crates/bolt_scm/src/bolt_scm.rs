@@ -30,7 +30,7 @@ use git::{
 use git_ui::{
     git_panel::GitStatusEntry,
     remote_output::{self, RemoteAction, SuccessMessage, SuccessStyle},
-    solo_diff_view::{SoloDiffBase, SoloDiffView},
+    solo_diff_view::SoloDiffView,
 };
 use git_ui_core::{askpass_modal::AskPassModal, notifications::show_error_toast};
 use gpui::{
@@ -43,6 +43,7 @@ use project::{
     Project,
     git_store::{
         GitStoreEvent, Repository, RepositoryEvent,
+        diff_buffer_list::DiffBase,
         pending_op::{GitStatus, JobStatus},
     },
 };
@@ -422,7 +423,7 @@ impl ScmPanel {
             repository.open_commit_buffer(Some(languages), buffer_store, cx)
         });
         self.open_commit_buffer = Some(cx.spawn_in(window, async move |this, cx| {
-            let Some(buffer) = open.await.log_err() else {
+            let Some(buffer) = open.await.log_err().flatten() else {
                 return;
             };
             this.update_in(cx, |this, window, cx| {
@@ -931,15 +932,15 @@ impl ScmPanel {
         // VS Code (`getLeftResource` / `getRightResource` in `extensions/git/src/repository.ts`): a change opens
         // Index ↔ Working Tree, so staged edits drop out of it; a staged file opens HEAD ↔ Index.
         let base = if kind == SectionKind::Staged {
-            SoloDiffBase::Index
+            DiffBase::Staged
         } else {
-            SoloDiffBase::WorkingTree
+            DiffBase::Index
         };
         SoloDiffView::bolt_open_or_focus(
             GitStatusEntry::bolt_new(entry.repo_path, entry.status),
+            repository,
             base,
             allow_preview,
-            repository,
             self.workspace.clone(),
             window,
             cx,

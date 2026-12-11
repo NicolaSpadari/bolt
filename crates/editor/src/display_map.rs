@@ -167,7 +167,6 @@ pub enum HighlightKey {
     BoltI18nMissing,
     BufferSearchHighlights,
     ConsoleAnsiHighlight(usize),
-    DebugStackFrameLine,
     DocumentHighlightRead,
     DocumentHighlightWrite,
     EditPredictionHighlight,
@@ -1859,27 +1858,6 @@ impl DisplaySnapshot {
             .map(|h| h.text)
     }
 
-    /// Returns text chunks starting at the end of the given display row in reverse until the start of the file
-    #[instrument(skip_all)]
-    pub fn reverse_text_chunks(&self, display_row: DisplayRow) -> impl Iterator<Item = &str> {
-        (0..=display_row.0).rev().flat_map(move |row| {
-            self.block_snapshot
-                .chunks(
-                    BlockRow(row)..BlockRow(row + 1),
-                    LanguageAwareStyling {
-                        tree_sitter: false,
-                        diagnostics: false,
-                    },
-                    self.masked,
-                    Highlights::default(),
-                )
-                .map(|h| h.text)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-        })
-    }
-
     #[instrument(skip_all)]
     pub fn chunks(
         &self,
@@ -2504,10 +2482,6 @@ impl DisplaySnapshot {
 
     pub fn buffer_header_height(&self) -> u32 {
         self.block_snapshot.buffer_header_height
-    }
-
-    pub fn excerpt_header_height(&self) -> u32 {
-        self.block_snapshot.excerpt_header_height
     }
 
     /// Given a `DisplayPoint`, returns another `DisplayPoint` corresponding to

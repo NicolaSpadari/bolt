@@ -86,10 +86,17 @@ use std::{
 };
 #[cfg(target_os = "linux")]
 use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+#[cfg(unix)]
+use std::{
+    fs::OpenOptions,
+    sync::mpsc::{self, RecvTimeoutError},
+};
 use sum_tree::SumTree;
 use task::{ResolvedTask, ShellKind, TaskContext};
 use text::{Anchor, PointUtf16, ReplicaId, ToOffset, Unclipped};
 use unindent::Unindent as _;
+#[cfg(unix)]
+use util::ResultExt as _;
 use util::{
     RandomCharIter, TryFutureExt as _, assert_set_eq, maybe, path,
     paths::{PathMatcher, PathStyle},
@@ -1352,6 +1359,77 @@ async fn test_managing_project_specific_settings(cx: &mut gpui::TestAppContext) 
     );
 }
 
+#[cfg(unix)]
+#[gpui::test]
+async fn test_fifo_settings_file_does_not_block_other_settings_files(
+    cx: &mut gpui::TestAppContext,
+) {
+    init_test(cx);
+    cx.executor().allow_parking();
+
+    let dir = TempTree::new(json!({
+        ".zed": {},
+        "b": {
+            ".zed": {
+                "settings.json": r#"{ "tab_size": 2 }"#,
+            },
+        },
+    }));
+    let fifo = dir.path().join(".zed").join("settings.json");
+    let status = util::command::new_command("mkfifo")
+        .arg(&fifo)
+        .status()
+        .await
+        .unwrap();
+    assert_eq!(status.code(), Some(0), "mkfifo {fifo:?} failed");
+
+    let (settings_loaded_tx, settings_loaded_rx) = mpsc::channel::<()>();
+    let fifo_releaser = std::thread::spawn(move || {
+        if settings_loaded_rx.recv_timeout(Duration::from_secs(10))
+            != Err(RecvTimeoutError::Timeout)
+        {
+            return false;
+        }
+        while settings_loaded_rx.recv_timeout(Duration::from_millis(1))
+            == Err(RecvTimeoutError::Timeout)
+        {
+            OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&fifo)
+                .log_err();
+        }
+        true
+    });
+
+    let project = Project::test(RealFs::new(None, cx.executor()), [dir.path()], cx).await;
+    cx.run_until_parked();
+    let worktree = project.read_with(cx, |project, cx| project.worktrees(cx).next().unwrap());
+    let (fifo_entry, tab_sizes) = cx.read(|cx| {
+        let worktree = worktree.read(cx);
+        (
+            worktree
+                .entry_for_path(rel_path(".zed/settings.json"))
+                .map(|entry| entry.is_fifo),
+            cx.global::<SettingsStore>()
+                .local_settings(worktree.id())
+                .map(|(path, content)| (path, content.all_languages.defaults.tab_size))
+                .collect::<Vec<_>>(),
+        )
+    });
+    drop(settings_loaded_tx);
+    let settings_load_blocked = fifo_releaser.join().unwrap();
+
+    assert_eq!(
+        (fifo_entry, tab_sizes, settings_load_blocked),
+        (
+            Some(true),
+            vec![(rel_path("b").into_arc(), NonZeroU32::new(2))],
+            false,
+        )
+    );
+}
+
 #[gpui::test]
 async fn test_project_tasks_and_debug_scenarios_require_trust(cx: &mut gpui::TestAppContext) {
     use project::trusted_worktrees::{self, DbTrustedPaths, PathTrust, TrustedWorktrees};
@@ -1437,6 +1515,81 @@ async fn test_project_tasks_and_debug_scenarios_require_trust(cx: &mut gpui::Tes
     assert_eq!(templates.len(), 1);
     assert_eq!(templates[0].1.label, "updated");
     assert_eq!(templates[0].1.command, "echo updated");
+    let (_, scenarios) = inventory
+        .update(cx, |inventory, cx| {
+            inventory.list_debug_scenarios(&contexts, Vec::new(), Vec::new(), false, cx)
+        })
+        .await;
+    assert_eq!(scenarios.len(), 1);
+    assert_eq!(scenarios[0].1.label, "debug");
+}
+
+#[cfg(windows)]
+#[gpui::test]
+async fn test_debug_scenarios_load_with_differently_cased_db_trusted_path(
+    cx: &mut gpui::TestAppContext,
+) {
+    use project::trusted_worktrees::{self, DbTrustedPaths, TrustedWorktrees};
+
+    init_test(cx);
+    TaskStore::init(None);
+
+    let fs = FakeFs::new(cx.executor());
+    fs.set_case_sensitive(false);
+    fs.insert_tree(
+        path!("/root/Project"),
+        json!({
+            ".zed": {
+                "debug.json": r#"[{ "label": "debug", "adapter": "Debugpy", "request": "launch" }]"#,
+            },
+        }),
+    )
+    .await;
+    let root = PathBuf::from(path!("/root"));
+    let db_trusted_paths =
+        DbTrustedPaths::from_iter([(None, HashSet::from_iter([root.join("project")]))]);
+    cx.update(|cx| trusted_worktrees::init(db_trusted_paths, cx));
+    let trusted_worktrees = cx.update(|cx| TrustedWorktrees::try_get_global(cx).unwrap());
+
+    let no_paths: [&Path; 0] = [];
+    let project = Project::test_with_worktree_trust(fs, no_paths, cx).await;
+    let release_casing_resolution =
+        trusted_worktrees.update(cx, |store, _| store.hold_next_casing_resolution());
+    let create_worktree = project.update(cx, |project, cx| {
+        project.find_or_create_worktree(root.join("Project"), true, cx)
+    });
+    // Let everything else run first: had the worktree started scanning, the scan would finish here.
+    cx.run_until_parked();
+    assert!(
+        project.read_with(cx, |project, cx| project.worktrees(cx).next().is_none()),
+        "the casing resolution should hold the worktree creation"
+    );
+    release_casing_resolution.send(()).unwrap();
+    create_worktree.await.unwrap();
+    cx.run_until_parked();
+
+    let worktree_store = project.read_with(cx, |project, _| project.worktree_store());
+    assert!(
+        !trusted_worktrees.read_with(cx, |store, cx| store
+            .has_restricted_worktrees(&worktree_store, cx)),
+        "the worktree must never be restricted"
+    );
+
+    let worktree_id = project.read_with(cx, |project, cx| {
+        project.worktrees(cx).next().unwrap().read(cx).id()
+    });
+    let inventory = project.read_with(cx, |project, cx| {
+        project
+            .task_store()
+            .read(cx)
+            .task_inventory()
+            .unwrap()
+            .clone()
+    });
+    let contexts = TaskContexts {
+        active_worktree_context: Some((worktree_id, TaskContext::default())),
+        ..Default::default()
+    };
     let (_, scenarios) = inventory
         .update(cx, |inventory, cx| {
             inventory.list_debug_scenarios(&contexts, Vec::new(), Vec::new(), false, cx)
@@ -1630,6 +1783,141 @@ async fn test_single_file_worktree_is_not_an_lsp_workspace_folder(cx: &mut gpui:
     cx.run_until_parked();
 
     assert_eq!(fake_server.server.workspace_folders(), BTreeSet::new());
+}
+
+#[gpui::test]
+async fn test_moving_single_file_worktree_reopens_buffer_in_language_server(
+    cx: &mut gpui::TestAppContext,
+) {
+    init_test(cx);
+    let fs = FakeFs::new(cx.executor());
+    fs.insert_tree(
+        path!("/dir"),
+        json!({
+            "old": { "main.rs": "fn main() {}" },
+            "new": {},
+        }),
+    )
+    .await;
+
+    let project = Project::test(fs.clone(), [path!("/dir/old/main.rs").as_ref()], cx).await;
+    let language_registry = project.read_with(cx, |project, _| project.languages().clone());
+    language_registry.add(rust_lang());
+    let mut fake_servers = language_registry.register_fake_lsp("Rust", FakeLspAdapter::default());
+
+    let (_buffer, _handle) = project
+        .update(cx, |project, cx| {
+            project.open_local_buffer_with_lsp(path!("/dir/old/main.rs"), cx)
+        })
+        .await
+        .unwrap();
+    let fake_server = fake_servers.next().await.unwrap();
+    cx.executor().run_until_parked();
+
+    let notifications = Arc::new(Mutex::new(Vec::new()));
+    fake_server.handle_notification::<lsp::notification::DidOpenTextDocument, _>({
+        let notifications = notifications.clone();
+        move |params, _| {
+            notifications
+                .lock()
+                .push(format!("open {}", params.text_document.uri.as_str()))
+        }
+    });
+    fake_server.handle_notification::<lsp::notification::DidCloseTextDocument, _>({
+        let notifications = notifications.clone();
+        move |params, _| {
+            notifications
+                .lock()
+                .push(format!("close {}", params.text_document.uri.as_str()))
+        }
+    });
+
+    fs.rename(
+        Path::new(path!("/dir/old/main.rs")),
+        Path::new(path!("/dir/new/main.rs")),
+        Default::default(),
+    )
+    .await
+    .unwrap();
+    cx.executor()
+        .advance_clock(worktree::ROOT_PATH_CHECK_INTERVAL);
+    cx.executor().run_until_parked();
+
+    let uri = |path: &str| lsp::Uri::from_file_path(path).unwrap();
+    assert_eq!(
+        *notifications.lock(),
+        vec![
+            format!("close {}", uri(path!("/dir/old/main.rs")).as_str()),
+            format!("open {}", uri(path!("/dir/new/main.rs")).as_str()),
+        ],
+    );
+}
+
+#[gpui::test]
+async fn test_moving_directory_worktree_reopens_buffers_in_language_server(
+    cx: &mut gpui::TestAppContext,
+) {
+    init_test(cx);
+    let fs = FakeFs::new(cx.executor());
+    fs.insert_tree(
+        path!("/dir"),
+        json!({
+            "old": { "src": { "main.rs": "fn main() {}" } },
+        }),
+    )
+    .await;
+
+    let project = Project::test(fs.clone(), [path!("/dir/old").as_ref()], cx).await;
+    let language_registry = project.read_with(cx, |project, _| project.languages().clone());
+    language_registry.add(rust_lang());
+    let mut fake_servers = language_registry.register_fake_lsp("Rust", FakeLspAdapter::default());
+
+    let (_buffer, _handle) = project
+        .update(cx, |project, cx| {
+            project.open_local_buffer_with_lsp(path!("/dir/old/src/main.rs"), cx)
+        })
+        .await
+        .unwrap();
+    let fake_server = fake_servers.next().await.unwrap();
+    cx.executor().run_until_parked();
+
+    let notifications = Arc::new(Mutex::new(Vec::new()));
+    fake_server.handle_notification::<lsp::notification::DidOpenTextDocument, _>({
+        let notifications = notifications.clone();
+        move |params, _| {
+            notifications
+                .lock()
+                .push(format!("open {}", params.text_document.uri.as_str()))
+        }
+    });
+    fake_server.handle_notification::<lsp::notification::DidCloseTextDocument, _>({
+        let notifications = notifications.clone();
+        move |params, _| {
+            notifications
+                .lock()
+                .push(format!("close {}", params.text_document.uri.as_str()))
+        }
+    });
+
+    fs.rename(
+        Path::new(path!("/dir/old")),
+        Path::new(path!("/dir/new")),
+        Default::default(),
+    )
+    .await
+    .unwrap();
+    cx.executor()
+        .advance_clock(worktree::ROOT_PATH_CHECK_INTERVAL);
+    cx.executor().run_until_parked();
+
+    let uri = |path: &str| lsp::Uri::from_file_path(path).unwrap();
+    assert_eq!(
+        *notifications.lock(),
+        vec![
+            format!("close {}", uri(path!("/dir/old/src/main.rs")).as_str()),
+            format!("open {}", uri(path!("/dir/new/src/main.rs")).as_str()),
+        ],
+    );
 }
 
 #[gpui::test]
@@ -7492,6 +7780,83 @@ async fn test_lsp_server_document_matches_buffer_line_endings(cx: &mut gpui::Tes
         server_document.lock().as_str(),
         "fn main() {\r\n    let a = 5;\r\n    let a2 = 55;\r\n    let b = 6;\r\n    let c = 7;\r\n}\r\n",
         "switching back to CRLF should resync the whole document with CRLF line endings",
+    );
+}
+
+#[gpui::test]
+async fn test_references_status_keeps_numeric_server_progress(cx: &mut gpui::TestAppContext) {
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    fs.insert_tree(path!("/dir"), json!({ "a.rs": "fn a() {}" }))
+        .await;
+    let project = Project::test(fs, [path!("/dir").as_ref()], cx).await;
+    let language_registry = project.read_with(cx, |project, _| project.languages().clone());
+    language_registry.add(rust_lang());
+    let mut fake_servers = language_registry.register_fake_lsp(
+        "Rust",
+        FakeLspAdapter {
+            capabilities: lsp::ServerCapabilities {
+                references_provider: Some(lsp::OneOf::Left(true)),
+                ..lsp::ServerCapabilities::default()
+            },
+            ..FakeLspAdapter::default()
+        },
+    );
+    let (buffer, _handle) = project
+        .update(cx, |project, cx| {
+            project.open_local_buffer_with_lsp(path!("/dir/a.rs"), cx)
+        })
+        .await
+        .unwrap();
+    let fake_server = fake_servers.next().await.unwrap();
+    cx.executor().run_until_parked();
+
+    let server_tokens = (0..16).collect::<Vec<i32>>();
+    for token in &server_tokens {
+        fake_server
+            .request::<lsp::request::WorkDoneProgressCreate>(
+                lsp::WorkDoneProgressCreateParams {
+                    token: lsp::ProgressToken::Number(*token),
+                },
+                DEFAULT_LSP_REQUEST_TIMEOUT,
+            )
+            .await
+            .into_response()
+            .unwrap();
+        fake_server.notify::<lsp::notification::Progress>(lsp::ProgressParams {
+            token: lsp::ProgressToken::Number(*token),
+            value: lsp::ProgressParamsValue::WorkDone(lsp::WorkDoneProgress::Begin(
+                lsp::WorkDoneProgressBegin::default(),
+            )),
+        });
+    }
+    cx.executor().run_until_parked();
+
+    fake_server.set_request_handler::<lsp::request::References, _, _>(|_, _| async move {
+        Ok(Some(Vec::new()))
+    });
+    project
+        .update(cx, |project, cx| project.references(&buffer, 0, cx))
+        .await
+        .unwrap();
+    cx.executor().run_until_parked();
+
+    let pending_work = project.read_with(cx, |project, cx| {
+        project
+            .lsp_store()
+            .read(cx)
+            .language_server_statuses()
+            .flat_map(|(_, status)| status.pending_work.keys().cloned())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        pending_work,
+        server_tokens
+            .into_iter()
+            .map(ProgressToken::Number)
+            .collect::<Vec<_>>(),
+        "finishing a references request should keep the server's own progress"
     );
 }
 
