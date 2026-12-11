@@ -293,7 +293,7 @@ Every edit is marked `// BOLT:` (`git grep -n "BOLT:"`). Pure additions (new fil
 | `crates/release_channel/src/lib.rs` (dev) | debug builds default to the `dev` channel (`ZED_RELEASE_CHANNEL` still overrides) | debug build runs next to the installed Bolt (own instance port + DB) |
 | `crates/zed/Cargo.toml`, `crates/zed/src/main.rs`, `crates/zed/src/zed.rs`, `crates/zed/src/zed/quick_action_bar.rs` | features `repl` / `debugger` (optional deps, `#[cfg(feature)]` on their init, DAP log toolbar item, REPL menu); `debugger_ui` also a dev-dependency for the tests; `load_default_keymap` uses `bolt_load_keymap_asset` (`load_asset_allow_partial_failure`: bindings to actions left out of the build are skipped instead of panicking) | lighter builds |
 | `crates/zed/Cargo.toml`, `crates/zed/src/{main.rs,zed.rs}`, `crates/zed/src/zed/open_listener.rs` (ai/collab) | features `ai` / `collab`: optional deps, `#[cfg(feature)]` on inits, agent panel + threads sidebar, edit prediction button, ACP/agent-diff toolbars, collab panel action, channel notes, `zed://agent` (stand-in `ExternalSourcePrompt`) | lighter builds |
-| `crates/settings_ui/{Cargo.toml,src/settings_ui.rs,src/pages.rs,src/components.rs,src/components/section_items.rs}` | feature `ai`; AI pages / Ollama picker replaced by stand-ins in `bolt_no_ai.rs` (new file) without it; 2 `allow(dead_code)` | lighter builds |
+| `crates/settings_ui/{Cargo.toml,src/settings_ui.rs,src/pages.rs,src/components.rs,src/components/section_items.rs,src/pages/skill_creator.rs,src/pages/skills_setup.rs}` | feature `ai`; AI pages / Ollama picker replaced by stand-ins in `bolt_no_ai.rs` (new file) without it; 2 `allow(dead_code)` | lighter builds |
 | `crates/language_tools/{Cargo.toml,src/lsp_log_view.rs}` | feature `ai` (Copilot server in the LSP log) | lighter builds |
 | `crates/extension_host/src/extension_host.rs` | `bolt_patch_vue_indents` after loading extension queries | Vue `<script>` base indent |
 | `crates/editor/src/completions.rs` | on-type formatting only if both the language at the cursor and the buffer language allow it | Vue `<script>` base indent |
@@ -326,7 +326,7 @@ Every edit is marked `// BOLT:` (`git grep -n "BOLT:"`). Pure additions (new fil
 | `crates/settings_content/src/editor.rs`, `crates/settings/src/vscode_import.rs`, `assets/settings/default.json` | `iconify` setting (default true) | `bolt_iconify` |
 | `crates/editor/src/inlays.rs`, `crates/editor/src/display_map/inlay_map.rs` | `InlayContent::Image` + `Inlay::image` (rendered like color inlays) | Iconify icon before the name on the cursor row |
 | `crates/editor/src/display_map.rs` | `HighlightKey::BoltIconify` | dimmed icon names |
-| `crates/editor/src/fold.rs` | type-tagged (code-created) folds are not persisted (restoration data and path-based DB folds) | Iconify folds came back as "⋯" |
+| `crates/editor/src/fold.rs` | type-tagged (code-created) folds are not persisted (restoration data and path-based DB folds); `Editor::remove_folds_with_type` | Iconify folds came back as "⋯"; `bolt_iconify` / `bolt_i18n` remove their folds by type |
 | `crates/editor/src/blink_manager.rs`, `crates/editor/src/editor.rs`, `crates/editor/src/element.rs` | 200 ms cursor fade on blink (off with Reduce Motion) | VS Code smooth caret blinking |
 | `crates/project_panel/src/project_panel.rs` (indent guides) | nested files add one level to the guides too | file nesting tree lines |
 | `assets/settings/default.json` (UI) | `ui_font_family: .SystemUIFont`; `project_panel.folder_indicator: both`, `hide_root: true` | like VS Code/Cursor |
@@ -351,7 +351,7 @@ Every edit is marked `// BOLT:` (`git grep -n "BOLT:"`). Pure additions (new fil
 | `crates/project/src/git_store/job_debug_queue.rs` | `GitJobDebugQueue::running()` | SCM progress bar (VS Code `ProgressManager`) |
 | `crates/project/src/git_store.rs` (scm 3) | `send_keyed_job` emits `JobsUpdated` again (upstream bug: nothing emitted it); `Repository::bolt_stage_all` (save dirty buffers + fresh `git status` + stage everything incl. untracked = `git add -A`, in the job queue); `Repository::bolt_checkout_target` (field `bolt_checkout`, set by `change_branch` / `create_branch`, cleared by the scan after the checkout) | stale "git switch" in the footer; smart commit like VS Code `git add -A`; footer checkout spinner |
 | `crates/title_bar/src/title_bar.rs` (scm 3) | notify on `GitStoreEvent::JobsUpdated`; branch button shows target + spinner, disabled, while `git switch` runs | VS Code `CheckoutStatusBar` |
-| `crates/git_ui/src/solo_diff_view.rs` | `SoloDiffBase` (Head / WorkingTree / Index) + field `base`; `bolt_open_or_focus` (`open_or_focus` delegates with `Head`; `allow_preview` opens it as the pane's preview tab, replacing the old one in place); diff opened per base (`open_uncommitted_diff` / `open_unstaged_diff` / `open_staged_diff` + index buffer); stage / unstage / restore buttons per base; tab title suffix " (Working Tree)" / " (Index)" / " (Deleted)"; field `deleted` makes the rhs editor read-only | VS Code SCM diffs: Changes = Index ↔ Working Tree, Staged = HEAD ↔ Index; deleted files show their content as deleted |
+| `crates/git_ui/src/solo_diff_view.rs` | `bolt_open_or_focus` on upstream's `DiffBase` (`open_or_focus` delegates; `allow_preview` opens it as the pane's preview tab, replacing the old one in place); tab title suffix " (Working Tree)" / " (Index)" / " (Deleted)"; field `bolt_deleted` makes the rhs editor read-only | VS Code SCM diffs: Changes = Index ↔ Working Tree (`DiffBase::Index`), Staged = HEAD ↔ Index (`DiffBase::Staged`); deleted files show their content as deleted |
 
 Bolt-only files: `assets/themes/one_dark_pro_cursor/`, `assets/icons/bundled_icon_themes/material_icon_theme/`,
 `script/bolt-update-icons`, `crates/title_bar/src/bolt_project_status.rs` (mirrors the project-items block of `TitleBar::render`: re-check on syncs), `notes/minimal-strip-map.md`, `.bolt-zed-version`, `CLAUDE.local.md`, `PROGRESS.md`, `HANDOVER.md`, `notes/`.
@@ -485,3 +485,10 @@ Bolt-only files: `assets/themes/one_dark_pro_cursor/`, `assets/icons/bundled_ico
   skill pages → stand-ins in `bolt_no_ai.rs`, zed tests need `futures::FutureExt` without `ai`. Environment: Xcode now
   ships the Metal toolchain separately (`xcodebuild -downloadComponent MetalToolchain`, needed by `gpui_apple`'s shader
   build).
+- 2026-12-11: upstream sync, Zed v1.31.0 → v1.32.0, on `sync/v1.32.0` (rollback tag `bolt-pre-v1.32.0`). Conflicts:
+  `solo_diff_view.rs` (upstream now diffs per `DiffBase` Head / Index / Staged with a base picker: upstream's file
+  taken, Bolt's `SoloDiffBase` dropped, preview tab + VS Code titles + read-only deleted side re-applied on top),
+  `release_channel/src/lib.rs` (`app_id` gained a Windows branch: Bolt's bundle ids kept). API drift:
+  `Editor::remove_folds_with_type` removed as dead code (re-added in `editor/fold.rs`), `Repository::open_commit_buffer`
+  resolves to `Option<Entity<Buffer>>` (bolt_scm). Same day: `bolt_i18n` follows x18n 0.2.0 (string-literal params
+  are filled into the value, JSON files with a UTF-8 BOM are read).
