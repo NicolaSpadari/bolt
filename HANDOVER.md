@@ -8,7 +8,7 @@ Framework: Rust + GPUI (Zed fork, base **v1.32.0**, see `.bolt-zed-version`) | R
 ### Session Summary (2026-10-13 → 2026-10-15)
 - Decisions (PROGRESS "Decisions"): upstream sync by merging Zed stable tags (`notes/upstream-sync.md`), bundle ID
   `com.spadari.bolt`, Minimal Bolt (`notes/minimal-strip.md`), all work on `main`.
-- Done: theme One Dark Pro Cursor + native Material icons (color); minimal strip (AI/Threads, edit predictions,
+- Done: theme Bolt Dark + native Material icons (color); minimal strip (AI/Threads, edit predictions,
   collab, sign-in, telemetry, auto-update, debugger, remote dev, REPL); rebrand + isolation (own dirs, port, binary
   `bolt`); app icon; VS Code-style activity bar + shared left sidebar width; project name + branch + repo button in
   the footer; Restricted Mode off; file nesting (antfu patterns verbatim, git status on collapsed parents); sidebar
@@ -63,7 +63,7 @@ Framework: Rust + GPUI (Zed fork, base **v1.32.0**, see `.bolt-zed-version`) | R
 - Debug-only items (e.g. `zed_actions::wsl_actions`) break release builds: check `#[cfg(debug_assertions)]`.
 - Bolt crates/files: `crates/bolt_search_panel`, `crates/bolt_scm`, `crates/project_panel/src/bolt_nesting*`,
   `crates/title_bar/src/bolt_project_status.rs`, `crates/bolt_iconify`, `crates/bolt_i18n`, `script/bolt-*`, `assets/icons/bolt/`,
-  `assets/icons/bundled_icon_themes/`, `assets/themes/one_dark_pro_cursor/`.
+  `assets/icons/bundled_icon_themes/`, `assets/themes/bolt_dark/`.
 - User preferences: Italian, concise; simplest approach; one feature at a time, verified with a build.
 - VS Code parity: read the VS Code source first (`microsoft/vscode/extensions/git/src/*.ts` for git) and replicate the
   exact logic; the user explicitly asked not to guess.

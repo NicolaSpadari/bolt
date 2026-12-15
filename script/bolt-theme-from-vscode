@@ -16,7 +16,7 @@ import re
 import sys
 
 BOLT_THEME = os.path.join(
-    os.path.dirname(__file__), "..", "assets", "themes", "one_dark_pro_cursor", "one_dark_pro_cursor.json"
+    os.path.dirname(__file__), "..", "assets", "themes", "bolt_dark", "bolt_dark.json"
 )
 DEFAULT_SOURCES = [
     "~/.cursor/extensions/zhuangtongfa.material-theme-*/themes/OneDark-Pro.json",

@@ -42,7 +42,7 @@ Status legend: ✅ done · 🚧 in progress · ⏳ todo · ⛔ out of scope
   REPL/Jupyter, vim/helix modes.
 - Base: Zed **v1.28.1** (`.bolt-zed-version`). Hosting: private repo `NicolaSpadari/bolt` on the **personal** GitHub account; repo-local git
   identity `Nicola Spadari <spadari.nicola@gmail.com>` (never the work account/email).
-- Default theme: user's custom **One Dark Pro Cursor** (dark mode), bundled as Bolt's default. No third-party credit
+- Default theme: user's custom **Bolt Dark** (dark mode), bundled as Bolt's default. No third-party credit
   for it (origin unknown, user's own work).
 - Default icon theme: **Material Icon Theme bundled natively** (no extension), copied from
   `zed-extensions/material-icon-theme` (Apache-2.0, LICENSE shipped next to it). Rendered in color straight from the
@@ -74,7 +74,7 @@ never rebased; Bolt work goes directly on `main`. Full strategy + design rules: 
 - ✅ First debug build (`cargo build`, ~10 min cold; `target/` ~15 GB). Smoke run isolated with
   `./target/debug/zed --user-data-dir /tmp/bolt-smoke` (never run dev builds without it until the rebrand: they would
   share `~/.config/zed` and Zed's data dir)
-- ✅ Default theme One Dark Pro Cursor (dark mode) + native Material Icon Theme 1.3.2 in color (build + isolated run
+- ✅ Default theme Bolt Dark (dark mode) + native Material Icon Theme 1.3.2 in color (build + isolated run
   OK, confirmed by the user)
 - ✅ Defaults: project, outline and git panels docked left (Zed 1.x puts them right); worktree name hidden in title bar
 - ✅ Read upstream `.rules` (Rust guidelines: no `unwrap`, no `let _ =` on fallible ops, no `mod.rs`, `[lib] path`)
@@ -270,7 +270,7 @@ file is upstream's hottest (46 commits / 3 months).
 Every edit is marked `// BOLT:` (`git grep -n "BOLT:"`). Pure additions (new files) are not listed.
 | File | Change | Why |
 |---|---|---|
-| `assets/settings/default.json` | `theme` (mode dark, One Dark Pro Cursor), `icon_theme` (Material Icon Theme); `dock: left` for project/outline/git panels; `title_bar.show_worktree_name: false` | Bolt defaults |
+| `assets/settings/default.json` | `theme` (mode dark, Bolt Dark), `icon_theme` (Material Icon Theme); `dock: left` for project/outline/git panels; `title_bar.show_worktree_name: false` | Bolt defaults |
 | `crates/theme/src/icon_theme.rs` | `BUNDLED_ICON_THEMES_DIR` const | shared by loader and `Icon` |
 | `crates/theme_settings/src/theme_settings.rs` | `load_bundled_icon_themes()` + call in `init` | load icon themes from embedded assets |
 | `crates/ui/src/components/icon.rs` | `IconSource::EmbeddedImage` + routing in `from_path` + render arm | embedded SVG is a single-color mask; theme icons go through `img()` for color |
@@ -354,7 +354,7 @@ Every edit is marked `// BOLT:` (`git grep -n "BOLT:"`). Pure additions (new fil
 | `crates/title_bar/src/title_bar.rs` (scm 3) | notify on `GitStoreEvent::JobsUpdated`; branch button shows target + spinner, disabled, while `git switch` runs | VS Code `CheckoutStatusBar` |
 | `crates/git_ui/src/solo_diff_view.rs` | `bolt_open_or_focus` on upstream's `DiffBase` (`open_or_focus` delegates; `allow_preview` opens it as the pane's preview tab, replacing the old one in place); tab title suffix " (Working Tree)" / " (Index)" / " (Deleted)"; field `bolt_deleted` makes the rhs editor read-only | VS Code SCM diffs: Changes = Index ↔ Working Tree (`DiffBase::Index`), Staged = HEAD ↔ Index (`DiffBase::Staged`); deleted files show their content as deleted |
 
-Bolt-only files: `assets/themes/one_dark_pro_cursor/`, `assets/icons/bundled_icon_themes/material_icon_theme/`,
+Bolt-only files: `assets/themes/bolt_dark/`, `assets/icons/bundled_icon_themes/material_icon_theme/`,
 `script/bolt-update-icons`, `crates/title_bar/src/bolt_project_status.rs` (mirrors the project-items block of `TitleBar::render`: re-check on syncs), `notes/minimal-strip-map.md`, `.bolt-zed-version`, `CLAUDE.local.md`, `PROGRESS.md`, `HANDOVER.md`, `notes/`.
 
 ## Log
@@ -493,3 +493,10 @@ Bolt-only files: `assets/themes/one_dark_pro_cursor/`, `assets/icons/bundled_ico
   `Editor::remove_folds_with_type` removed as dead code (re-added in `editor/fold.rs`), `Repository::open_commit_buffer`
   resolves to `Option<Entity<Buffer>>` (bolt_scm). Same day: `bolt_i18n` follows x18n 0.2.0 (string-literal params
   are filled into the value, JSON files with a UTF-8 BOM are read).
+- 2026-12-13: **Bolt Dark Glass**, second theme in `bolt_dark.json` (same syntax, kept in step by
+  `script/bolt-theme-from-vscode`): `background.appearance: blurred`, window base `#21252bbf`, chrome planes clear,
+  editor-tone planes `#282c3440`; element/ghost/active-line tints translucent, sticky project-panel rows
+  `panel.overlay_background` `#21252bf2`, popovers/menus/pickers (`surface`/`elevated_surface`) `#21252bbf` (same as the
+  window base). Switch via the theme selector. Real popup backdrop blur (dbdelve's gpui patch) deferred: it targets
+  `gpui-pre` 0.3.9, while Zed's Metal renderer moved to `objc2-metal` with a depth-buffer opaque-quad pre-pass, so it is a
+  rewrite of ~800 lines in a hot upstream area, not a port.
