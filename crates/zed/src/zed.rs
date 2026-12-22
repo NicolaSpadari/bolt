@@ -1,4 +1,5 @@
 mod app_menus;
+mod bolt_markdown_preview_toolbar; // BOLT: markdown preview toolbar
 // BOLT: AI only with the `ai` Cargo feature.
 #[cfg(feature = "ai")]
 pub mod edit_prediction_registry;
@@ -1519,6 +1520,14 @@ fn initialize_pane(
                 )
             });
             toolbar.add_item(buffer_search_bar.clone(), window, cx);
+            // BOLT: search and content width buttons on the markdown preview.
+            let markdown_preview_toolbar = cx.new(|cx| {
+                bolt_markdown_preview_toolbar::MarkdownPreviewToolbar::new(
+                    buffer_search_bar.clone(),
+                    cx,
+                )
+            });
+            toolbar.add_item(markdown_preview_toolbar, window, cx);
             let quick_action_bar =
                 cx.new(|cx| QuickActionBar::new(buffer_search_bar, workspace, cx));
             toolbar.add_item(quick_action_bar, window, cx);

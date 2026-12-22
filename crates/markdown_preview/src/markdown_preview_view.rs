@@ -1660,6 +1660,36 @@ impl Item for MarkdownPreviewView {
         Some(Icon::new(IconName::FileDoc))
     }
 
+    // BOLT: the source editor's breadcrumb (file path only, without its outline symbols) on the toolbar.
+    fn breadcrumb_location(&self, cx: &App) -> workspace::ToolbarItemLocation {
+        self.active_editor
+            .as_ref()
+            .map_or(workspace::ToolbarItemLocation::Hidden, |state| {
+                state.editor.read(cx).breadcrumb_location(cx)
+            })
+    }
+
+    // BOLT: see `breadcrumb_location`.
+    fn breadcrumbs(
+        &self,
+        cx: &App,
+    ) -> Option<(Vec<language::HighlightedText>, Option<gpui::Font>)> {
+        let (mut segments, font) = self
+            .active_editor
+            .as_ref()?
+            .editor
+            .read(cx)
+            .breadcrumbs(cx)?;
+        segments.truncate(1);
+        Some((segments, font))
+    }
+
+    // BOLT: see `breadcrumb_location`.
+    fn breadcrumb_prefix(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let editor = self.active_editor.as_ref()?.editor.clone();
+        editor.update(cx, |editor, cx| editor.breadcrumb_prefix(window, cx))
+    }
+
     fn tab_content(&self, params: TabContentParams, _window: &Window, cx: &App) -> AnyElement {
         let preview = self.self_handle.clone();
         let editor = self

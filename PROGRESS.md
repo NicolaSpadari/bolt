@@ -354,6 +354,8 @@ Every edit is marked `// BOLT:` (`git grep -n "BOLT:"`). Pure additions (new fil
 | `crates/title_bar/src/title_bar.rs` (scm 3) | notify on `GitStoreEvent::JobsUpdated`; branch button shows target + spinner, disabled, while `git switch` runs | VS Code `CheckoutStatusBar` |
 | `crates/managed_resources/src/managed_resources.rs` | "permission for Bolt to manage…" error text | rebrand |
 | `crates/git_ui/src/solo_diff_view.rs` | `bolt_open_or_focus` on upstream's `DiffBase` (`open_or_focus` delegates; `allow_preview` opens it as the pane's preview tab, replacing the old one in place); tab title suffix " (Working Tree)" / " (Index)" / " (Deleted)"; field `bolt_deleted` makes the rhs editor read-only | VS Code SCM diffs: Changes = Index ↔ Working Tree (`DiffBase::Index`), Staged = HEAD ↔ Index (`DiffBase::Staged`); deleted files show their content as deleted |
+| `crates/markdown_preview/src/markdown_preview_view.rs` | `Item::breadcrumb_location` / `breadcrumbs` / `breadcrumb_prefix` delegate to the source editor, segments truncated to the file path | markdown preview toolbar: path on the left like the raw editor |
+| `crates/zed/src/zed.rs` (md preview) | `mod bolt_markdown_preview_toolbar` + `MarkdownPreviewToolbar` added to the pane toolbar after the buffer search bar | markdown preview toolbar (search + content width toggle) |
 
 Bolt-only files: `assets/themes/bolt_dark/`, `assets/icons/bundled_icon_themes/material_icon_theme/`,
 `script/bolt-update-icons`, `crates/title_bar/src/bolt_project_status.rs` (mirrors the project-items block of `TitleBar::render`: re-check on syncs), `notes/minimal-strip-map.md`, `.bolt-zed-version`, `CLAUDE.local.md`, `PROGRESS.md`, `HANDOVER.md`, `notes/`.
@@ -501,6 +503,11 @@ Bolt-only files: `assets/themes/bolt_dark/`, `assets/icons/bundled_icon_themes/m
   window base). Switch via the theme selector. Real popup backdrop blur (dbdelve's gpui patch) deferred: it targets
   `gpui-pre` 0.3.9, while Zed's Metal renderer moved to `objc2-metal` with a depth-buffer opaque-quad pre-pass, so it is a
   rewrite of ~800 lines in a hot upstream area, not a port.
+- 2026-12-17: **markdown preview toolbar** (`crates/zed/src/zed/bolt_markdown_preview_toolbar.rs`): the preview had no
+  toolbar (no breadcrumbs, quick action bar only for editors). New pane toolbar item, shown only on
+  `MarkdownPreviewView`: buffer search toggle (the preview is already searchable) and a Maximize/Minimize toggle that
+  writes `markdown_preview.limit_content_width` to the user settings (upstream setting; width `max_width`, default 800).
+  On the left the source editor's breadcrumb, file path only (no outline symbols).
 - 2026-12-22: upstream sync, Zed v1.32.0 → v1.33.0 (126 upstream commits), on `sync/v1.33.0` (rollback tag
   `bolt-pre-v1.33.0`). Conflicts: `editor/src/element.rs` (upstream builds `CursorLayout` earlier, before the blink
   check: Bolt's blink fade colour moved there), `solo_diff_view.rs` (unchanged upstream between the two tags: Bolt's
