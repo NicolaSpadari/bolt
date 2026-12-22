@@ -2,7 +2,7 @@
 
 ### Project
 Bolt — /Users/administrator/Projects/bolt
-Branch: `bolt` (all Bolt work, GitHub default); `main` = plain Zed (stable tags only) | Remote: `origin` = github.com/NicolaSpadari/bolt (private), `upstream` = zed
+Branch: `bolt` (all Bolt work, GitHub default); `main` = plain Zed (stable tags only) | Remote: `origin` = github.com/NicolaSpadari/bolt (public), `upstream` = zed
 Framework: Rust + GPUI (Zed fork, base **v1.33.0**, see `.bolt-zed-version`) | Runtime: macOS arm64, Xcode 26.2
 
 ### Session Summary (2026-10-13 → 2026-10-15)

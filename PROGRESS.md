@@ -40,7 +40,7 @@ Status legend: ✅ done · 🚧 in progress · ⏳ todo · ⛔ out of scope
 
 - Keep: Zed extensions (unchanged, zed.dev registry), terminal. Drop: remote dev (SSH/WSL/containers), debugger,
   REPL/Jupyter, vim/helix modes.
-- Base: Zed **v1.28.1** (`.bolt-zed-version`). Hosting: private repo `NicolaSpadari/bolt` on the **personal** GitHub account; repo-local git
+- Base: Zed **v1.33.0** (`.bolt-zed-version`). Hosting: public repo `NicolaSpadari/bolt` on the **personal** GitHub account; repo-local git
   identity `Nicola Spadari <spadari.nicola@gmail.com>` (never the work account/email).
 - Default theme: user's custom **Bolt Dark** (dark mode), bundled as Bolt's default. No third-party credit
   for it (origin unknown, user's own work).
