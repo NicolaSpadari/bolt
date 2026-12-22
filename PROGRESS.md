@@ -501,3 +501,11 @@ Bolt-only files: `assets/themes/bolt_dark/`, `assets/icons/bundled_icon_themes/m
   window base). Switch via the theme selector. Real popup backdrop blur (dbdelve's gpui patch) deferred: it targets
   `gpui-pre` 0.3.9, while Zed's Metal renderer moved to `objc2-metal` with a depth-buffer opaque-quad pre-pass, so it is a
   rewrite of ~800 lines in a hot upstream area, not a port.
+- 2026-12-22: upstream sync, Zed v1.32.0 → v1.33.0 (126 upstream commits), on `sync/v1.33.0` (rollback tag
+  `bolt-pre-v1.33.0`). Conflicts: `editor/src/element.rs` (upstream builds `CursorLayout` earlier, before the blink
+  check: Bolt's blink fade colour moved there), `solo_diff_view.rs` (unchanged upstream between the two tags: Bolt's
+  file kept), `zed/Cargo.toml` (version, `shellexpand` / `watch` removed upstream, optional deps kept),
+  `release_channel/src/lib.rs` (rerere). No API drift. New visible strings renamed: npm permission tooltip
+  (`notifications.rs`), `managed_resources` error. GPUI (with `http_client`, `refineable`, `sum_tree`) left the repo: it is
+  now a git dependency on `zed-industries/gpui` pinned by rev in `Cargo.toml`, so a future Bolt patch to GPUI needs a
+  fork or a `[patch]`. Bolt had no edits there.
