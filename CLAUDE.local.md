@@ -9,7 +9,8 @@
 
 ## Disk hygiene (`target/`)
 Cargo never deletes stale artifacts: every hash change (Cargo.lock, features, `-p` vs workspace, RUSTFLAGS, toolchain)
-adds a new copy to `target/debug/deps` (it reached 140 GB). `cargo-sweep` is installed globally — use it instead of `cargo clean`:
-- `cargo sweep --stamp` → run the usual build/test/clippy → `cargo sweep --file` (removes everything those builds did not use)
-- `cargo sweep --time 7` (unused for 7 days), `cargo sweep --installed` (after `rustup update`), `cargo sweep --maxsize 30GB`
+adds a new copy under `target/<profile>/build/<crate>/<hash>/`. Use `script/bolt-sweep` instead of `cargo clean`:
+- `script/bolt-sweep` (`--dry-run` to only measure) after each sync and each release build: removes the units Cargo no
+  longer uses and the incremental caches untouched for 2 days. `script/bolt-sync --continue` already runs it.
+- Do not use `cargo-sweep`: unmaintained, it does not see Cargo's current layout and cleans nothing.
 - Never remove `target/debug` wholesale unless asked: incremental builds are wanted.
