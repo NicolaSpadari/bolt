@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""BOLT: removes the build artifacts Cargo no longer uses from target/ (cache only: anything missing is rebuilt).
+
+Replaces cargo-sweep, unmaintained and blind to Cargo's current layout (target/<profile>/build/<crate>/<hash>/).
+The units in use come from Cargo itself: `cargo build` for debug, the list saved by the last script/bolt-bundle-mac
+for release (skipped without one). Units of tests and clippy go too, so their next run rebuilds them.
+
+Usage: script/bolt-sweep [--dry-run]
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TARGET = ROOT / "target"
+RELEASE_LIST = TARGET / "bolt-release-artifacts.json"
+INCREMENTAL_MAX_AGE = 2 * 24 * 3600
+
+
+def used_units(messages, profile):
+    build = TARGET / profile / "build"
+    units = set()
+    for line in messages.splitlines():
+        if not line.startswith("{"):
+            continue
+        message = json.loads(line)
+        paths = message.get("filenames", []) + [message.get("out_dir"), message.get("executable")]
+        for path in filter(None, paths):
+            if Path(path).is_relative_to(build):
+                units.add(build.joinpath(*Path(path).relative_to(build).parts[:2]))
+    return units
+
+
+def size(directory):
+    total = 0
+    for parent, _, files in os.walk(directory):
+        for file in files:
+            total += os.lstat(os.path.join(parent, file)).st_blocks * 512
+    return total
+
+
+def main():
+    arguments = sys.argv[1:]
+    if arguments not in ([], ["--dry-run"]):
+        sys.exit(__doc__)
+    dry_run = bool(arguments)
+
+    if subprocess.run(["pgrep", "-x", "cargo|rustc"], stdout=subprocess.DEVNULL).returncode == 0:
+        sys.exit("bolt-sweep: a cargo build is running, try again when it is done")
+
+    debug = subprocess.run(
+        ["cargo", "build", "--message-format=json-render-diagnostics"],
+        cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True,
+    ).stdout
+    lists = {"debug": debug}
+    if RELEASE_LIST.exists():
+        lists["release"] = RELEASE_LIST.read_text()
+
+    freed = 0
+    for profile, messages in lists.items():
+        used = used_units(messages, profile)
+        if not used:
+            sys.exit(f"bolt-sweep: Cargo reported no {profile} units, nothing removed (layout changed?)")
+        stale = [unit for unit in (TARGET / profile / "build").glob("*/*") if unit.is_dir() and unit not in used]
+        oldest = time.time() - INCREMENTAL_MAX_AGE
+        stale += [entry for entry in (TARGET / profile / "incremental").glob("*") if entry.stat().st_mtime < oldest]
+        stale_size = sum(map(size, stale))
+        freed += stale_size
+        print(f"{profile}: {len(used)} units in use, {len(stale)} stale ({stale_size / 1e9:.1f} GB)")
+        if not dry_run:
+            for directory in stale:
+                shutil.rmtree(directory)
+    print(f"{'Would free' if dry_run else 'Freed'} {freed / 1e9:.1f} GB")
+
+
+main()

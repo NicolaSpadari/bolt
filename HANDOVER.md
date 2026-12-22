@@ -48,7 +48,7 @@ Framework: Rust + GPUI (Zed fork, base **v1.33.0**, see `.bolt-zed-version`) | R
 - `cargo test -p editor`: tests on indentation, edit predictions and on-type format fail because of Bolt defaults, and
   `test_completion_replacing_surrounding_text_with_multicursors` never ends (`--skip` it, use a timeout). They pass with
   Zed's `assets/settings/default.json` (debug builds read it from disk: no rebuild needed). Checked on v1.33.0.
-- `target/debug/incremental` grows fast (127 GB on 2026-10-15): delete it when the disk fills (cache only).
+- `target/` grows fast: `script/bolt-sweep` after syncs and release builds (removes only what Cargo no longer uses).
 - Semantic tokens sometimes missing after startup (likely the tsgo bridge answering empty before the project loads and
   Zed not re-requesting); editing the file refreshes. Fix if it recurs: re-request when the server finishes loading.
 - `.rules` contains a block injected by the context-mode plugin: never commit it.

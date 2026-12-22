@@ -24,7 +24,10 @@ if $clean; then
     cargo clean
 fi
 
-cargo build --release --package zed --package cli
+# The artifact list tells script/bolt-sweep which release units are in use.
+mkdir -p target
+cargo build --release --package zed --package cli --message-format=json-render-diagnostics \
+    > target/bolt-release-artifacts.json
 
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' crates/zed/Cargo.toml | head -1)"
 app="target/release/Bolt.app"

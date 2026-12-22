@@ -87,8 +87,6 @@ check_touch_points() {
     fi
 }
 
-# target/ never shrinks on its own: every new base version leaves the previous build artifacts behind. The stamp is
-# taken when the sync starts; once the checks have built everything for the new base, whatever they didn't use goes.
 # Commits that compile fine but may change behavior Bolt relies on: upstream files Bolt edits, the git crates
 # behind `bolt_scm`, the settings defaults.
 list_relevant_commits() {
@@ -101,20 +99,6 @@ list_relevant_commits() {
     paths+=(crates/git crates/git_ui crates/git_ui_core crates/project/src/git_store.rs crates/project/src/git_store)
     git log --no-merges --invert-grep --grep='^Bump to ' --format='  %h %s' "$old_tag..$new_tag" -- "${paths[@]}"
     echo "  (upstream: https://github.com/zed-industries/zed/compare/$old_tag...$new_tag)"
-}
-
-sweep_stamp() {
-    command -v cargo-sweep > /dev/null || return 0
-    grep -qx "sweep.timestamp" .git/info/exclude 2> /dev/null || echo "sweep.timestamp" >> .git/info/exclude
-    cargo sweep --stamp > /dev/null
-}
-
-sweep_unused() {
-    command -v cargo-sweep > /dev/null || return 0
-    [[ -f sweep.timestamp ]] || return 0
-    step "Removing build artifacts unused since the sync started"
-    cargo sweep --file
-    rm -f sweep.timestamp
 }
 
 start() {
@@ -151,8 +135,6 @@ start() {
 
     step "Tagging the rollback point bolt-pre-$new_tag"
     git tag "bolt-pre-$new_tag" bolt
-
-    sweep_stamp
 
     step "Merging on sync/$new_tag"
     git switch --quiet -c "sync/$new_tag" bolt
@@ -225,7 +207,8 @@ continue_sync() {
     step "Upstream commits touching what Bolt builds on (read them for behavior changes)"
     list_relevant_commits "$old_tag" "$new_tag"
 
-    sweep_unused
+    step "Removing the build artifacts of the old base"
+    script/bolt-sweep
 
     echo
     echo "Checks passed for Zed $old_tag → $new_tag. Before --finish:"

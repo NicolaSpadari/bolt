@@ -98,6 +98,9 @@ never rebased; Bolt work goes directly on `main`. Full strategy + design rules: 
 - ✅ Release `.app`: `script/bolt-bundle-mac [--clean] [--install]` → `target/release/Bolt.app` (release + thin LTO,
   Bolt icon `AppIcon.icns`, Info.plist `com.spadari.bolt` + Zed's plist fragments, ad-hoc signature). Clean release
   build ≈ 30–40 min; `--install` copies to /Applications (only on user request).
+- ✅ `script/bolt-sweep [--dry-run]` (2026-12-22): removes stale build artifacts from `target/`, replacing `cargo-sweep`
+  (unmaintained, cleans nothing with Cargo's current layout). Units in use come from Cargo's own artifact list. Run by
+  `bolt-sync --continue`; run it by hand after `bolt-bundle-mac`.
 - ✅ Upstream sync strategy documented (`notes/upstream-sync.md`)
 - ✅ Base on a stable tag (not `main`), `.bolt-zed-version` file, `git rerere` enabled
 - ✅ `script/bolt-sync` (2026-10-17): `[vX.Y.Z]` (default latest stable tag) → `--continue` → `--finish`, `--abort`,
