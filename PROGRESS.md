@@ -164,7 +164,7 @@ git 20 ms and listing 2,109 files 14 ms on a large Nuxt project, on a thread.
 - [x] The projects hang from the name that was clicked, as in Bolt. `⇧⌘P`: reload (the app starts anew with its windows), project settings and tasks, close project; the commands
   used last come first
 - [x] Tabs with changes have Bolt's bar: only the changes, against what, from one to the next, stage, restore, commit. Bolt's keys that had no equivalent
-- [x] Bolt's icon the color of blood; GitHub's sign; completions colored by kind; `⌃Space` in a call shows what it takes too; Helm's templates keep their colors
+- [x] Bolt's icon; GitHub's sign; completions colored by kind; `⌃Space` in a call shows what it takes too; Helm's templates keep their colors
 - Beside Bolt on a large Nuxt project, same files, after two minutes: 71 MB against 210 for the editor alone, window in 0.35 s against 0.45, quitting in 0.1 s against 0.25
 
 ## Known limits

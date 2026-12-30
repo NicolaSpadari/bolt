@@ -194,7 +194,7 @@ fn empty(a: bolt.app.App, f: bolt.app.Frame, mut v: ui.View<bolt.app.Msg>) {
     // `f` counts from the corner of the pane, the lines from that of the window.
     let r = a.frame().whole
     let x = first.x - r.x
-    glyph(mut v, BOLT, x, first.y - r.y - 62.0, 42.0, ui.Color.from_rgb(0xe5404a, 1.0), FACE_ICONS, 38.0)
+    glyph(mut v, BOLT, x, first.y - r.y - 62.0, 42.0, a.theme.get("text"), FACE_ICONS, 38.0)
     put(mut v, "Welcome to Bolt", x + 54.0, first.y - r.y - 62.0, 42.0, a.theme.get("text"), label(20.0))
     let offers = a.welcome()
     for i in 0..offers.len() {

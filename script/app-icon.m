@@ -1,4 +1,4 @@
-/* The icon of the app: Bolt's, Lucide's `bolt`, the color of blood on onyx. Makes the pictures `iconutil` wants.
+/* The icon of the app: Bolt's, Lucide's `bolt`, light gray on a dark gray tile. Makes the pictures `iconutil` wants.
  * Usage: app-icon lucide.ttf OUT.iconset */
 #import <AppKit/AppKit.h>
 
@@ -10,7 +10,7 @@ int main(int argc, char **argv) {
     CGDataProviderRef file = CGDataProviderCreateWithFilename(argv[1]);
     CGFontRef face = file ? CGFontCreateWithDataProvider(file) : NULL;
     if (!face) { fprintf(stderr, "can't read %s\n", argv[1]); return 1; }
-    CTFontRef font = CTFontCreateWithGraphicsFont(face, 590, NULL, NULL);
+    CTFontRef font = CTFontCreateWithGraphicsFont(face, 560, NULL, NULL);
     UniChar bolt = 0xe58c;
     CGGlyph glyph;
     if (!CTFontGetGlyphsForCharacters(font, &bolt, &glyph, 1)) { fprintf(stderr, "no bolt in the font\n"); return 1; }
@@ -26,12 +26,16 @@ int main(int argc, char **argv) {
       CGContextRef c = NSGraphicsContext.currentContext.CGContext;
       /* Apple's grid: a tile of 824 in the middle of 1024. */
       CGContextScaleCTM(c, px / 1024.0, px / 1024.0);
-      NSBezierPath *tile = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(100, 100, 824, 824) xRadius:186 yRadius:186];
-      [[[NSGradient alloc] initWithColors:@[color(0x4a1a20), color(0x1c0d10), color(0x0b0809)]] drawInBezierPath:tile angle:-90];
+      NSBezierPath *tile = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(100, 100, 824, 824) xRadius:185 yRadius:185];
+      [[[NSGradient alloc] initWithStartingColor:color(0x353b45) endingColor:color(0x0f1115)] drawInBezierPath:tile angle:-90];
+      CGContextSaveGState(c);
+      [tile addClip];
+      [[[NSGradient alloc] initWithStartingColor:[NSColor colorWithWhite:1 alpha:0.1] endingColor:[NSColor colorWithWhite:1 alpha:0]] drawInRect:NSMakeRect(100, 512, 824, 412) angle:-90];
+      CGContextRestoreGState(c);
       CGContextTranslateCTM(c, 512 - CGRectGetMidX(box), 512 - CGRectGetMidY(box));
       CGContextAddPath(c, shape);
-      CGContextClip(c);
-      [[[NSGradient alloc] initWithStartingColor:color(0xff5c62) endingColor:color(0xa80f1e)] drawInRect:NSRectFromCGRect(box) angle:-90];
+      [color(0xacb2be) setFill];
+      CGContextFillPath(c);
       NSString *name = [NSString stringWithFormat:@"icon_%dx%d%@.png", size, size, scale == 2 ? @"@2x" : @""];
       [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[out stringByAppendingPathComponent:name] atomically:YES];
     }
