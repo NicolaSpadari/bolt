@@ -65,6 +65,8 @@ threads (servers, scout, watcher) -> mail (channel + one byte on a pipe) -> wind
 - Buttons around the text: add them to `App.knobs`, which gives their place, their command and their state to drawing, clicks and tooltips. A text never saved has the
   path `untitled:NAME` (`File.is_new`): it is skipped like a ghost, and saving it asks for a name (`Effect.SaveAs`, `App.save_to`).
 - The space bar comes as `Key { Space }`, never as `Text`: whoever takes text must take that key too.
+- Text expanders (Espanso) send words as a press of the space bar that carries them: `native/feel.m` takes those events from the queue before `pkg/ui`, which goes by
+  the key, and hands their text over as an input method does. Tried with made-up events only.
 - The system resizes a window in a loop of its own, where ours stands still: `native/feel.m` takes the press on the edge first and sets the frame itself.
 - `App.cursor` says the pointer for what is under it (`App.px`, `App.py`); over the kit's fields it must say `Default`. Fields get their style from `view.field`.
 - `Doc.text` always has `\n`: to the disk goes `Doc.raw()`, never `text.bytes`. Saving tidies (`saving.blood`, `editorconfig.blood`), then the linter fixes, then the formatter,

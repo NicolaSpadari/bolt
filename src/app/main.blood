@@ -295,6 +295,7 @@ priv fn run() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdi
             if !probe.shot.is_empty() { std.sys.Stdio.eprintln("first window ${(std.perf.now_ns() - began) / 1_000_000} ms") }
             bolt.desk.Menus.start(tell.borrow().raw_fd())
             bolt.desk.Menus.hold_edges()
+            bolt.desk.Menus.take_typed()
             bolt.desk.Menus.take_drops()
             bolt.desk.Menus.watch_frames()
             bolt.desk.menus(d.apps[0])

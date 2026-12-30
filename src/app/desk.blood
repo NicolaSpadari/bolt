@@ -11,6 +11,7 @@ pub extern service Menus {
     fn pick(files: bool) = "bolt_pick"
     fn name(name: [u8], dir: [u8]) = "bolt_pick_name"
     fn hold_edges() = "bolt_hold_edges"
+    fn take_typed() = "bolt_take_typed"
     fn look(path: [u8]) = "bolt_look"
     fn take_drops() = "bolt_take_drops"
     fn drag(mut at: [f32]) -> i32 = "bolt_drag"

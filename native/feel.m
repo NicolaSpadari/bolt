@@ -2,7 +2,9 @@
  * size it is drawn, a window that redraws while its edge is dragged, and the About panel. */
 #import <AppKit/AppKit.h>
 #import <CoreText/CoreText.h>
+#include <Carbon/Carbon.h>
 #include <dlfcn.h>
+#include <objc/runtime.h>
 
 /* ---- fonts: these stand in for the system's functions, as in smoothing.c ---- */
 
@@ -148,6 +150,43 @@ void bolt_hold_edges(void) {
   if (monitor) return;
   monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp
                                                   handler:^NSEvent *(NSEvent *event) { return on_mouse(event); }];
+}
+
+/* ---- text typed by other programs ---- */
+
+/* Text expanders send whole words as one press of the space bar that carries them, and `pkg/ui` goes by the key: it would write a space.
+ * Only events made by a program: the space after a dead key carries another sign too. */
+static bool carries_text(NSEvent *event) {
+  if (event.type != NSEventTypeKeyDown || event.keyCode != kVK_Space || !event.characters.length) return false;
+  if (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) return false;
+  if (!event.CGEvent || !CGEventGetIntegerValueField(event.CGEvent, kCGEventSourceUnixProcessID)) return false;
+  return ![event.characters isEqualToString:@" "] && ![event.characters isEqualToString:@"\u00a0"];
+}
+
+static NSView<NSTextInputClient> *typed_into(NSView *view, Class kind) {
+  if ([view isKindOfClass:kind]) return (NSView<NSTextInputClient> *)view;
+  for (NSView *inner in view.subviews) { NSView<NSTextInputClient> *found = typed_into(inner, kind); if (found) return found; }
+  return nil;
+}
+
+static NSEvent *(*next_event)(id, SEL, NSEventMask, NSDate *, NSRunLoopMode, BOOL);
+
+static NSEvent *next_typed(id app, SEL name, NSEventMask mask, NSDate *until, NSRunLoopMode mode, BOOL dequeue) {
+  NSEvent *event = next_event(app, name, mask, until, mode, dequeue);
+  while (dequeue && event && carries_text(event)) {
+    NSView<NSTextInputClient> *view = typed_into(event.window.contentView, objc_getClass("UiMetalView"));
+    if (!view || event.window.attachedSheet) return event;
+    [view insertText:event.characters replacementRange:NSMakeRange(NSNotFound, 0)];
+    event = next_event(app, name, mask, NSDate.distantPast, mode, dequeue);
+  }
+  return event;
+}
+
+/* `pkg/ui` takes the keys from the queue by itself, so a monitor of events doesn't see them. */
+void bolt_take_typed(void) {
+  if (next_event) return;
+  Method method = class_getInstanceMethod(NSApplication.class, @selector(nextEventMatchingMask:untilDate:inMode:dequeue:));
+  next_event = (void *)method_setImplementation(method, (IMP)next_typed);
 }
 
 /* ---- the rest ---- */
