@@ -1,0 +1,696 @@
+/// Search and replace in the whole project, in the sidebar: the fields, the results, what replaces them. Choices are Bolt's
+/// (`notes/features.md` 4), the rules it leaves open VS Code's. The searching is in `search.blood`.
+namespace bolt.app
+
+/// The fields of the panel.
+@derive(Copy, Eq)
+pub enum Slot { What, With, Include, Exclude }
+
+@derive(Copy, Eq)
+pub enum SearchAct { Show, Replace, Refresh, Clear, Collapse, Expand, Case, Word, Regex, With, Details, Ignores, All, One, Dismiss, NextField, PreviousField }
+
+/// A line of the results: a file, or one of its matches.
+@derive(Copy, Eq)
+pub struct SearchRow { pub file: u64, pub hit: Option<u64> = .None }
+
+/// What is under the pointer: a button, a line by its place, a button of that line.
+@derive(Copy, Eq)
+pub enum SearchHot { Nothing, Do(SearchAct), Line(u64), On(u64, SearchAct) }
+
+pub const HUNT_ROW: f32 = 26.25
+const HUNT_HEAD: f32 = 30.0
+const HUNT_FIELD: f32 = 26.0
+const HUNT_BUTTON: f32 = 20.63
+const HUNT_GAP: f32 = 1.88
+/// How long after the last letter it searches, and how long after a file has changed.
+const TYPED_NS: u64 = 250_000_000
+const CHANGED_NS: u64 = 600_000_000
+
+/// A result put away: the `nth` match that looks like `key` in its file, or with no key the whole file.
+@derive(Eq)
+struct Away { path: str, key: str = "", nth: u64 = 0 }
+
+struct Pasts { what: bolt.find.Past = bolt.find.Past {}, include: bolt.find.Past = bolt.find.Past {}, exclude: bolt.find.Past = bolt.find.Past {} }
+
+pub struct Hunt {
+    pub what: ui.TextField = ui.TextField {}
+    pub with: ui.TextField = ui.TextField {}
+    pub include: ui.TextField = ui.TextField {}
+    pub exclude: ui.TextField = ui.TextField {}
+    pub case: bool = false
+    pub word: bool = false
+    pub regex: bool = false
+    pub ignores: bool = true
+    pub replacing: bool = false
+    pub details: bool = false
+    /// The field with the keyboard, while the panel has it.
+    pub focus: Option<Slot> = .None
+    pub found: Vec<bolt.search.Found> = []
+    pub rows: Vec<SearchRow> = []
+    folded: Set<str> = Set.new()
+    away: Vec<Away> = []
+    pub pick: Option<SearchRow> = .None
+    pub hot: SearchHot = .Nothing
+    pub top: f32 = 0.0
+    /// The number of the last search, what it was for, and whether it goes on. A `quiet` one shows nothing until its end.
+    id: u64 = 0
+    pub ran: bolt.search.Query = bolt.search.Query { what: "" }
+    pub busy: bool = false
+    quiet: bool = false
+    /// Its first results have come, in place of the old ones.
+    begun: bool = false
+    fresh: Vec<bolt.search.Found> = []
+    pub limit: bool = false
+    pub wrong: str = ""
+    /// What was replaced, said until the next search.
+    pub done: str = ""
+    /// When to search, and whether only to bring the results up to date.
+    due: Option<u64> = .None
+    late: bool = false
+    /// Files have changed while the panel was not there to be seen.
+    old: bool = false
+    /// What was searched before, and in which files.
+    pasts: Pasts = Pasts {}
+    /// For the thread.
+    pub asks: Vec<bolt.search.Job> = []
+    goal: Option<bolt.lsp.Span> = .None
+    /// The number of the last change made from here.
+    last: u64 = 0
+}
+
+/// Their names and VS Code's own names for them.
+pub fn search_words(c: SearchAct) -> (str, str) {
+    match c {
+        .Show => ("Find in Files", "⇧⌘F")
+        .Replace => ("Replace in Files", "⇧⌘H")
+        .Refresh => ("Refresh Search Results", "")
+        .Clear => ("Clear Search Results", "")
+        .Collapse => ("Collapse All Search Results", "")
+        .Expand => ("Expand All Search Results", "")
+        .Case => ("Match Case", "")
+        .Word => ("Match Whole Word", "")
+        .Regex => ("Use Regular Expression", "")
+        .With => ("Toggle Replace", "")
+        .Details => ("Toggle Search Details", "")
+        .Ignores => ("Use Exclude Settings and Ignore Files", "")
+        .All => ("Replace All", "")
+        .One => ("Replace", "")
+        .Dismiss => ("Dismiss", "")
+        .NextField => ("Focus Next Search Field", "")
+        .PreviousField => ("Focus Previous Search Field", "")
+    }
+}
+
+fn App.hunt_shown(a: App) -> bool { a.side_open && a.view is .Search && !a.tree.root.is_empty() }
+
+/// The field with the keyboard.
+fn App.hunt_field(a: App) -> Option<Slot> { if a.hunt_shown() && a.seat is .Search { a.hunt.focus } else { .None } }
+
+fn Hunt.field(h: Hunt, s: Slot) -> ui.TextField { match s { .What => h.what.clone(), .With => h.with.clone(), .Include => h.include.clone(), .Exclude => h.exclude.clone() } }
+
+fn App.hunt_enter(mut a: App, s: Slot) {
+    a.show_view(.Search)
+    a.panes[a.pane].find.focus = .None
+    a.hunt.focus = .Some(s)
+    match s { .What => a.hunt.what.select_all(), .With => a.hunt.with.select_all(), .Include => a.hunt.include.select_all(), .Exclude => a.hunt.exclude.select_all() }
+}
+
+/// Shows the panel with what is selected in the text, when it is of one line.
+fn App.open_hunt(mut a: App, replacing: bool) {
+    if a.tree.root.is_empty() { return }
+    if replacing { a.hunt.replacing = true }
+    if a.seat is .Text && !a.files.is_empty() {
+        let d = a.files[a.here()].doc
+        let c = d.main()
+        let s = std.text.from_utf8_slice(d.text.bytes.view_of()[c.lo()..c.hi()]) ?? ""
+        if !s.is_empty() && !s.contains("\n") {
+            let seed = if a.hunt.regex { bolt.find.escape(s) } else { move s }
+            if seed != a.hunt.what.value { a.hunt.what.set(seed); a.hunt_soon(TYPED_NS, false) }
+        }
+    }
+    a.menu.open = false
+    a.hunt_enter(if replacing && !a.hunt.what.value.is_empty() { .With } else { .What })
+}
+
+/// A field has changed, or only its caret has: the kit keeps the click that enters it, and tells it this way.
+fn App.hunt_typed(mut a: App, s: Slot, change: ui.FieldChange) {
+    a.panel.typing = false
+    a.panes[a.pane].find.focus = .None
+    a.menu.open = false
+    a.seat = .Search
+    a.hunt.focus = .Some(s)
+    let was = a.hunt.field(s).value
+    let _ = match s { .What => a.hunt.what.apply_change(change), .With => a.hunt.with.apply_change(change), .Include => a.hunt.include.apply_change(change), .Exclude => a.hunt.exclude.apply_change(change) }
+    if !(s is .With) && a.hunt.field(s).value != was { a.hunt_soon(TYPED_NS, false) }
+}
+
+// ---- searching ----
+
+fn App.hunt_soon(mut a: App, after: u64, quiet: bool) {
+    // One that was asked for with new words is worth more than one that only refreshes.
+    if quiet && (a.hunt.ran.what.is_empty() || a.hunt.due.is_some() && !a.hunt.late) { return }
+    a.hunt.due = .Some(a.now + after)
+    a.hunt.late = quiet
+}
+
+/// When `tick_hunt` has something to do.
+pub fn App.next_hunt(a: App) -> Option<u64> { a.hunt.due }
+
+fn App.tick_hunt(mut a: App) {
+    let at = a.hunt.due ?? return
+    if a.now < at { return }
+    a.hunt.due = .None
+    if a.hunt.late && !a.hunt_shown() { a.hunt.old = true; return }
+    a.start_hunt(a.hunt.late)
+}
+
+/// The words, and the files while the details are shown.
+fn App.hunt_query(a: App) -> bolt.search.Query {
+    let h = a.hunt
+    bolt.search.Query { what: h.what.value.clone(), case: h.case, word: h.word, regex: h.regex, include: if h.details { h.include.value.clone() } else { "" }, exclude: if h.details { h.exclude.value.clone() } else { "" }, ignores: h.ignores }
+}
+
+/// Searches, or `quiet`ly does the last search again: the results change at its end, those put away stay away and closed files closed.
+fn App.start_hunt(mut a: App, quiet: bool) {
+    a.hunt.due = .None
+    a.hunt.id += 1
+    a.hunt.quiet = quiet
+    a.hunt.begun = false
+    a.hunt.fresh = []
+    if !quiet {
+        a.hunt.ran = a.hunt_query()
+        a.hunt.pasts.what.note(a.hunt.what.value)
+        a.hunt.pasts.include.note(a.hunt.include.value)
+        a.hunt.pasts.exclude.note(a.hunt.exclude.value)
+        a.hunt.folded = Set.new()
+        a.hunt.away = []
+        a.hunt.pick = .None
+        a.hunt.hot = .Nothing
+        a.hunt.done = ""
+        a.hunt.wrong = ""
+    }
+    a.hunt.busy = !a.hunt.ran.what.is_empty()
+    if !a.hunt.busy { a.hunt.found = []; a.hunt.limit = false; a.lay_hunt() }
+    let open: Vec<bolt.search.Open> = [bolt.search.Open { path: t.path.clone(), bytes: t.doc.text.bytes.clone() } for t in a.files if a.hunt.busy && t.picture.is_none() && !t.is_ghost() && !t.is_new() && (t.doc.is_dirty() || !under(t.path, a.root))]
+    a.hunt.asks.push(bolt.search.Job { id: a.hunt.id, root: a.root.clone(), query: a.hunt.ran.clone(), open: move open, unfolded: a.tree.unfolded() })
+}
+
+fn App.stop_hunt(mut a: App) {
+    a.hunt.id += 1
+    a.hunt.busy = false
+    a.hunt.due = .None
+    a.hunt.asks.push(bolt.search.Job { id: a.hunt.id, root: "", query: bolt.search.Query { what: "" } })
+}
+
+/// Takes what the thread has found.
+pub fn App.take_hits(mut a: App, id: u64, move found: Vec<bolt.search.Found>, end: Option<bolt.search.End>) {
+    if id != a.hunt.id { return }
+    if a.hunt.quiet { for f in move found { a.hunt.fresh.push(f) } } else {
+        if !a.hunt.begun { a.hunt.begun = true; a.hunt.found = []; a.hunt.pick = .None; a.hunt.top = 0.0 }
+        for f in move found { a.hunt.found.push(f) }
+        a.lay_hunt()
+    }
+    let e = end ?? return
+    a.hunt.busy = false
+    a.hunt.limit = e.limit
+    a.hunt.wrong = e.wrong.clone()
+    if a.hunt.quiet { a.refresh_hunt() }
+}
+
+/// What a match looks like, wherever it has moved to.
+fn key_of(h: bolt.search.Hit) -> str { "${h.before}\0${h.was}\0${h.after}" }
+
+/// Puts the results of a quiet search in place of the old ones.
+fn App.refresh_hunt(mut a: App) {
+    let list: Vec<bolt.search.Found> = []
+    for f in move std.mem.take(mut a.hunt.fresh) {
+        let away: Vec<Away> = [w.clone() for w in a.hunt.away if w.path == f.path]
+        if away.view_of().any({ w => w.key.is_empty() }) { continue }
+        if !away.is_empty() {
+            let seen: Map<str, u64> = Map.new()
+            let left: Vec<bolt.search.Hit> = []
+            for h in f.hits {
+                let key = key_of(h)
+                let nth = seen.lookup(key) ?? 0
+                let _ = seen.insert(key.clone(), nth + 1)
+                if !away.view_of().any({ w => w.key == key && w.nth == nth }) { left.push(h.clone()) }
+            }
+            f.hits = move left
+            if f.hits.is_empty() { continue }
+        }
+        list.push(f)
+    }
+    // The picked line is the match that looks the same, else the one in its place.
+    let pick: Option<SearchRow> = .None
+    if a.hunt.pick is .Some(p) {
+        let was = a.hunt.found[p.file]
+        if list.view_of().find_index({ f => f.path == was.path }) is .Some(i) {
+            let hit: Option<u64> = .None
+            if p.hit is .Some(k) {
+                let key = key_of(was.hits[k])
+                hit = .Some(list[i].hits.view_of().find_index({ h => h.at == was.hits[k].at && key_of(h) == key }) ?? list[i].hits.view_of().find_index({ h => key_of(h) == key }) ?? std.num.min(k, list[i].hits.len() - 1))
+            }
+            pick = .Some(SearchRow { file: i, hit })
+        }
+    }
+    a.hunt.pick = pick
+    a.hunt.found = move list
+    a.lay_hunt()
+}
+
+/// The lines, from what was found and what is closed.
+fn App.lay_hunt(mut a: App) {
+    let rows: Vec<SearchRow> = []
+    for i in 0..a.hunt.found.len() {
+        rows.push(SearchRow { file: i })
+        if !a.hunt.folded.contains(a.hunt.found[i].path) { for k in 0..a.hunt.found[i].hits.len() { rows.push(SearchRow { file: i, hit: .Some(k) }) } }
+    }
+    a.hunt.rows = move rows
+    if a.hunt.hot is .Line(_) | .On(_, _) { a.hunt.hot = .Nothing }
+    a.hunt_scroll(a.hunt.top)
+}
+
+pub fn App.hunt_folded(a: App, i: u64) -> bool { a.hunt.folded.contains(a.hunt.found[i].path) }
+
+/// A file with results was edited.
+fn App.hunt_edited(mut a: App, path: str) { if a.hunt.found.view_of().any({ f => f.path == path }) { a.hunt_soon(CHANGED_NS, true) } }
+
+/// Files have changed on disk: those that git ignores don't count, unless they are searched. While they go on changing it doesn't wait more.
+fn App.hunt_changed(mut a: App, changes: Vec<bolt.mail.Change>, lost: bool) {
+    if a.hunt.due.is_some() { return }
+    if lost || changes.view_of().any({ c => !a.hunt.ran.ignores || !a.tree.ignores(c.path) }) { a.hunt_soon(CHANGED_NS, true) }
+}
+
+/// The line under the fields, and whether it says what is wrong.
+pub fn App.hunt_says(a: App) -> (str, bool) {
+    let h = a.hunt
+    if !h.wrong.is_empty() { return (h.wrong.clone(), true) }
+    if !h.done.is_empty() { return (h.done.clone(), false) }
+    if h.ran.what.is_empty() { return ("", false) }
+    let files = h.found.len()
+    if files == 0 { return (if h.busy { "Searching…" } else { "No results found." }, false) }
+    let n: u64 = 0
+    for f in h.found { n += f.hits.len() }
+    ("${count(n, "result")} in ${count(files, "file")}${if h.limit { " (search limit reached)" } else { "" }}", false)
+}
+
+fn count(n: u64, what: str) -> str { if n == 1 { "1 $what" } else { "$n ${what}s" } }
+
+// ---- replacing ----
+
+/// What takes the place of a match.
+pub fn App.hunt_new(a: App, h: bolt.search.Hit) -> str { if a.hunt.ran.regex { bolt.find.expand(a.hunt.with.value, h.groups) } else { a.hunt.with.value.clone() } }
+
+/// Not while what is on screen isn't yet for what was typed.
+fn App.can_replace(a: App) -> bool { a.hunt.replacing && !a.hunt.found.is_empty() && !(a.hunt.busy && !a.hunt.quiet || a.hunt.due.is_some() && !a.hunt.late) }
+
+/// VS Code's question before replacing everything. A long text shows its first ten lines.
+pub fn App.hunt_question(a: App) -> str {
+    let n: u64 = 0
+    for f in a.hunt.found { n += f.hits.len() }
+    let lines = a.hunt.with.value.lines()
+    let with = if lines.len() > 10 { "${std.text.join([lines[i].clone() for i in 0..10], "\n")}\n..." } else { a.hunt.with.value.clone() }
+    "Replace ${count(n, "occurrence")} across ${count(a.hunt.found.len(), "file")}${if with.is_empty() { "" } else { " with '$with'" }}?"
+}
+
+/// Whether result `i` is a link to a file that is among the others too: replacing everywhere changes it once.
+fn Hunt.twin(h: Hunt, i: u64) -> bool {
+    let real = h.found[i].real
+    if real.is_empty() { return false }
+    for k in 0..h.found.len() { if h.found[k].path == real || k < i && h.found[k].real == real { return true } }
+    false
+}
+
+/// Replaces a match, the ones of a file, or without `row` all of them, and saves. As one step, that can be undone.
+fn App.hunt_replace(mut a: App, row: Option<SearchRow>) {
+    if !a.can_replace() { return }
+    let changes: Vec<bolt.lsp.FileEdits> = []
+    let n: u64 = 0
+    for i in 0..a.hunt.found.len() {
+        if row is .Some(r) { if r.file != i { continue } }
+        let f = a.hunt.found[i]
+        if row.is_none() && a.hunt.twin(i) { continue }
+        let edits: Vec<bolt.lsp.Edit> = []
+        for k in 0..f.hits.len() {
+            if row is .Some(r) { if r.hit.is_some() && r.hit != .Some(k) { continue } }
+            edits.push(bolt.lsp.Edit { at: f.hits[k].at, text: a.hunt_new(f.hits[k]), was: .Some(f.hits[k].was.clone()) })
+        }
+        n += edits.len()
+        changes.push(bolt.lsp.FileEdits { path: f.path.clone(), edits: move edits })
+    }
+    // The text stays where it was: the keyboard is here.
+    let (top, left): (f32, f32) = if a.files.is_empty() { (0.0, 0.0) } else { a.scrolled(a.pane) }
+    if !a.change_files(changes, "Replace in Files") { return }
+    if !a.files.is_empty() { a.scroll_to(a.pane, top, left) }
+    a.hunt.last = a.turns
+    for c in changes { if a.files.view_of().any({ t => t.path == c.path }) { a.effects.push(.Plain(c.path.clone())) } }
+    if row is .Some(r) {
+        if r.hit is .Some(k) { a.shift_hits(r.file, k, changes[0].edits[0]) }
+        a.drop_row(r)
+        return
+    }
+    a.hunt.done = "Replaced ${count(n, "occurrence")} across ${count(changes.len(), "file")}${if a.hunt.with.value.is_empty() { "" } else { " with '${a.hunt.with.value}'" }}."
+    a.hunt.found = []
+    a.hunt.pick = .None
+    a.lay_hunt()
+}
+
+/// The matches after one that was replaced have moved.
+fn App.shift_hits(mut a: App, file: u64, k: u64, e: bolt.lsp.Edit) {
+    let t = bolt.text.Text.new(std.bytes.of_str(e.text))
+    let last = t.lines() - 1
+    let end = t.col16(t.len())
+    for i in k + 1..a.hunt.found[file].hits.len() {
+        let p = a.hunt.found[file].hits[i].at
+        let (line, col) = moved_on(e, last, end, p.line, p.col)
+        let (end_line, end_col) = moved_on(e, last, end, p.end_line, p.end_col)
+        a.hunt.found[file].hits[i].at = bolt.lsp.Span { line, col, end_line, end_col }
+    }
+}
+
+/// Where a place after `e` is once it is made: its text has `lines` more lines, and the last is `wide`.
+fn moved_on(e: bolt.lsp.Edit, lines: u64, wide: u64, line: u64, col: u64) -> (u64, u64) {
+    let to = line - e.at.end_line + e.at.line + lines
+    if line > e.at.end_line { (to, col) } else { (to, col - e.at.end_col + wide + (if lines == 0 { e.at.col } else { 0 })) }
+}
+
+/// Hides a result until the next search.
+fn App.dismiss_row(mut a: App, r: SearchRow) {
+    let f = a.hunt.found[r.file]
+    let away = Away { path: f.path.clone() }
+    if r.hit is .Some(k) {
+        let key = key_of(f.hits[k])
+        // Counted with the ones that look the same and are away already.
+        let before: u64 = 0
+        for i in 0..k { if key_of(f.hits[i]) == key { before += 1 } }
+        let nth: u64 = 0
+        loop {
+            if !a.hunt.away.view_of().any({ w => w.path == f.path && w.key == key && w.nth == nth }) { if before == 0 { break }; before -= 1 }
+            nth += 1
+        }
+        away = Away { path: f.path.clone(), key, nth }
+    }
+    a.hunt.away.push(move away)
+    a.drop_row(r)
+}
+
+/// Takes a line out and picks the next one of its kind, or the last.
+fn App.drop_row(mut a: App, r: SearchRow) {
+    let i = r.file
+    if r.hit is .Some(k) { let _ = a.hunt.found[i].hits.try_remove(k) }
+    let gone = r.hit.is_none() || a.hunt.found[i].hits.is_empty()
+    if gone { let _ = a.hunt.found.try_remove(i) }
+    let n = a.hunt.found.len()
+    a.hunt.pick = if n == 0 { .None } else if r.hit is .Some(k) {
+        if !gone && k < a.hunt.found[i].hits.len() { .Some(r) } else {
+            let next = if gone { i } else { i + 1 }
+            if next < n { .Some(SearchRow { file: next, hit: .Some(0) }) } else { .Some(SearchRow { file: n - 1, hit: .Some(a.hunt.found[n - 1].hits.len() - 1) }) }
+        }
+    } else { .Some(SearchRow { file: std.num.min(i, n - 1) }) }
+    if a.hunt.pick is .Some(p) { if p.hit.is_some() { let _ = a.hunt.folded.remove(a.hunt.found[p.file].path) } }
+    a.lay_hunt()
+}
+
+// ---- places ----
+
+/// Where everything is.
+pub struct SearchPlan { pub head: ui.Rect, pub fields: Vec<(Slot, ui.Rect)>, pub buttons: Vec<(SearchAct, ui.Rect)>, pub labels: Vec<(str, ui.Rect)>, pub says: ui.Rect, pub list: ui.Rect }
+
+/// Buttons in a row that ends at `right`.
+fn row_of(acts: Vec<SearchAct>, right: f32, y: f32, h: f32, mut out: Vec<(SearchAct, ui.Rect)>) -> f32 {
+    let x = right - acts.len().to_f32() * (HUNT_BUTTON + HUNT_GAP) + HUNT_GAP
+    for i in 0..acts.len() { out.push((acts[i], ui.Rect { x: x + i.to_f32() * (HUNT_BUTTON + HUNT_GAP), y: y + (h - HUNT_BUTTON) / 2.0, w: HUNT_BUTTON, h: HUNT_BUTTON })) }
+    x
+}
+
+pub fn App.hunt_plan(a: App) -> SearchPlan {
+    let s = a.frame().side
+    let h = a.hunt
+    let buttons: Vec<(SearchAct, ui.Rect)> = []
+    let fields: Vec<(Slot, ui.Rect)> = []
+    let labels: Vec<(str, ui.Rect)> = []
+    let right = s.x + s.w - 1.0 - 7.5
+    let _ = row_of([.Refresh, .Clear, if a.hunt_all_folded() { .Expand } else { .Collapse }], right, s.y, HUNT_HEAD - 1.0, mut buttons)
+    let y = s.y + HUNT_HEAD + 7.5
+    let left = s.x + 7.5 + HUNT_BUTTON + HUNT_GAP
+    let wide = std.num.max(right - left, 0.0)
+    buttons.push((.With, ui.Rect { x: s.x + 7.5, y: y + (HUNT_FIELD - HUNT_BUTTON) / 2.0, w: HUNT_BUTTON, h: HUNT_BUTTON }))
+    fields.push((.What, ui.Rect { x: left, y, w: wide, h: HUNT_FIELD }))
+    let _ = row_of([.Case, .Word, .Regex], right - 1.88, y, HUNT_FIELD, mut buttons)
+    y += HUNT_FIELD + 5.63
+    if h.replacing {
+        fields.push((.With, ui.Rect { x: left, y, w: wide, h: HUNT_FIELD }))
+        let _ = row_of([.All], right - 1.88, y, HUNT_FIELD, mut buttons)
+        y += HUNT_FIELD + 5.63
+    }
+    // It takes no room of its own.
+    buttons.push((.Details, ui.Rect { x: right - 18.75, y, w: 18.75, h: 15.0 }))
+    if h.details {
+        for d in [(Slot.Include, "files to include"), (Slot.Exclude, "files to exclude")] {
+            labels.push((d.1.clone(), ui.Rect { x: s.x + 30.0, y, w: std.num.max(right - s.x - 30.0, 0.0), h: 18.2 }))
+            y += 18.2 + 3.75
+            fields.push((d.0, ui.Rect { x: s.x + 30.0, y, w: std.num.max(right - s.x - 30.0, 0.0), h: HUNT_FIELD }))
+            if d.0 is .Exclude { let _ = row_of([.Ignores], right - 1.88, y, HUNT_FIELD, mut buttons) }
+            y += HUNT_FIELD + 3.75
+        }
+    }
+    y += 3.75
+    let (said, _) = a.hunt_says()
+    let room = std.num.max(s.w - 19.0 - (if h.details { 0.0 } else { 22.0 }), 40.0)
+    // A letter of this size is some 6 points wide: long words go on more lines.
+    let lines = std.f32.ceil(std.text.char_count(said).to_f32() * 6.0 / room)
+    let says = ui.Rect { x: s.x + 9.38, y, w: room, h: if said.is_empty() { 0.0 } else { lines * 14.0 + 6.0 } }
+    y += std.num.max(says.h, if h.details { 0.0 } else { 9.0 })
+    SearchPlan { head: ui.Rect { x: s.x, y: s.y, w: s.w, h: HUNT_HEAD }, fields, buttons, labels, says, list: ui.Rect { x: s.x, y, w: std.num.max(s.w - 1.0, 0.0), h: std.num.max(s.y + s.h - y, 0.0) } }
+}
+
+fn App.hunt_all_folded(a: App) -> bool { !a.hunt.found.is_empty() && a.hunt.rows.len() == a.hunt.found.len() }
+
+/// The buttons of line `i`, which starts at `y`.
+pub fn App.hunt_row_buttons(a: App, y: f32) -> Vec<(SearchAct, ui.Rect)> {
+    let s = a.frame().side
+    let out: Vec<(SearchAct, ui.Rect)> = []
+    let _ = row_of(if a.hunt.replacing { [.One, .Dismiss] } else { [.Dismiss] }, s.x + s.w - 1.0 - 3.75, y, HUNT_ROW, mut out)
+    out
+}
+
+fn App.hunt_scroll(mut a: App, top: f32) { a.hunt.top = std.num.clamp(top, 0.0, std.num.max(a.hunt.rows.len().to_f32() * HUNT_ROW - a.hunt_plan().list.h, 0.0)) }
+
+fn App.hunt_under(a: App, x: f32, y: f32) -> SearchHot {
+    let p = a.hunt_plan()
+    for b in p.buttons { if inside(b.1, x, y) { return .Do(b.0) } }
+    if !inside(p.list, x, y) { return .Nothing }
+    let i = ((y - p.list.y + a.hunt.top) / HUNT_ROW).to_u64()
+    if i >= a.hunt.rows.len() { return .Nothing }
+    for b in a.hunt_row_buttons(p.list.y + i.to_f32() * HUNT_ROW - a.hunt.top) { if inside(b.1, x, y) { return .On(i, b.0) } }
+    .Line(i)
+}
+
+/// The name of the button under the pointer, and where it is.
+pub fn App.hunt_tip(a: App) -> Option<(str, ui.Rect)> {
+    match a.hunt.hot {
+        .Do(c) => { for b in a.hunt_plan().buttons { if b.0 == c { return .Some((search_words(c).0, b.1)) } }; .None }
+        .On(i, c) => {
+            let y = a.hunt_plan().list.y + i.to_f32() * HUNT_ROW - a.hunt.top
+            for b in a.hunt_row_buttons(y) { if b.0 == c { return .Some((if c is .One && a.hunt.rows[i].hit.is_none() { "Replace All in File" } else { search_words(c).0 }, b.1)) } }
+            .None
+        }
+        _ => .None
+    }
+}
+
+// ---- events ----
+
+/// The events of the panel, and its keys. False when they are for something else.
+fn App.on_hunt(mut a: App, ev: ui.InputEvent) -> bool needs { bolt.syntax.Sitter } {
+    let here = inside(a.frame().side, ev.x, ev.y)
+    match ev.kind {
+        .Move => { a.hunt.hot = if here && !a.on_edge && a.drag is .Idle { a.hunt_under(ev.x, ev.y) } else { .Nothing }; false }
+        .Leave => { a.hunt.hot = .Nothing; false }
+        .Wheel { dy, .. } => {
+            if !here { return false }
+            a.hunt_scroll(a.hunt.top + dy)
+            a.hunt.hot = a.hunt_under(ev.x, ev.y)
+            true
+        }
+        .Down { button, clicks } => {
+            a.seat = if here { .Search } else { .Text }
+            if !here { return false }
+            a.menu.open = false
+            a.hunt.focus = .None
+            a.panes[a.pane].find.focus = .None
+            let hot = a.hunt_under(ev.x, ev.y)
+            a.hunt.hot = hot
+            match hot {
+                .Do(c) => if button is .Left { a.hunt_act(c) }
+                .On(i, c) => if button is .Left { a.hunt.pick = .Some(a.hunt.rows[i]); a.hunt_act(c) }
+                .Line(i) => {
+                    let r = a.hunt.rows[i]
+                    a.hunt.pick = .Some(r)
+                    if button is .Left { if r.hit.is_none() { a.hunt_toggle(r.file) } else { a.hunt_go(r, clicks > 1) } }
+                }
+                // Around the text of a field.
+                .Nothing => for f in a.hunt_plan().fields { if inside(f.1, ev.x, ev.y) { a.hunt.focus = .Some(f.0) } }
+            }
+            true
+        }
+        .Key { key, .. } => { if a.seat is .Search { a.hunt_key(key, ev.mods); true } else { false } }
+        .Text { .. } | .Composing { .. } => a.seat is .Search
+        _ => false
+    }
+}
+
+/// Opens a match as a preview, or to stay and with the keyboard.
+fn App.hunt_go(mut a: App, r: SearchRow, stay: bool) {
+    let k = r.hit ?? return
+    let at = a.hunt.found[r.file].hits[k].at
+    a.hunt.goal = .Some(at)
+    a.arrival = .Match(stay)
+    a.effects.push(.Goto { path: a.hunt.found[r.file].path.clone(), at })
+}
+
+/// At the match: selects it, in the middle of the pane.
+fn App.land(mut a: App, stay: bool) {
+    let at = std.mem.take(mut a.hunt.goal) ?? return
+    let i = a.here()
+    let t = a.files[i].doc.text
+    a.files[i].doc.carets = [bolt.doc.Caret { anchor: t.at16(at.line, at.col), head: t.at16(at.end_line, at.end_col) }]
+    let (_, left) = a.scrolled(a.pane)
+    a.scroll_to(a.pane, a.line_y(a.pane, at.line) - (a.frame().text.h - a.settings.line_height) / 2.0, left)
+    // In a text just opened the rows of long lines are not known yet.
+    if a.is_wrapped() { a.reveal() }
+    if stay { let k = a.panes[a.pane].active; a.panes[a.pane].tabs[k].preview = false } else if a.hunt_shown() { a.seat = .Search }
+}
+
+fn App.hunt_toggle(mut a: App, i: u64) {
+    let path = a.hunt.found[i].path.clone()
+    if !a.hunt.folded.remove(path) { let _ = a.hunt.folded.insert(path) }
+    a.lay_hunt()
+}
+
+fn App.hunt_pick(mut a: App, i: u64) {
+    if i >= a.hunt.rows.len() { return }
+    a.hunt.pick = .Some(a.hunt.rows[i])
+    let y = i.to_f32() * HUNT_ROW
+    let h = a.hunt_plan().list.h
+    if y < a.hunt.top { a.hunt_scroll(y) } else if y + HUNT_ROW > a.hunt.top + h { a.hunt_scroll(y + HUNT_ROW - h) }
+}
+
+/// Opens what is picked, else the first match.
+fn App.hunt_confirm(mut a: App) {
+    if a.hunt.found.is_empty() { return }
+    let r = a.hunt.pick ?? SearchRow { file: 0, hit: .Some(0) }
+    a.hunt.pick = .Some(r)
+    if r.hit.is_none() { a.hunt_toggle(r.file) } else { a.hunt_go(r, true) }
+}
+
+fn App.hunt_key(mut a: App, key: ui.KeyIn, mods: ui.Mods) {
+    if mods.cmd {
+        match key {
+            .Backspace => a.hunt_act(.Dismiss)
+            .Up => a.hunt_enter(.What)
+            .Enter => if mods.opt { a.hunt_act(.All) }
+            .Char { ch } => if mods.shift && (ch == '1' || ch == '!') { a.hunt_act(.One) } else if ch == 'z' && !mods.shift { if a.joined(a.hunt.last) is .Some(k) { a.hunt.last = 0; a.hunt.done = ""; a.undo_joint(k, true) } }
+            _ => ()
+        }
+        return
+    }
+    if key is .Escape { if a.hunt.busy { a.stop_hunt() } else { a.seat = .Text; a.lit_at = a.now }; return }
+    if key is .Tab { a.hunt_enter(if mods.shift && a.hunt.details { .Exclude } else { .What }); return }
+    if a.hunt.rows.is_empty() { return }
+    let last = a.hunt.rows.len() - 1
+    let p = a.hunt.pick ?? { a.hunt_pick(if key is .Enter { 1 } else { 0 }); if key is .Enter { a.hunt_confirm() }; return }
+    // A match can be in a file that is closed.
+    let i = a.hunt.rows.view_of().find_index({ r => r == p }) ?? a.hunt.rows.view_of().find_index({ r => r.file == p.file }) ?? 0
+    let page = std.num.max((a.hunt_plan().list.h / HUNT_ROW).to_u64(), 2) - 1
+    match key {
+        .Up => a.hunt_pick(if i > 0 { i - 1 } else { 0 })
+        .Down => a.hunt_pick(std.num.min(i + 1, last))
+        .Home => a.hunt_pick(0)
+        .End => a.hunt_pick(last)
+        .PageUp => a.hunt_pick(if i > page { i - page } else { 0 })
+        .PageDown => a.hunt_pick(std.num.min(i + page, last))
+        .Right => if p.hit.is_none() { if a.hunt_folded(p.file) { a.hunt_toggle(p.file) } else { a.hunt_pick(i + 1) } }
+        .Left => if p.hit.is_some() { a.hunt_pick(a.hunt.rows.view_of().find_index({ r => r.file == p.file }) ?? 0) } else if !a.hunt_folded(p.file) { a.hunt_toggle(p.file) }
+        .Enter => a.hunt_confirm()
+        .Space => if p.hit.is_none() { a.hunt_toggle(p.file) } else { a.hunt_go(p, false) }
+        _ => ()
+    }
+}
+
+/// An earlier content of the field with the keyboard, or a later one. False when there is no more.
+fn App.hunt_recall(mut a: App, back: bool) -> bool {
+    let s = a.hunt.focus ?? return false
+    let now = a.hunt.field(s).value
+    let to: Option<str> = match s { .What => a.hunt.pasts.what.step(now, back), .Include => a.hunt.pasts.include.step(now, back), .Exclude => a.hunt.pasts.exclude.step(now, back), .With => .None }
+    let text = to ?? return false
+    match s { .What => a.hunt.what.set(text), .Include => a.hunt.include.set(text), .Exclude => a.hunt.exclude.set(text), .With => () }
+    a.hunt_enter(s)
+    a.hunt_soon(TYPED_NS, false)
+    true
+}
+
+/// A key that a field leaves to us.
+fn App.hunt_pressed(mut a: App, key: ui.KeyIn) {
+    match key {
+        .Up => { let _ = a.hunt_recall(true) }
+        // With something new to look for it searches at once, else it goes to the results.
+        .Enter => if a.hunt.due.is_some() && !a.hunt.late || a.hunt.found.is_empty() { a.start_hunt(false) } else { a.hunt_confirm() }
+        // Past the last search come the results.
+        .Down => if !a.hunt_recall(false) && !a.hunt.rows.is_empty() { a.hunt.focus = .None; if a.hunt.pick.is_none() { a.hunt_pick(0) } }
+        .Tab => a.hunt_act(.NextField)
+        .Escape => if a.hunt.busy { a.stop_hunt() } else { a.seat = .Text; a.lit_at = a.now }
+        _ => ()
+    }
+}
+
+/// Goes round the fields that are shown.
+fn App.next_field(mut a: App, forth: bool) {
+    let order: Vec<Slot> = [f.0 for f in a.hunt_plan().fields]
+    let n = order.len()
+    let i = if a.hunt.focus is .Some(s) { order.view_of().find_index({ o => o == s }) ?? 0 } else { n - 1 }
+    a.hunt_enter(order[(i + (if forth { 1 } else { n - 1 })) % n])
+}
+
+fn App.hunt_act(mut a: App, c: SearchAct) {
+    match c {
+        .Show => a.open_hunt(false)
+        .Replace => a.open_hunt(true)
+        .Refresh => if !a.hunt.what.value.is_empty() { a.start_hunt(false) }
+        .Clear => {
+            // The second time it empties these too.
+            if a.hunt.what.value.is_empty() && a.hunt.with.value.is_empty() { a.hunt.include.set(""); a.hunt.exclude.set("") }
+            a.hunt.what.set("")
+            a.hunt.with.set("")
+            a.start_hunt(false)
+            a.hunt_enter(.What)
+        }
+        .Collapse => {
+            for f in a.hunt.found { let _ = a.hunt.folded.insert(f.path.clone()) }
+            if a.hunt.pick is .Some(p) { a.hunt.pick = .Some(SearchRow { file: p.file }) }
+            a.lay_hunt()
+        }
+        .Expand => { a.hunt.folded = Set.new(); a.lay_hunt() }
+        .Case => { a.hunt.case = !a.hunt.case; a.hunt_again() }
+        .Word => { a.hunt.word = !a.hunt.word; a.hunt_again() }
+        .Regex => { a.hunt.regex = !a.hunt.regex; a.hunt_again() }
+        .Ignores => { a.hunt.ignores = !a.hunt.ignores; a.hunt_again() }
+        .With => { a.hunt.replacing = !a.hunt.replacing; a.hunt_enter(if a.hunt.replacing { .With } else { .What }) }
+        .Details => {
+            a.hunt.details = !a.hunt.details
+            if a.hunt_query() != a.hunt.ran && !a.hunt.what.value.is_empty() { a.start_hunt(false) }
+            a.hunt_enter(if a.hunt.details { .Include } else { .What })
+        }
+        .All => if a.can_replace() { a.ask = .Some(.ReplaceAll) }
+        .One => if a.hunt.pick is .Some(p) { a.hunt_replace(.Some(p)) }
+        .Dismiss => if a.hunt.pick is .Some(p) { a.dismiss_row(p) }
+        .NextField => a.next_field(true)
+        .PreviousField => a.next_field(false)
+    }
+}
+
+/// A button changed how it searches.
+fn App.hunt_again(mut a: App) {
+    if !a.hunt.what.value.is_empty() { a.start_hunt(false) }
+    if a.hunt.focus.is_none() { a.hunt_enter(.What) }
+}

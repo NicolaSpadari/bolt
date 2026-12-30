@@ -1,0 +1,55 @@
+/// The scrollbar that goes away, and the guide of the caret's block.
+namespace bolt.bar_tests
+
+fn wait(mut a: bolt.app.App, by: u64) { for p in mut a.panes { for t in mut p.tabs { t.bar.at -= std.num.min(by, t.bar.at) } } }
+
+test "the scrollbar shows after the text has moved, and while it has something to say" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            bolt.files_tests.put("$dir/a.txt", "one two\n".repeat(200))?
+            let a = bolt.files_tests.app(dir)
+            a.now = std.perf.now_ns()
+            a.open("$dir/a.txt")?
+            a.settle()
+            let f = a.frame()
+            let (x, y) = (f.text.x + 300.0, f.text.y + 100.0)
+            bolt.files_tests.mouse(mut a, .Move, x, y)
+            let out: Vec<str> = ["${a.bar_shown(a.frame())} ${a.next_bar().is_some()}"]
+            wait(mut a, 1_000_000_000)
+            bolt.files_tests.mouse(mut a, .Move, x, y)
+            out.push("${a.bar_shown(a.frame())} ${a.next_bar().is_some()}")
+            // The caret is still there to be seen, then it isn't.
+            bolt.files_tests.mouse(mut a, .Wheel { dx: 0.0, dy: 10.0, precise: true }, x, y)
+            out.push("${a.bar_shown(a.frame())}")
+            wait(mut a, 1_000_000_000)
+            out.push("${a.bar_shown(a.frame())}")
+            bolt.files_tests.mouse(mut a, .Wheel { dx: 0.0, dy: 500.0, precise: true }, x, y)
+            wait(mut a, 1_000_000_000)
+            out.push("${a.bar_shown(a.frame())}")
+            a.jump(1, 1)
+            a.settle()
+            wait(mut a, 1_000_000_000)
+            out.push("${a.bar_shown(a.frame())}")
+            // Where the pointer is on it.
+            bolt.files_tests.mouse(mut a, .Move, a.frame().text.x + a.frame().text.w - 5.0, y - 90.0)
+            out.push("${a.bar_shown(a.frame())} ${a.over_thumb(0)}")
+            wait(mut a, 1_000_000_000)
+            // A selected word that is elsewhere too.
+            a.files[0].doc.carets = [bolt.doc.Caret { anchor: 0, head: 3 }]
+            a.settle()
+            out.push("${a.bar_shown(a.frame())} ${a.panes[0].tabs[0].bar.same.len()}")
+            a.files[0].doc.carets = [bolt.doc.Caret.at(3)]
+            a.settle()
+            out.push("${a.bar_shown(a.frame())} ${a.panes[0].tabs[0].bar.same.len()}")
+            out
+        }?
+        assert got == ["true true", "false false", "true", "false", "true", "false", "true true", "true 199", "false 0"]
+    }
+}
+
+test "the guide of the caret's block" {
+    let t = bolt.text.Text.new(std.bytes.of_str("a {\n  b {\n    c\n\n    d\n  }\n  e\n}\nf\n"))
+    let all = bolt.fold.regions(t, 2)
+    let held = [if bolt.fold.holding(all, t, 2, line) is .Some((at, r)) { "$at:${r.from}-${r.to}" } else { "" } for line in 0..9u64]
+    assert held == ["0:1-6", "2:2-4", "2:2-4", "2:2-4", "2:2-4", "0:1-6", "0:1-6", "", ""]
+}

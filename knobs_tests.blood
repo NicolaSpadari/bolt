@@ -1,0 +1,141 @@
+/// The buttons around the text, and what they open.
+namespace bolt.knobs_tests
+
+/// Clicks the button that does `c`, in the pane with the keyboard when there are more.
+fn click(mut a: bolt.app.App, c: bolt.app.Cmd) needs { std.sys.Fs, std.sys.Process, std.os.Libc, bolt.syntax.Sitter } {
+    let own = a.frame().whole
+    let knobs = a.knobs()
+    let found: Option<ui.Rect> = .None
+    for k in knobs { if k.cmd == c && (found.is_none() || k.at.x >= own.x && k.at.y >= own.y) { found = .Some(k.at) } }
+    let .Some(r) = found else { return }
+    bolt.files_tests.mouse(mut a, .Move, r.x + 3.0, r.y + 3.0)
+    bolt.files_tests.mouse(mut a, .Down { button: .Left, clicks: 1 }, r.x + 3.0, r.y + 3.0)
+    bolt.files_tests.mouse(mut a, .Up { button: .Left }, r.x + 3.0, r.y + 3.0)
+}
+
+fn menu(a: bolt.app.App) -> str {
+    let .Some(c) = a.context else { return "-" }
+    std.text.join([if l.rule { "|" } else if l.on == .Some(true) { "✓  ${l.label}" } else { l.label.clone() } for l in a.menu_lines(c)], ",")
+}
+
+test "each button does its thing, and none stands on another" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            for n in ["a.ts", "b.ts"] { bolt.files_tests.put("$dir/$n", "let x = 1\n")? }
+            let a = bolt.files_tests.app(dir)
+            for n in ["a.ts", "b.ts"] { a.open("$dir/$n")? }
+            for t in mut a.files { t.w = 100.0 }
+            let out: Vec<str> = []
+            for c in [bolt.app.Cmd.AppMenu, .NewMenu, .SplitMenu, .ViewMenu] { click(mut a, c); out.push(menu(a)); a.context = .None }
+            click(mut a, .Find)
+            out.push("${a.panes[0].find.open}")
+            click(mut a, .Find)
+            out.push("${a.panes[0].find.open}")
+            click(mut a, .Line)
+            out.push("${a.finder.open} ${a.finder.field.value}")
+            a.finder.open = false
+            let knobs = a.knobs()
+            let clash: u64 = 0
+            for i in 0..knobs.len() { for k in 0..i { if bolt.app.inside(knobs[k].at, knobs[i].at.x, knobs[i].at.y) { clash += 1 } } }
+            out.push("$clash ${a.frame().tabs.x > a.frame().nav.x}")
+            out
+        }?
+        assert got == ["Open Settings,Open Settings File,Open Keyboard Shortcuts,|,About Bolt", "New Untitled File,Go to File…,|,Find in Files,Go to Symbol in Workspace…,|,New Terminal", "Split Editor Right,Split Editor Left,Split Editor Up,Split Editor Down", "✓  Semantic Highlights,Inlay Hints,|,✓  Diagnostics,|,✓  Line Numbers,✓  Selection Menu,✓  Auto Signature Help,|,✓  Inline Git Blame,Column Git Blame", "true", "false", "true :", "0 true"]
+    }
+}
+
+test "a zoomed pane has the window, until something else is asked for" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            bolt.files_tests.put("$dir/a", "a")?
+            let a = bolt.files_tests.app(dir)
+            a.open("$dir/a")?
+            a.run(.SplitRight)
+            let small = a.frame().whole.w
+            click(mut a, .ZoomPane)
+            let out: Vec<str> = ["${a.zoomed} ${a.frame().whole.w == a.w - bolt.app.RAIL_W} ${a.edges().len()} ${a.frame().side.w}"]
+            click(mut a, .ZoomPane)
+            out.push("${a.zoomed} ${a.frame().whole.w == small}")
+            for c in [bolt.app.Cmd.Explorer, .PreviousPane, .SplitDown] { a.run(.ZoomPane); a.run(c); out.push("${a.zoomed}") }
+            out
+        }?
+        assert got == ["true true 0 0.0", "false true", "false", "false", "false"]
+    }
+}
+
+test "a new file asks for a name, takes its language and goes on closing" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            bolt.files_tests.put("$dir/there.ts", "old")?
+            let a = bolt.files_tests.app(dir)
+            for _ in 0..2 { a.run(.NewText); bolt.files_tests.listen(mut a) }
+            let out: Vec<str> = [bolt.files_tests.tabs(a)]
+            a.paste("let x = 1")
+            a.settle()
+            // Like a file with changes, but never written by itself.
+            a.settings.autosave = true
+            bolt.files_tests.key(mut a, .Char { ch: 'w' }, true)
+            out.push("${a.ask == .Some(.Unsaved(.Close))}")
+            a.ask = .None
+            let path = a.files[a.here()].path.clone()
+            a.keep(path, true)
+            out.push("${a.files[a.here()].doc.is_dirty()} ${bolt.files_tests.has(path)}")
+            // Nothing chosen: nothing changes.
+            a.saving = .Some((path.clone(), .Close))
+            a.save_to("")
+            out.push(bolt.files_tests.tabs(a))
+            // Over a file that another tab shows.
+            a.open("$dir/there.ts")?
+            a.show(1)
+            a.saving = .Some((path, .Stay))
+            a.save_to("$dir/there.ts")
+            out.push("${bolt.files_tests.tabs(a)} ${a.files[a.here()].lang} ${a.files[a.here()].doc.is_dirty()} ${std.sys.Fs.read_text("$dir/there.ts") ?? ""}")
+            a.saving = .Some(("$dir/there.ts", .Close))
+            a.save_to("$dir/copy.css")
+            out.push("${bolt.files_tests.tabs(a)} ${bolt.files_tests.has("$dir/copy.css")} ${bolt.files_tests.has("$dir/there.ts")}")
+            out
+        }?
+        assert got == ["Untitled-1 Untitled-2*", "true", "true false", "Untitled-1 Untitled-2*", "Untitled-1 there.ts* typescript false let x = 1\n", "Untitled-1* true true"]
+    }
+}
+
+test "the selection grows with the tree and goes back, and the status bar counts it" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            bolt.files_tests.put("$dir/a.vue", "<script setup lang=\"ts\">\nlet x = f(però + 1)\n</script>\n")?
+            let a = bolt.files_tests.app(dir)
+            a.open("$dir/a.vue")?
+            a.files[0].doc.carets = [bolt.doc.Caret.at(37)]
+            a.settle()
+            let out: Vec<str> = [a.caret_place()]
+            for _ in 0..4 { a.run(.Grow); a.settle(); out.push(a.files[0].doc.selected()) }
+            out.push(a.caret_place())
+            for _ in 0..3 { a.run(.Shrink); a.settle() }
+            out.push(a.files[0].doc.selected())
+            // After a move there is nothing to go back to.
+            a.files[0].doc.carets = [bolt.doc.Caret.at(26)]
+            a.run(.Shrink)
+            out.push("${a.files[0].doc.main().head}")
+            out
+        }?
+        assert got == ["2:13", "però", "però + 1", "(però + 1)", "f(però + 1)", "2:20 (11 characters)", "però", "26"]
+    }
+}
+
+test "a language picked by hand" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            bolt.files_tests.put("$dir/a", "x: 1\n")?
+            let a = bolt.files_tests.app(dir)
+            a.open("$dir/a")?
+            let out: Vec<str> = [a.language_name(0)]
+            a.run(.Language)
+            a.finder.field.set("yam")
+            a.refresh_finder()
+            bolt.files_tests.key(mut a, .Enter)
+            out.push(a.language_name(0))
+            out
+        }?
+        assert got == ["Plain Text", "YAML"]
+    }
+}

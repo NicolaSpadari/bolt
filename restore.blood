@@ -1,0 +1,165 @@
+/// Leaving a project and finding it again as it was.
+namespace bolt.app
+
+pub fn App.remember(mut a: App) -> bolt.session.Session {
+    a.park()
+    let panes: Vec<bolt.session.Pane> = []
+    for p in a.panes {
+        let tabs: Vec<bolt.session.Tab> = [{
+            let c = t.carets[t.carets.len() - 1]
+            bolt.session.Tab { path: if t.page.is_some() { a.key_of(t) } else { a.files[t.file].path.clone() }, preview: t.preview, anchor: c.anchor, head: c.head, top: (if t.page is .Some(g) { g.line } else { a.plain_top(t) }).to_f64(), left: t.left.to_f64(), folds: t.folds.lines(a.files[t.file].doc.text), pinned: t.pinned }
+        } for t in p.tabs]
+        panes.push(bolt.session.Pane { tabs, active: p.active })
+    }
+    bolt.session.Session { panes, pane: a.pane, grid: bolt.session.draw(a.grid), w: (if a.full { a.want_w } else { a.w }).to_f64(), h: (if a.full { a.want_h } else { a.h }).to_f64(), side_open: a.side_open, side_w: a.side_w.to_f64(), folders: a.tree.opened(), recent: a.recent.clone(), panel_open: a.panel.open, panel_h: a.panel.h.to_f64(), view: match a.view { .Files => "", .Search => "search", .Git => "git" }, message: a.source.message.text(), terms: a.term_tabs(), term: if a.terms.left.is_empty() { a.terms.at } else { a.terms.left_at }, term_grid: bolt.session.draw(if a.terms.left.is_empty() { a.terms.grid } else { a.terms.left_grid }), terms_shown: a.terms.shown, glimpse: a.glimpse.on, drafts: a.drafts(), placed: a.spot.is_some(), x: (a.spot ?? (0.0, 0.0)).0.to_f64(), y: (a.spot ?? (0.0, 0.0)).1.to_f64(), full: a.full }
+}
+
+/// How many files have changes that are not on the disk.
+pub fn App.unsaved(a: App) -> u64 { let n: u64 = 0; for t in a.files { if t.doc.is_dirty() { n += 1 } }; n }
+
+/// Their texts. One that isn't UTF-8 can't be kept this way, and is missing.
+fn App.drafts(a: App) -> Vec<bolt.session.Draft> {
+    let out: Vec<bolt.session.Draft> = []
+    for t in a.files {
+        if !t.doc.is_dirty() { continue }
+        let text = std.text.from_utf8_slice(t.doc.text.bytes.view_of()) catch { Malformed { .. } => continue }
+        out.push(bolt.session.Draft { path: t.path.clone(), text: text.clone(), lang: t.lang.clone(), guess: t.guess, crlf: t.doc.crlf, disk_ns: t.disk_ns, disk_len: t.disk_len })
+    }
+    out
+}
+
+/// Which unsaved texts there are, to tell whether there are others by now.
+pub fn App.unsaved_now(a: App) -> str { std.text.join(["${t.path}:${t.doc.version}" for t in a.files if t.doc.is_dirty()], "\n") }
+
+/// Opens the unsaved texts before their tabs. One whose file has changed since, or is gone, says so, and is never written over it by itself.
+fn App.take_drafts(mut a: App, drafts: Vec<bolt.session.Draft>) needs { std.sys.Fs } {
+    for d in drafts {
+        let new = d.path.starts_with(UNTITLED)
+        let real = if new { d.path.clone() } else { std.path.resolve(d.path) ?? d.path.clone() }
+        let disk = try std.sys.Fs.stat(real)
+        let same = if disk is .Ok(x) { x.modified.ns.to_u64() == d.disk_ns && x.len == d.disk_len } else { false }
+        let doc = bolt.doc.Doc.new(std.bytes.of_str(d.text), a.settings.tab, a.settings.spaces)
+        doc.crlf = d.crlf
+        // No text of its history is the saved one.
+        doc.saved = 0
+        a.files.push(File { doc: move doc, path: d.path.clone(), real: if real == d.path { "" } else { real.clone() }, name: if new { d.path[UNTITLED.len()..d.path.len()].clone() } else { std.path.file_name(d.path) ?? d.path.clone() }, lang: d.lang.clone(), guess: d.guess, disk_ns: if same { d.disk_ns } else { 0 }, disk_len: d.disk_len, gone: !new && disk is .Err(_) })
+        let i = a.files.len() - 1
+        a.guide(i)
+        if !new && !same && !a.files[i].gone { a.files[i].stale = a.files[i].is_stale() }
+    }
+}
+
+/// Whatever happened to the panes, no unsaved text stays without a tab.
+fn App.show_drafts(mut a: App) needs { std.sys.Fs, bolt.syntax.Sitter } {
+    for path in [t.path.clone() for t in a.files if t.doc.is_dirty()] {
+        let i = a.files.view_of().find_index({ t => t.path == path }) ?? continue
+        if !a.panes.view_of().any({ p => p.tabs.view_of().any({ t => t.file == i }) }) { a.open(path) catch { std.sys.IoError { .. } => () } }
+    }
+}
+
+/// Puts carets, scroll and folds of tab `i` of pane `p`, the one on screen, as they were.
+fn App.put_back(mut a: App, p: u64, i: u64, carets: Vec<bolt.doc.Caret>, top: f32, left: f32, folds: Vec<u64>) {
+    let f = a.panes[p].tabs[i].file
+    let d = a.files[f].doc
+    let n = d.text.len()
+    let lines = d.text.lines()
+    a.panes[p].tabs[i].carets = [d.whole_caret(bolt.doc.Caret { anchor: std.num.min(c.anchor, n), head: std.num.min(c.head, n) }) for c in carets]
+    for line in folds { if line < lines { a.panes[p].tabs[i].folds.set(a.files[f].doc.text, line, true) } }
+    a.files[f].regions = bolt.fold.regions(a.files[f].doc.text, a.files[f].doc.tab)
+    a.panes[p].tabs[i].folds.lay(a.files[f].doc.text, a.files[f].regions)
+    a.load()
+    a.scroll_to(p, top, left)
+}
+
+/// A closed tab as it was left: opened again, it stands there.
+struct Left { path: str, carets: Vec<bolt.doc.Caret>, top: f32, left: f32, folds: Vec<u64> }
+const LEFT_MOST: u64 = 200
+
+fn App.note_left(mut a: App, p: u64, i: u64) {
+    let t = a.panes[p].tabs[i]
+    let f = a.files[t.file]
+    if t.diff || t.page.is_some() || f.is_ghost() || f.is_new() || f.picture.is_some() { return }
+    let left = Left { path: f.path.clone(), carets: t.carets.clone(), top: a.plain_top(t), left: t.left, folds: t.folds.lines(f.doc.text) }
+    a.lefts.retain { l => l.path != left.path }
+    if a.lefts.len() >= LEFT_MOST { let _ = a.lefts.try_remove(0) }
+    a.lefts.push(move left)
+}
+
+/// On an app that has just started. Files that are gone are left out, and so are the panes that had only those.
+pub fn App.restore(mut a: App, s: bolt.session.Session) needs { std.sys.Fs, bolt.syntax.Sitter } {
+    a.want_w = std.num.max(s.w.to_f32(), 400.0)
+    a.want_h = std.num.max(s.h.to_f32(), 300.0)
+    a.side_open = s.side_open
+    a.side_w = std.num.max(s.side_w.to_f32(), SIDE_MIN)
+    a.panel.open = s.panel_open
+    let (left, at, shells) = s.terminals()
+    a.terms.left = left
+    a.terms.left_at = at
+    a.terms.left_grid = shells
+    a.terms.shown = s.terms_shown && !a.terms.left.is_empty()
+    if s.view == "git" { a.view = .Git; a.want_files() }
+    if s.view == "search" { a.view = .Search }
+    a.source.message.set(s.message)
+    a.glimpse.on = s.glimpse
+    a.panel.h = std.num.max(s.panel_h.to_f32(), 100.0)
+    if a.panel.open && !a.terms.shown { a.want_files() }
+    a.tree.reopen(s.folders)
+    if s.placed { a.spot = .Some((s.x.to_f32(), s.y.to_f32())) }
+    a.want_full = s.full
+    a.unrevealed = true
+    a.take_drafts(s.drafts)
+    let .Some(grid) = bolt.session.parse(s.grid, s.panes.len()) else { a.show_drafts(); return }
+    a.grid = grid
+    a.panes = [Pane {} for _ in s.panes]
+    for k in 0..s.panes.len() {
+        a.park()
+        a.pane = k
+        for t in s.panes[k].tabs {
+            a.open(t.path, !t.preview) catch { std.sys.IoError { .. } => continue }
+            let i = a.tab_in(k, t.path) ?? continue
+            a.panes[k].tabs[i].pinned = t.pinned
+            if a.panes[k].tabs[i].page is .Some(g) { let follows = g.follows; a.panes[k].tabs[i].page = .Some(Page { follows, line: t.top.to_f32() }); continue }
+            a.put_back(k, i, [bolt.doc.Caret { anchor: t.anchor, head: t.head }], t.top.to_f32(), t.left.to_f32(), t.folds)
+        }
+        let active = s.panes[k].tabs.get_cloned(s.panes[k].active)
+        if active is .Some(t) { if a.tab_in(k, t.path) is .Some(i) { a.show(i) } }
+    }
+    a.recent = s.recent.clone()
+    a.park()
+    a.pane = std.num.min(s.pane, a.panes.len() - 1)
+    a.load()
+    let k = a.panes.len()
+    while k > 0 { k -= 1; if a.panes[k].tabs.is_empty() { a.close_pane(k) } }
+    a.show_drafts()
+    a.effects.clear()
+    if !a.files.is_empty() { a.show(a.panes[a.pane].active) }
+}
+
+/// Git is changing something, or a file waits to be written: not the moment to put the project away.
+pub fn App.busy(a: App) -> bool { a.deeds > 0 || !a.saves.is_empty() || a.saving.is_some() }
+
+/// What a project that takes the place of another in its window has from it.
+pub struct Place { w: f32, h: f32, focused: bool, calm: bool, full: bool, px: f32, py: f32, cell: f32, small: Vec<f32> }
+pub fn App.clone_place(a: App) -> Place { Place { w: a.w, h: a.h, focused: a.focused, calm: a.calm, full: a.full, px: a.px, py: a.py, cell: a.cell, small: a.small.clone() } }
+pub fn App.take_place(mut a: App, p: Place) {
+    a.w = p.w
+    a.h = p.h
+    a.focused = p.focused
+    a.calm = p.calm
+    a.full = p.full
+    a.want_full = false
+    a.px = p.px
+    a.py = p.py
+    a.cell = p.cell
+    a.small = p.small.clone()
+    a.effects.push(.Configure)
+}
+
+/// All the images the window has for this project.
+pub fn App.images(a: App) -> Vec<ui.ImageId> {
+    let out = a.unused.clone()
+    for t in a.files { if t.picture is .Some(p) { if p.image is .Some(id) { out.push(id) } } }
+    for s in a.pages.shots { if s.1.image is .Some(id) { out.push(id) } }
+    for name in a.labels.art.keys_view() { if a.icon_image(name) is .Some(id) { out.push(id) } }
+    out
+}

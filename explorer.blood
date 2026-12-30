@@ -1,0 +1,222 @@
+/// The menu and the keys of the explorer, its scrollbars, and what is dragged out of it or in from the Finder. What the menu has and
+/// the keys are Bolt's.
+namespace bolt.app
+
+/// A scrollbar of a list: the thumb, what is around it, the least it is long.
+const THUMB: f32 = 6.0
+const THUMB_GAP: f32 = 4.0
+const THUMB_LEAST: f32 = 25.0
+
+fn side_chord(ev: ui.InputEvent) -> Option<Cmd> {
+    let .Key { key, .. } = ev.kind else { return .None }
+    let m = ev.mods
+    if m == (ui.Mods { ctrl: true, shift: true }) { return if key is .Enter { .Some(.OpenOutside) } else { .None } }
+    if m == (ui.Mods { cmd: true }) {
+        return match key { .Left => .Some(.Collapse), .Right => .Some(.ExpandAll), .Char { ch } => match ch { 'n' => .Some(.NewFile), 'd' => .Some(.Duplicate), 'y' => .Some(.QuickLook), _ => .None }, _ => .None }
+    }
+    let .Char { ch } = key else { return .None }
+    if m == (ui.Mods { opt: true }) && (ch == 'd' || ch == '∂') { return .Some(.CompareFiles) }
+    if m == (ui.Mods { cmd: true, opt: true }) && (ch == 'r' || ch == '®') { return .Some(.Reveal) }
+    if m == (ui.Mods { cmd: true, opt: true }) && (ch == 'n' || ch == '˜') { return .Some(.NewFolder) }
+    if m == (ui.Mods { cmd: true, opt: true, shift: true }) && (ch == 'f' || ch == 'F' || ch == 'ƒ' || ch == 'Ï') { return .Some(.FindInFolder) }
+    .None
+}
+
+fn App.is_folder(a: App, path: str) -> bool { path == a.tree.root || (if a.tree.index(path) is .Some(i) { a.tree.rows[i].at.dir } else { false }) }
+
+/// `path` when it is a folder, the one it is in when it isn't. With nothing picked in the explorer, the project.
+fn App.folder_of(a: App, path: str) -> str {
+    if path.is_empty() || a.about.is_empty() && a.seat is .Side && a.tree.pick.is_none() { return a.tree.root.clone() }
+    if a.is_folder(path) { path.clone() } else { std.path.parent(path) ?? a.tree.root.clone() }
+}
+
+fn App.side_menu(mut a: App, x: f32, y: f32) {
+    let repo = !a.source.state.root.is_empty()
+    let groups: Vec<Vec<Cmd>> = if a.tree.pick is .Some(i) {
+        let dir = a.tree.rows[i].at.dir
+        let path = a.tree.rows[i].at.path
+        let repo = repo && a.in_repo(path)
+        [
+            [.NewFile, .NewFolder]
+            if dir { [.Reveal, .OpenOutside, .OpenTerminal] } else { [.Reveal, .OpenOutside, .QuickLook, .OpenTerminal] }
+            if !dir && paged(path) { [.Preview] } else { [] }
+            if dir { [.FindInFolder] } else { [] }
+            if a.tree.pair().is_some() { [.CompareFiles] } else { [] }
+            [.Cut, .Copy, .Duplicate, .Paste, .UndoFile, .RedoFile]
+            [.CopyPath, .CopyRelative]
+            if !repo { [] } else if dir { [.Ignore, .Exclude] } else if a.restorable(a.tree.rows[i].at.path).is_empty() { [.Ignore, .Exclude, .History, .OpenFilePermalink, .CopyFilePermalink] } else { [.Restore, .Ignore, .Exclude, .History, .OpenFilePermalink, .CopyFilePermalink] }
+            [.Rename, .Delete]
+            if dir { [.Unfurl, .Furl] } else { [] }
+        ]
+    } else { [[.NewFile, .NewFolder], [.OpenTerminal], [.FindInFolder], [.Paste, .UndoFile, .RedoFile], [.Unfurl, .Furl]] }
+    let items: Vec<Option<Cmd>> = []
+    for g in groups {
+        if !items.is_empty() && !g.is_empty() { items.push(.None) }
+        for c in g { items.push(.Some(c)) }
+    }
+    a.open_context(x, y, items, "")
+}
+
+/// Of `path`, and of what is picked with it, the files that git can bring back as they were in the last commit.
+fn App.restorable(a: App, path: str) -> Vec<str> {
+    let rows = a.source.state.rows
+    [p.clone() for p in a.subjects(path) if rows.view_of().any({ r => r.path == p && r.kind is .Modified | .Deleted }) && !rows.view_of().any({ r => r.path == p && !(r.kind is .Modified | .Deleted) })]
+}
+
+fn App.ask_restore(mut a: App, path: str) {
+    let paths = a.restorable(path)
+    let n = paths.len()
+    if n == 0 { return }
+    a.doubt("Restore File", "Are you sure you want to discard changes in ${if n == 1 { "'${std.path.file_name(paths[0]) ?? ""}'" } else { "$n files" }}? What is staged goes too, and can't be brought back.", if n == 1 { "Restore File" } else { "Restore $n Files" }, .Restore(paths))
+}
+
+/// The search in the project, only in this folder.
+fn App.find_in_folder(mut a: App, dir: str) {
+    a.open_hunt(false)
+    a.hunt.details = true
+    a.hunt.include.set(if dir == a.root { "" } else { "./${a.short(dir)}" })
+    if !a.hunt.what.value.is_empty() { a.start_hunt(false) }
+}
+
+/// Measures the lines when they have changed, and keeps the names within their widest.
+fn App.fit_side(mut a: App) {
+    if a.tree.wide >= 0.0 { return }
+    let most: f32 = 0.0
+    for r in a.tree.rows { most = std.num.max(most, 20.0 * r.depth.to_f32() + a.small_w(r.at.label) * bolt.view.LABEL / bolt.view.SMALL) }
+    a.tree.wide = most + 56.0
+    a.shift_side(a.tree.left)
+}
+
+fn App.shift_side(mut a: App, left: f32) { a.tree.left = std.num.clamp(left, 0.0, std.num.max(a.tree.wide - a.frame().side.w, 0.0)) }
+
+/// The thumbs of the explorer, and whether each goes down.
+pub fn App.side_bars(a: App) -> Vec<(ui.Rect, bool)> {
+    let s = a.frame().side
+    if s.w <= 0.0 || !(a.view is .Files) { return [] }
+    let out: Vec<(ui.Rect, bool)> = []
+    let tall = a.tree.rows.len().to_f32() * bolt.tree.ROW_H
+    if tall > s.h {
+        let h = std.num.max(s.h * s.h / tall, THUMB_LEAST)
+        out.push((ui.Rect { x: s.x + s.w - 1.0 - THUMB - THUMB_GAP, y: s.y + a.tree.top / (tall - s.h) * (s.h - h), w: THUMB, h }, true))
+    }
+    if a.tree.wide > s.w {
+        let w = std.num.max(s.w * s.w / a.tree.wide, THUMB_LEAST)
+        out.push((ui.Rect { x: s.x + a.tree.left / (a.tree.wide - s.w) * (s.w - w), y: s.y + s.h - THUMB - THUMB_GAP, w, h: THUMB }, false))
+    }
+    out
+}
+
+fn App.over_side_bar(a: App, x: f32, y: f32) -> bool { a.side_bars().view_of().any({ b => inside(b.0, x, y) }) }
+
+fn App.on_side_bars(mut a: App, ev: ui.InputEvent) -> bool {
+    match ev.kind {
+        .Down { button: .Left, .. } => {
+            let bars = a.side_bars()
+            let b = bars[bars.view_of().find_index({ b => inside(b.0, ev.x, ev.y) }) ?? return false]
+            a.drag = .SideBar { down: b.1, grab: if b.1 { ev.y - b.0.y } else { ev.x - b.0.x } }
+            true
+        }
+        .Move => {
+            let .SideBar { down, grab } = a.drag else { return false }
+            let s = a.frame().side
+            for b in a.side_bars() {
+                if b.1 != down { continue }
+                if down { a.tree.scroll((ev.y - grab - s.y) / std.num.max(s.h - b.0.h, 1.0) * (a.tree.rows.len().to_f32() * bolt.tree.ROW_H - s.h), s.h) } else { a.shift_side((ev.x - grab - s.x) / std.num.max(s.w - b.0.w, 1.0) * (a.tree.wide - s.w)) }
+            }
+            true
+        }
+        .Up { .. } | .Cancel => { if !(a.drag is .SideBar { .. }) { return false }; a.drag = .Idle; true }
+        _ => false
+    }
+}
+
+/// Files dragged over the panes or a terminal: shows where they would go. Folders open nowhere, a shell takes them too.
+fn App.aim(mut a: App, paths: Vec<str>, x: f32, y: f32) {
+    a.terms.goal = a.term_pane_at(x, y)
+    a.tab_goal = .None
+    if a.terms.goal.is_some() || paths.view_of().all({ p => a.is_folder(p) }) { return }
+    if a.files.is_empty() { if a.pane_at(x, y) is .Some(p) { a.tab_goal = .Some(Goal { pane: p }) } } else { a.tab_goal = a.goal_at(x, y, true) }
+}
+
+fn App.unaim(mut a: App) -> (Option<Goal>, Option<u64>) { (std.mem.take(mut a.tab_goal), std.mem.take(mut a.terms.goal)) }
+
+/// Files are let go over a pane or a terminal. False when they were not.
+fn App.let_go(mut a: App, paths: Vec<str>, pane: Option<Goal>, term: Option<u64>) -> bool {
+    if term is .Some(p) { a.tell_paths(p, paths); return true }
+    let goal = pane ?? return false
+    a.effects.push(.Drop { paths: [p.clone() for p in paths if !a.is_folder(p)], goal })
+    true
+}
+
+/// Opens files where they were dropped: before a tab, in a pane, or in a new one at its side.
+pub fn App.open_dropped(mut a: App, paths: Vec<str>, goal: Goal) needs { std.sys.Fs, bolt.syntax.Sitter } {
+    if goal.pane >= a.panes.len() { return }
+    if !a.files.is_empty() { a.enter(goal.pane) }
+    a.seat = .Text
+    let placed = false
+    for path in paths {
+        let p = a.pane
+        let was = a.tab_in(p, path).is_some()
+        let shown = a.panes[p].active
+        a.open(path) catch { std.sys.IoError { .. } => { a.warn("Can't open $path"); continue } }
+        if placed || a.tab_in(p, path).is_none() { continue }
+        placed = true
+        if goal.at is .Some(at) { a.move_tab(at) }
+        if goal.side.is_some() && a.panes[p].tabs.len() > 1 || goal.side.is_some() && was {
+            a.carry(goal, was)
+            if was { a.panes[p].active = shown }
+        }
+    }
+}
+
+/// Files from the Finder are over the window.
+pub fn App.drag_over(mut a: App, paths: Vec<str>, x: f32, y: f32) {
+    if a.ask.is_some() { return }
+    let s = a.frame().side
+    let here = a.view is .Files && inside(s, x, y)
+    let over: Option<u64> = if here { a.tree.at(y - s.y) } else { .None }
+    a.tree.drop = if here { .Some(a.tree.dir_of(over)) } else { .None }
+    a.spring_over(over)
+    a.aim(paths, x, y)
+}
+
+pub fn App.drag_away(mut a: App) {
+    a.tree.drop = .None
+    a.spring = .None
+    let _ = a.unaim()
+}
+
+/// What is dragged has left the window: the system goes on with it, as with files of the Finder.
+fn App.drag_out(mut a: App) {
+    a.drag = .Idle
+    a.drag_away()
+    a.effects.push(.DragOut(a.tree.picks()))
+}
+
+/// They were dragged out of this explorer and are back: let go on a folder they move there. False when it is not on one.
+pub fn App.drag_home(mut a: App, paths: Vec<str>, x: f32, y: f32) -> bool {
+    if a.ask.is_some() || !paths.view_of().all({ p => under(p, a.root) }) { return false }
+    a.drag_over(paths, x, y)
+    let dir = a.tree.drop.clone() ?? return false
+    a.drag_away()
+    if paths.view_of().any({ p => under(dir, p) }) { a.warn("A folder can't go into itself"); return true }
+    a.ask_move(paths, dir)
+    true
+}
+
+/// They are let go. The explorer copies them and asks where the name is taken, a terminal gets their paths; a pane opens files, and folders as projects.
+pub fn App.drag_end(mut a: App, paths: Vec<str>, dirs: Vec<str>, x: f32, y: f32) {
+    if a.ask.is_some() { return }
+    a.drag_over(paths, x, y)
+    let into = std.mem.take(mut a.tree.drop)
+    a.spring = .None
+    let (pane, term) = a.unaim()
+    if into is .Some(dir) {
+        if paths.view_of().any({ p => under(dir, p) }) { a.warn("A folder can't go into itself"); return }
+        a.do_ops([.Bring { from: p.clone(), to: "$dir/${std.path.file_name(p) ?? ""}", over: false } for p in paths if (std.path.parent(p) ?? "") != dir])
+        return
+    }
+    let files: Vec<str> = [p.clone() for p in paths if term.is_some() || !dirs.contains(p)]
+    if term.is_none() && pane.is_some() { for p in dirs { a.effects.push(.Folder(p.clone())) } }
+    if !files.is_empty() { let _ = a.let_go(files, pane, term) }
+}

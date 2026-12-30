@@ -1,0 +1,112 @@
+/// The Mac's keys, and the commands on lines and carets. In these texts `|` is a caret, and `^` where its selection starts.
+namespace bolt.strides_tests
+
+fn after(s: str, does: |mut bolt.doc.Doc| -> ()) -> str {
+    let d = bolt.edit_tests.doc(s)
+    does(mut d)
+    bolt.edit_tests.shown(d)
+}
+
+fn joined(s: str, lang: str = "typescript") -> str { after(s) { mut d => d.join_lines(lang) } }
+fn block(s: str, lang: str = "typescript") -> str { after(s) { mut d => d.toggle_block([lang.clone() for _ in d.carets]) } }
+fn swapped(s: str) -> str { after(s) { mut d => d.transpose() } }
+fn lines(s: str) -> str { after(s) { mut d => d.select_lines() } }
+fn ends(s: str) -> str { after(s) { mut d => d.carets_at_ends() } }
+
+/// Every stop of a motion, from the caret on.
+fn stops(s: str, m: bolt.doc.Motion) -> str {
+    let d = bolt.edit_tests.doc(s)
+    let out: Vec<str> = []
+    loop {
+        let was = d.main().head
+        d.move_by(m, false)
+        if d.main().head == was { break }
+        out.push("${d.main().head}")
+    }
+    std.text.join(out, " ")
+}
+
+test "parts of words and paragraphs" {
+    assert stops("|fooBar_baz qux\nx", .PartRight) == "3 6 7 10 14 15 16"
+    assert stops("fooBar_baz qux\nx|", .PartLeft) == "15 14 11 7 6 3 0"
+    assert stops("|a\nb\n\n\nc\n\nd", .ParagraphDown) == "4 8 10"
+    assert stops("a\nb\n\n\nc\n\nd|", .ParagraphUp) == "8 5 0"
+}
+
+test "lines are selected, joined, and get a caret at their ends" {
+    assert lines("a|b\nc\nd") == "^ab\n|c\nd"
+    assert lines("^ab\n|c\nd") == "^ab\nc\n|d"
+    assert ends("a^b\ncd\n|e") == "ab|\ncd|\ne"
+    assert ends("a^b\nc|d") == "ab|\nc|d"
+    assert joined("a|b  \n\t\tc\nd") == "ab| c\nd"
+    assert joined("^a\nb\nc|\nd") == "a b| c\nd"
+    assert joined("a|\n\nb") == "a|\nb"
+    assert joined("// a|\n// b") == "// a| b"
+    assert joined("a|\n// b") == "a| // b"
+    assert joined("- a|\n- b", "markdown") == "- a| b"
+    assert joined("a|") == "a|"
+}
+
+test "a comment around the selection comes and goes" {
+    assert block("a ^b| c") == "a /* ^b| */ c"
+    assert block("a /* ^b| */ c") == "a ^b| c"
+    assert block("a ^/* b */| c") == "a ^b| c"
+    assert block("a|") == "a/* | */"
+    assert block("a/* | */") == "a|"
+    assert block("^<p/>|", "vue") == "<!-- ^<p/>| -->"
+    assert block("^a|", "yaml") == "^a|"
+    assert block("^a\nb|") == "/* ^a\nb| */"
+}
+
+test "characters around the caret change places" {
+    assert swapped("a|bc") == "ba|c"
+    assert swapped("abc|") == "acb|"
+    assert swapped("|ab") == "|ab"
+    assert swapped("a\n|b") == "a\n|b"
+}
+
+test "the keys of the Mac" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = bolt.lines_tests.window(dir, "a.txt", "one two\nthree|\n\nfour")?
+            let ctrl = ui.Mods { ctrl: true }
+            let out: Vec<str> = []
+            let keys: Vec<u32> = ['a', 'f', 'p', 'e', 'n', 'b', 'd', 'h', 't', 'a', 'k', 'k', 'e', 'y']
+            for ch in keys {
+                bolt.lines_tests.press(mut a, .Char { ch }, ctrl)
+                out.push(bolt.edit_tests.shown(a.files[0].doc))
+            }
+            bolt.lines_tests.press(mut a, .Up, ui.Mods { ctrl: true, shift: true })
+            out.push(bolt.edit_tests.shown(a.files[0].doc))
+            out
+        }?
+        assert got == [
+            "one two\n|three\n\nfour", "one two\nt|hree\n\nfour", "o|ne two\nthree\n\nfour", "one two|\nthree\n\nfour", "one two\nthree|\n\nfour", "one two\nthre|e\n\nfour"
+            "one two\nthre|\n\nfour", "one two\nthr|\n\nfour", "one two\ntrh|\n\nfour", "one two\n|trh\n\nfour", "one two\n|\n\nfour", "one two\n|\nfour", "one two\n|\nfour", "one two\ntrh\n|\nfour"
+            "|one two\ntrh\n^\nfour"
+        ]
+    }
+}
+
+test "the carets go back where they were, until the text changes" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = bolt.lines_tests.window(dir, "a.txt", "a|b ab ab")?
+            let cmd = ui.Mods { cmd: true }
+            let out: Vec<str> = []
+            let keys: Vec<u32> = ['d', 'd', 'd', 'u', 'u']
+            for ch in keys { bolt.lines_tests.press(mut a, .Char { ch }, cmd) }
+            out.push(bolt.edit_tests.shown(a.files[0].doc))
+            bolt.lines_tests.press(mut a, .Char { ch: 'u' }, ui.Mods { cmd: true, shift: true })
+            out.push(bolt.edit_tests.shown(a.files[0].doc))
+            bolt.lines_tests.write(mut a, "x")
+            bolt.lines_tests.press(mut a, .Char { ch: 'u' }, cmd)
+            out.push(bolt.edit_tests.shown(a.files[0].doc))
+            a.signed = [("Å", .BlockComment)]
+            bolt.app.update(mut a, .Input(ui.InputEvent { kind: .Text { text: "Å" }, x: 0.0, y: 0.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, mods: ui.Mods {}, time_ns: 0 }))
+            out.push(bolt.edit_tests.shown(a.files[0].doc))
+            out
+        }?
+        assert got == ["^ab| ab ab", "^ab| ^ab| ab", "x| x| ab", "x| x| ab"]
+    }
+}

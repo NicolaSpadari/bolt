@@ -1,0 +1,67 @@
+/// Going through the places of a snippet that was put in the text. The rules are VS Code's: Tab and Shift Tab go from one to the next, the
+/// last one or Escape ends it, and so does the caret going elsewhere.
+namespace bolt.app
+
+pub struct Filling { path: str = "", holes: Vec<bolt.snippet.Hole> = [], at: u64 = 0 }
+
+/// Puts a snippet in place of `from..to` in the active file.
+fn App.fill(mut a: App, from: u64, to: u64, text: str) {
+    let t = a.here()
+    let d = a.files[t].doc
+    let lead = std.text.from_utf8_slice(d.indent_of(d.text.line_of(from)).view_of()) ?? ""
+    let unit = std.text.from_utf8_slice(d.indent_unit(0).view_of()) ?? "\t"
+    let s = bolt.snippet.read(text, lead, unit)
+    a.files[t].doc.put(from, to, s.text)
+    // The places are counted in the new text.
+    a.flush(t)
+    a.filling = Filling { path: a.files[t].path.clone(), holes: [bolt.snippet.Hole { n: h.n, lo: h.lo + from, hi: h.hi + from } for h in s.holes] }
+    a.go_to_hole(a.next_hole(0, true))
+}
+
+/// The number after `n`, or before it: zero is the last one.
+fn App.next_hole(a: App, n: u64, forth: bool) -> u64 {
+    let best: u64 = 0
+    for h in a.filling.holes {
+        if h.n == 0 { continue }
+        if forth { if h.n > n && (best == 0 || h.n < best) { best = h.n } } else if h.n < n && h.n > best { best = h.n }
+    }
+    if !forth && best == 0 { n } else { best }
+}
+
+fn App.go_to_hole(mut a: App, n: u64) {
+    a.files[a.here()].doc.carets = [bolt.doc.Caret { anchor: h.lo, head: h.hi } for h in a.filling.holes if h.n == n]
+    a.filling.at = n
+    if n == 0 { a.filling = Filling {} }
+    a.after()
+}
+
+/// Tab in the places of a snippet. False when there is none.
+fn App.step_hole(mut a: App, forth: bool) -> bool {
+    if a.filling.holes.is_empty() { return false }
+    a.go_to_hole(a.next_hole(a.filling.at, forth))
+    true
+}
+
+/// The places follow the edits of file `t`: what is typed in the one being filled is part of it.
+fn App.follow_holes(mut a: App, t: u64) {
+    if a.filling.holes.is_empty() || a.filling.path != a.files[t].path { return }
+    let at = a.filling.at
+    for s in a.files[t].doc.splices {
+        let from = s.edit.start.to_u64()
+        let to = s.edit.old_end.to_u64()
+        let end = s.edit.new_end.to_u64()
+        for h in mut a.filling.holes {
+            let within = from >= h.lo && to <= h.hi && (h.n == at || from > h.lo && to < h.hi)
+            if within { h.hi = h.hi + end - to; continue }
+            if to <= h.lo { h.lo = h.lo + end - to; h.hi = h.hi + end - to }
+        }
+    }
+}
+
+/// Ends it when the caret is in none of the places.
+fn App.leave_holes(mut a: App) {
+    if a.filling.holes.is_empty() { return }
+    let t = a.files[a.here()]
+    let head = t.doc.main().head
+    if t.path != a.filling.path || !a.filling.holes.view_of().any({ h => head >= h.lo && head <= h.hi }) { a.filling = Filling {} }
+}

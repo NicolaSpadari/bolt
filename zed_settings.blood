@@ -1,0 +1,244 @@
+/// `.zed/settings.json`: what a project says to Zed, and so to Bolt, about its files. The rules are Zed's: what is said of a language counts more
+/// than what is said of all, `.editorconfig` more than both. What isn't known is left out in silence.
+namespace bolt.zed
+
+/// One thing that formats. `Auto` is the project's Prettier if there is one, or else a server; `Fixes` are those of all the linters, our own default.
+@derive(Eq)
+pub enum Step { Auto, Fixes, Prettier, Server(str), Action(str), Command { program: str, args: Vec<str> } }
+
+/// What is said of a language, or of all of them, without a name.
+pub struct Said {
+    pub lang: str = ""
+    pub tab: Option<u64> = .None
+    pub tabs: Option<bool> = .None
+    pub trim: Option<bool> = .None
+    pub last: Option<bool> = .None
+    pub wrap: Option<bool> = .None
+    pub hints: Option<bool> = .None
+    pub format: Option<bool> = .None
+    pub prettier: Option<bool> = .None
+    /// The formatters in order, and what the servers do before them.
+    pub steps: Option<Vec<Step>> = .None
+    pub actions: Vec<(str, bool)> = []
+    pub servers: Option<Vec<str>> = .None
+}
+
+/// `said` begins with what is true of every language; the others have it in them already.
+pub struct Project { pub said: Vec<Said> = [Said {}], pub autosave: Option<bool> = .None, pub lsp: Vec<(str, std.json.Value)> = [] }
+
+/// Bolt lists the servers of these by itself: a list for all the languages doesn't reach them.
+const LISTED: [str; 4] = ["JavaScript", "TypeScript", "TSX", "Vue.js"]
+/// Where Bolt lets Prettier format unless told otherwise.
+const PRETTY: [str; 12] = ["CSS", "GraphQL", "HTML", "JavaScript", "JSON", "JSONC", "Markdown", "SCSS", "TSX", "TypeScript", "Vue.js", "YAML"]
+
+/// Zed's names of our servers, the first is the one that turns it off. The Tailwind server for CSS stands in for the usual one.
+const SERVERS: [(str, str); 16] = [
+    ("vue", "vue-language-server"), ("vtsls", "vtsls"), ("vtsls", "typescript-language-server"), ("eslint", "eslint"), ("stylelint", "stylelint-lsp"), ("stylelint", "stylelint"),
+    ("tailwindcss", "tailwindcss-language-server"), ("tailwindcss-css", "vscode-css-language-server"), ("tailwindcss-css", "tailwindcss-intellisense-css"),
+    ("css", "vscode-css-language-server"), ("css-format", "vscode-css-language-server"), ("scss", "vscode-css-language-server"),
+    ("html", "vscode-html-language-server"), ("json", "json-language-server"), ("json", "vscode-json-language-server"), ("yaml", "yaml-language-server"),
+]
+
+/// Whether a server of ours is the one that Zed calls `name`.
+pub fn is_called(server: str, name: str) -> bool { SERVERS.any({ s => s.0 == server && s.1 == name }) }
+
+/// What Zed calls the language of a file; `lang` is the one of our grammar, if there is one.
+pub fn language(path: str, lang: str) -> str {
+    let name = std.path.file_name(path) ?? ""
+    let end = std.path.extension(path) ?? ""
+    match lang {
+        "vue" => "Vue.js", "typescript" => "TypeScript", "css" => "CSS", "scss" => "SCSS", "yaml" => "YAML", "markdown" => "Markdown", "toml" => "TOML", "dockerfile" => "Dockerfile"
+        "tsx" => if end == "tsx" { "TSX" } else { "JavaScript" }
+        "html" => if end == "svg" || end == "xml" { "XML" } else { "HTML" }
+        "json" => if end == "jsonc" || name.starts_with("tsconfig") || path.contains("/.zed/") || path.contains("/.vscode/") || [".babelrc", ".eslintrc", ".stylelintrc", "devcontainer.json"].any({ n => n == name }) { "JSONC" } else { "JSON" }
+        "bash" => if name.starts_with(".env") { "Env" } else { "Shell Script" }
+        _ => match end {
+            "php" => if name.ends_with(".blade.php") { "Blade" } else { "PHP" }
+            "prisma" => "Prisma", "py" => "Python", "rs" => "Rust", "go" => "Go", "rb" => "Ruby", "java" => "Java", "sql" => "SQL", "less" => "LESS", "graphql" | "gql" => "GraphQL", "diff" | "patch" => "Diff"
+            _ => "Plain Text"
+        }
+    }
+}
+
+pub fn read(text: str) -> Project fails { std.json.Bad } {
+    let v = std.json.Value.parse_bytes(bolt.settings.plain(text))?
+    let all = said(v, "", Said {})
+    let out = Project { said: [all.clone()] }
+    if v.get_view("autosave") is .Some(x) { out.autosave = if x.as_str() is .Some(w) { .Some(w != "off") } else if x.is_object() { .Some(true) } else { .None } }
+    if v.get_view("languages") is .Some(l) { match l { .Object { keys, values } => for i in 0..keys.len() { out.said.push(said(values[i], keys[i], all)) }, _ => () } }
+    if v.get_view("lsp") is .Some(l) { match l { .Object { keys, values } => for i in 0..keys.len() { if values[i].get_view("settings") is .Some(s) { if s.is_object() { out.lsp.push((keys[i].clone(), s.to_owned())) } } }, _ => () } }
+    out
+}
+
+/// What `v` says, and where it says nothing what is said of all the languages.
+priv fn said(v: std.json.Value, lang: str, all: Said) -> Said {
+    let s = Said { lang: lang.clone(), servers: .None, ..all.clone() }
+    if v.get_view("tab_size") is .Some(x) { if x.as_u64() is .Some(n) { if n >= 1 && n <= 16 { s.tab = .Some(n) } } }
+    flag(v, "hard_tabs", mut s.tabs)
+    flag(v, "remove_trailing_whitespace_on_save", mut s.trim)
+    flag(v, "ensure_final_newline_on_save", mut s.last)
+    if v.get_view("soft_wrap") is .Some(x) { match x.as_str() ?? "" { "none" | "prefer_line" => s.wrap = .Some(false), "editor_width" | "bounded" | "preferred_line_length" => s.wrap = .Some(true), _ => () } }
+    if v.get_view("inlay_hints") is .Some(x) { flag(x, "enabled", mut s.hints) }
+    if v.get_view("prettier") is .Some(x) { flag(x, "allowed", mut s.prettier) }
+    // Formatting only the lines that changed is not done: then nothing is, unless the whole file will do too.
+    if v.get_view("format_on_save") is .Some(x) { match x.as_str() ?? "" { "on" | "modifications_if_available" => s.format = .Some(true), "off" | "modifications" => s.format = .Some(false), _ => () } }
+    if v.get_view("formatter") is .Some(x) { if steps(x) is .Some(list) { s.steps = .Some(list) } }
+    if v.get_view("code_actions_on_format") is .Some(x) { match x { .Object { keys, values } => for i in 0..keys.len() {
+        let on = values[i].as_bool() ?? continue
+        s.actions.retain { a => a.0 != keys[i] }
+        s.actions.push((keys[i].clone(), on))
+    }, _ => () } }
+    if v.get_view("language_servers") is .Some(x) { if x.is_array() { s.servers = .Some([(if x.at_view(i) is .Some(n) { n.as_str() ?? "" } else { "" }) for i in 0..x.len()]) } }
+    s
+}
+
+priv fn flag(v: std.json.Value, key: str, mut out: Option<bool>) { if v.get_view(key) is .Some(x) { if x.as_bool() is .Some(on) { out = .Some(on) } } }
+
+/// One formatter or a list of them. `None` when one is not understood: then nothing was said.
+priv fn steps(v: std.json.Value) -> Option<Vec<Step>> {
+    let out: Vec<Step> = []
+    if v.is_array() { for i in 0..v.len() { if v.at_view(i) is .Some(x) { if !step(x, mut out) { return .None } } } } else if !step(v, mut out) { return .None }
+    .Some(move out)
+}
+
+priv fn step(v: std.json.Value, mut out: Vec<Step>) -> bool {
+    if v.as_str() is .Some(name) {
+        match name { "auto" => out.push(.Auto), "prettier" => out.push(.Prettier), "language_server" => out.push(.Server("")), "none" => (), _ => return false }
+        return true
+    }
+    if v.get_view("code_action") is .Some(x) { if x.as_str() is .Some(kind) { out.push(.Action(kind)); return true } }
+    if v.get_view("language_server") is .Some(x) { out.push(.Server(if x.get_view("name") is .Some(n) { n.as_str() ?? "" } else { "" })); return true }
+    if v.get_view("external") is .Some(x) { if x.get_view("command") is .Some(c) { if c.as_str() is .Some(program) {
+        let args: Vec<str> = []
+        if x.get_view("arguments") is .Some(all) { for i in 0..all.len() { if all.at_view(i) is .Some(a) { args.push(a.as_str() ?? "") } } }
+        out.push(.Command { program, args })
+        return true
+    } } }
+    false
+}
+
+/// Where in `said` a language is: at the start when nothing is said of it alone.
+pub fn Project.of(p: Project, lang: str) -> u64 { p.said.view_of().find_index({ s => s.lang == lang }) ?? 0 }
+
+/// Whether Prettier may format a language when nobody else is asked to.
+pub fn Project.lets_prettier(p: Project, lang: str) -> bool { p.said[p.of(lang)].prettier ?? PRETTY.any({ n => n == lang }) }
+
+/// Whether a server of ours is to work on a language; `usual` when it does if nobody says anything.
+pub fn Project.wants(p: Project, server: str, lang: str, usual: bool) -> bool {
+    let k = p.of(lang)
+    let own = k > 0 && p.said[k].servers.is_some()
+    if !own && LISTED.any({ n => n == lang }) { return usual }
+    let list = p.said[if own { k } else { 0 }].servers ?? return usual
+    let names: Vec<str> = [s.1.clone() for s in SERVERS if s.0 == server]
+    // Those that are there only to format are nobody's choice.
+    if names.is_empty() { return usual }
+    if names.view_of().any({ n => list.contains(n) }) { return true }
+    usual && list.contains("...") && !list.contains("!${names[0]}")
+}
+
+/// What the project says of a server of ours, in the shape of the server's own settings.
+pub fn Project.settings(p: Project, server: str) -> std.json.Value {
+    for s in p.lsp { if is_called(server, s.0) { return if server == "tailwindcss" { std.json.Value.parse("{\"tailwindCSS\":${s.1.encode()}}") ?? .Null } else { s.1.clone() } } }
+    .Null
+}
+
+/// `over` put over `under`: objects are joined key by key, anything else takes the place of what was there. With `lists` those are joined too.
+pub fn merged(under: std.json.Value, over: std.json.Value, lists: bool) -> std.json.Value {
+    match over {
+        .Null => under.clone()
+        .Object { keys, values } => match under {
+            .Object { keys: old, values: had } => {
+                let names = old.clone()
+                let all = had.clone()
+                for i in 0..keys.len() {
+                    if names.view_of().find_index({ n => n == keys[i] }) is .Some(k) { all[k] = merged(all[k], values[i], lists) } else { names.push(keys[i].clone()); all.push(values[i].clone()) }
+                }
+                .Object { keys: move names, values: move all }
+            }
+            _ => over.clone()
+        }
+        _ => {
+            if !(lists && under.is_array() && over.is_array()) { return over.clone() }
+            let both: Vec<str> = []
+            for v in [under.clone(), over.clone()] { for i in 0..v.len() { if v.at_view(i) is .Some(x) { let s = x.encode(); if !both.contains(s) { both.push(s) } } } }
+            std.json.Value.parse("[${std.text.join(both, ",")}]") ?? over.clone()
+        }
+    }
+}
+
+namespace bolt.app
+
+/// How a file is to be treated: what its project says, or else the user's settings, or else our defaults.
+@derive(Copy)
+struct Rules { tab: Option<u64>, tabs: Option<bool>, trim: bool, last: bool, wrap: bool, hints: bool, format: bool }
+
+/// Reads what the project says, at the start and when it changes.
+pub fn App.heed_project(mut a: App) needs { std.sys.Fs } {
+    if a.root.is_empty() { return }
+    let text = std.sys.Fs.read_text("${a.root}/.zed/settings.json") ?? ""
+    if text == a.project_text { return }
+    a.project_text = text.clone()
+    let new = if text.trim().is_empty() { bolt.zed.Project {} } else { bolt.zed.read(text) catch { std.json.Bad { .. } => { a.warn(".zed/settings.json has a mistake: it is not used"); bolt.zed.Project {} } } }
+    let old = std.mem.replace(mut a.project, move new)
+    // As for the user's settings: the probe must not save by itself.
+    if a.config.is_empty() { a.project.autosave = .None }
+    a.looked.clear()
+    // The servers are told only at their start.
+    if !a.servers.is_empty() && served(old) != served(a.project) { a.restart = true }
+}
+
+/// All that a project says of the servers.
+fn served(p: bolt.zed.Project) -> str {
+    let out = ""
+    for s in p.lsp { out.push("${s.0} ${s.1.encode()} ") }
+    for s in p.said { if s.servers is .Some(list) { out.push("${s.lang}: ${std.text.join(list, " ")} ") } }
+    out
+}
+
+fn App.zed_lang(a: App, i: u64) -> str { bolt.zed.language(a.files[i].path, a.files[i].lang) }
+
+fn App.rules(a: App, i: u64) -> Rules { a.rules_for(a.files[i].path, a.files[i].lang) }
+
+fn App.rules_for(a: App, path: str, lang: str) -> Rules {
+    let k = a.project.of(bolt.zed.language(path, lang))
+    let patch = path.ends_with(".diff") || path.ends_with(".patch")
+    let hints = a.project.said[k].hints ?? a.settings.hints
+    Rules {
+        tab: a.project.said[k].tab
+        tabs: a.project.said[k].tabs
+        // In Markdown two spaces at the end break the line.
+        trim: a.project.said[k].trim ?? (a.settings.trim && !patch && lang != "markdown")
+        last: a.project.said[k].last ?? (a.settings.last_break && !patch)
+        wrap: a.project.said[k].wrap ?? a.settings.wraps(lang)
+        hints: a.hinting ?? hints
+        format: a.project.said[k].format ?? a.settings.formats(server_lang(path, lang))
+    }
+}
+
+/// Whether the active file has hints.
+fn App.hints_on(a: App) -> bool { if a.files.is_empty() { a.hinting ?? a.settings.hints } else { a.rules(a.here()).hints } }
+
+/// Whether files are saved when the keyboard leaves them.
+fn App.saves_itself(a: App) -> bool { a.project.autosave ?? a.settings.autosave }
+
+/// Whether server `k` works on file `i`.
+fn App.serves(a: App, k: u64, i: u64) -> bool { a.project.wants(a.servers[k].name, a.zed_lang(i), true) }
+
+/// What formatting file `i` is made of. When a project names the steps, those are all; else saving begins with the fixes of the linters.
+fn App.steps(a: App, i: u64, saving: bool, by_itself: bool) -> Vec<bolt.zed.Step> {
+    let k = a.project.of(a.zed_lang(i))
+    let on = a.rules(i).format
+    if saving && a.project.said[k].format == .Some(false) { return [] }
+    let out: Vec<bolt.zed.Step> = []
+    let named = a.project.said[k].steps.is_some() || !a.project.said[k].actions.is_empty()
+    if named && (on || !saving) {
+        for x in a.project.said[k].actions { if x.1 { out.push(.Action(x.0.clone())) } }
+        for s in a.project.said[k].steps ?? [.Auto] { out.push(s.clone()) }
+        return out
+    }
+    // As in Bolt, what a project asks for runs on saving only where formatting on saving is on.
+    if named { return [] }
+    if saving && match a.settings.fix { .Always => true, .Explicit => !by_itself, .Never => false } { out.push(.Fixes) }
+    if on || !saving { out.push(.Auto) }
+    out
+}

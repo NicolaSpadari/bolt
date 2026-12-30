@@ -1,0 +1,121 @@
+/// The scrollbar of the text. It shows for a second after the text has moved, and as long as it has something to say. The rules are Bolt's.
+namespace bolt.app
+
+const BAR_NS: u64 = 1_000_000_000
+const SAME_MOST: u64 = 10_000
+
+/// When the text last moved and where it was then, down and across; where else the selected text occurs, and what that was found for: version, start and end.
+pub struct Bar { at: u64 = 0, top: f32 = -1.0, left: f32 = 0.0, pub same: Vec<u64> = [], found: Option<(u64, u64, u64)> = .None }
+
+/// The carets of pane `p`, wherever the keyboard is.
+fn App.carets_in(a: App, p: u64) -> Vec<bolt.doc.Caret> { if p == a.pane { a.files[a.here()].doc.carets.clone() } else { a.panes[p].tabs[a.panes[p].active].carets.clone() } }
+
+/// Every turn: whether the texts have moved, and what is selected in them.
+fn App.follow_bars(mut a: App) {
+    for p in 0..a.panes.len() {
+        let i = a.panes[p].active
+        if a.on_page(p) || a.files[a.panes[p].tabs[i].file].picture.is_some() { continue }
+        if a.panes[p].tabs[i].left != a.panes[p].tabs[i].bar.left { a.panes[p].tabs[i].bar.left = a.panes[p].tabs[i].left; a.panes[p].tabs[i].bar.at = a.now }
+        if a.panes[p].tabs[i].top != a.panes[p].tabs[i].bar.top { a.panes[p].tabs[i].bar.top = a.panes[p].tabs[i].top; a.panes[p].tabs[i].bar.at = a.now }
+        // While it is being selected it changes at every move of the mouse.
+        if !(a.drag is .Text(_)) { a.find_same(p) }
+    }
+}
+
+/// Finds the other places of a text selected on one line.
+fn App.find_same(mut a: App, p: u64) {
+    let i = a.panes[p].active
+    let carets = a.carets_in(p)
+    let d = a.files[a.panes[p].tabs[i].file].doc
+    let c = carets[0]
+    let one = carets.len() == 1 && !c.is_empty() && !a.panes[p].find.open && d.text.len() <= SCAN_MOST && d.text.line_of(c.lo()) == d.text.line_of(c.hi())
+    let found: Option<(u64, u64, u64)> = if one { .Some((d.version, c.lo(), c.hi())) } else { .None }
+    if a.panes[p].tabs[i].bar.found == found { return }
+    let same: Vec<u64> = []
+    let bytes = d.text.bytes.view_of()
+    if one && bytes[c.lo()..c.hi()].any({ b => b != ' ' && b != '\t' }) {
+        let at: u64 = 0
+        while bolt.doc.find(bytes, bytes[c.lo()..c.hi()], at) is .Some(hit) {
+            if hit != c.lo() { same.push(hit) }
+            if same.len() == SAME_MOST { break }
+            at = hit + c.hi() - c.lo()
+        }
+    }
+    a.panes[p].tabs[i].bar.found = found
+    a.panes[p].tabs[i].bar.same = move same
+}
+
+/// How far apart two rows are in the scrollbar.
+pub fn App.bar_unit(a: App, f: Frame) -> f32 {
+    let last = a.last_row(f.pane)
+    if last == 0 { a.settings.line_height } else { (f.text.h - a.thumb(f).1) / last.to_f32() }
+}
+
+/// The row of a byte, among all those of pane `p`.
+pub fn App.row_of_byte(a: App, p: u64, at: u64) -> u64 {
+    let t = a.panes[p].tabs[a.panes[p].active]
+    let line = a.files[t.file].doc.text.line_of(at)
+    t.folds.row(line) + (if t.folds.wraps.find(line) is .Some(k) { t.folds.wraps.spot_in(k, a.col_of(p, at)).0 } else { 0 })
+}
+
+/// The uses of the symbol at the caret are those of the file that pane `p` shows.
+pub fn App.uses_here(a: App, p: u64) -> bool { p == a.pane && !a.uses.spots.is_empty() && a.uses.path == a.files[a.panes[p].tabs[a.panes[p].active].file].path }
+
+/// It has something to say: a change, a match, a problem, or a caret out of sight.
+fn App.bar_needed(a: App, f: Frame) -> bool {
+    let own = a.panes[f.pane]
+    let tab = own.tabs[own.active]
+    let t = a.files[tab.file]
+    if !t.match_.hunks.is_empty() || !t.match_.staged.is_empty() || !t.match_.clashes.is_empty() || a.settings.problems && !t.problems.is_empty() || !tab.bar.same.is_empty() || a.uses_here(f.pane) || own.find.open && !own.find.hits.is_empty() || a.is_untracked(t.path) { return true }
+    let lh = a.settings.line_height
+    a.carets_in(f.pane).view_of().any({ c => let y = a.row_of_byte(f.pane, c.head).to_f32() * lh; y + lh <= tab.top || y >= tab.top + f.text.h })
+}
+
+pub fn App.bar_shown(a: App, f: Frame) -> bool {
+    let tab = a.panes[f.pane].tabs[a.panes[f.pane].active]
+    a.now < tab.bar.at + BAR_NS || a.bar_needed(f)
+}
+
+/// The pointer is on the thumb, and nothing is being dragged.
+pub fn App.over_thumb(a: App, p: u64) -> bool {
+    let f = a.frame_of(p)
+    let (top, h) = a.thumb(f)
+    a.drag is .Idle && a.context.is_none() && !a.finder.open && inside(ui.Rect { x: f.text.x + f.text.w - BAR_W, y: top, w: BAR_W, h }, a.px, a.py)
+}
+
+/// The scrollbar at the foot of the text, while the other shows and lines go past the edge: its track, and where the thumb begins and how
+/// wide it is.
+pub fn App.slider(a: App, f: Frame) -> Option<(ui.Rect, f32, f32)> {
+    if a.files[a.panes[f.pane].tabs[a.panes[f.pane].active].file].picture.is_some() || a.on_page(f.pane) || !a.bar_shown(f) { return .None }
+    let most = a.slide_most(f.pane)
+    if most <= 0.0 { return .None }
+    let track = ui.Rect { x: f.text.x + f.gutter, y: f.text.y + f.text.h - BAR_W, w: std.num.max(f.text.w - f.gutter - BAR_W, 1.0), h: BAR_W }
+    let w = std.num.min(std.num.max(track.w * track.w / (track.w + most), 25.0), track.w)
+    .Some((track, track.x + a.scrolled(f.pane).1 / most * (track.w - w), w))
+}
+
+/// How far to the right pane `p` can go: at least where it is.
+fn App.slide_most(a: App, p: u64) -> f32 { std.num.max(a.overflow(p), a.scrolled(p).1) }
+
+pub fn App.on_slider(a: App, p: u64) -> bool { if a.slider(a.frame_of(p)) is .Some((r, _, _)) { inside(r, a.px, a.py) } else { false } }
+
+fn App.slide(mut a: App, x: f32) {
+    let .Some((r, _, w)) = a.slider(a.frame()) else { return }
+    a.scroll_to(a.pane, a.scrolled(a.pane).0, std.num.clamp((x - r.x) / std.num.max(r.w - w, 1.0), 0.0, 1.0) * a.slide_most(a.pane))
+}
+
+/// Moving over it shows it too.
+fn App.touch_bar(mut a: App, p: u64) {
+    let f = a.frame_of(p)
+    if a.on_page(p) || !inside(f.text, a.px, a.py) || a.px < f.text.x + f.text.w - BAR_W && (a.py < f.text.y + f.text.h - BAR_W || a.overflow(p) <= 0.0) { return }
+    let i = a.panes[p].active
+    a.panes[p].tabs[i].bar.at = a.now
+}
+
+/// When the next one goes away.
+pub fn App.next_bar(a: App) -> Option<u64> {
+    let least: Option<u64> = .None
+    if a.files.is_empty() { return least }
+    for p in a.panes { let end = p.tabs[p.active].bar.at + BAR_NS; if end > a.now && p.tabs[p.active].bar.at > 0 { least = .Some(std.num.min(least ?? end, end)) } }
+    least
+}

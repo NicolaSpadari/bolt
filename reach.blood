@@ -1,0 +1,146 @@
+/// Cmd and a click: on the address of a page, on the path of a file, else on a name. What counts as a path is Bolt's rule.
+namespace bolt.app
+
+/// The longest word looked at.
+const REACH_MOST: u64 = 2048
+
+/// The paths a word may stand for, for the scout to look at. `lo..hi` is the word, `go` that the click has been made.
+pub struct Reach { path: str = "", version: u64 = 0, lo: u64 = 0, hi: u64 = 0, token: u64 = 0, tries: Vec<Try> = [], found: Option<u64> = .None, waits: bool = false, go: Option<u64> = .None, x: f32 = 0.0, y: f32 = 0.0 }
+
+/// A path, the place after it as in `a.ts:12:3`, and which bytes of the text say so.
+pub struct Try { pub path: str, pub line: u64 = 0, pub col: u64 = 0, pub lo: u64, pub hi: u64 }
+
+fn blank(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+
+/// The address of a page around byte `at`: its place and itself.
+pub fn address_at(b: [u8], at: u64) -> Option<(u64, u64, str)> {
+    let lo = at
+    let hi = at
+    while lo > 0 && !blank(b[lo - 1]) { lo -= 1; if at - lo > REACH_MOST { return .None } }
+    while hi < b.len && !blank(b[hi]) { hi += 1; if hi - at > REACH_MOST { return .None } }
+    let word = std.text.from_utf8_slice(b[lo..hi]) ?? return .None
+    for start in ["https://", "http://"] {
+        let from: u64 = 0
+        loop {
+            let k = word.find_from(start, from) ?? break
+            let end = k + start.len()
+            let open: Vec<u8> = []
+            while end < word.len() {
+                let c = word.byte(end)
+                if c == '"' || c == '\'' || c == '`' || c == '<' || c == '>' || c == '\\' || c == '{' || c == '}' || c == '|' { break }
+                // A bracket closed here and not opened here is around the address.
+                if c == '(' { open.push(')') } else if c == '[' { open.push(']') } else if c == ')' || c == ']' { if open.try_pop() != .Some(c) { break } }
+                end += 1
+            }
+            while end > k + start.len() && ".,;:!?".contains(word[end - 1..end]) { end -= 1 }
+            if at - lo >= k && at - lo < end && end > k + start.len() { return .Some((lo + k, lo + end, word[k..end].clone())) }
+            from = std.num.max(end, k + start.len())
+        }
+    }
+    .None
+}
+
+/// What around byte `at` may be the path of a file, the likeliest first: the word up to blanks and quotes, without the punctuation around it,
+/// and what a Markdown link leads to.
+pub fn names_at(b: [u8], at: u64) -> Vec<(u64, u64, str)> {
+    let lo = at
+    let hi = at
+    while lo > 0 && !blank(b[lo - 1]) && b[lo - 1] != '"' && b[lo - 1] != '\'' { lo -= 1; if at - lo > REACH_MOST { return [] } }
+    while hi < b.len && !blank(b[hi]) && b[hi] != '"' && b[hi] != '\'' { hi += 1; if hi - at > REACH_MOST { return [] } }
+    let word = std.text.from_utf8_slice(b[lo..hi]) ?? return []
+    let from: u64 = 0
+    let to = word.len()
+    while from < to && "`([{<".contains(word[from..word.floor_char_boundary(from + 1)]) && word.byte(from) < 0x80 { from += 1 }
+    while to > from && word.byte(to - 1) < 0x80 && "`)]}>.,:;!?".contains(word[to - 1..to]) { to -= 1 }
+    let quoted = lo > 0 && !blank(b[lo - 1])
+    let out: Vec<(u64, u64, str)> = []
+    if from < to && (from > 0 || to < word.len()) { out.push((lo + from, lo + to, word[from..to].clone())) }
+    if (try word.find("](")) is .Ok(k) { if (try word.find_from(")", k + 2)) is .Ok(end) { if end > k + 2 { out.push((lo + k + 2, lo + end, word[k + 2..end].clone())) } } }
+    if !word.is_empty() { out.push((lo, hi, word.clone())) }
+    // A name without a slash, a dot or quotes is not worth a look.
+    out.retain { x => quoted || x.2.contains("/") || x.2.contains(".") }
+    out
+}
+
+/// `a.ts:12:3` and `a.ts(12,3)`: the path, the line and the column. Zero is none.
+pub fn placed(s: str) -> (str, u64, u64) {
+    let parts = s.replace("(", ":").replace(",", ":").replace(")", "").split(":")
+    let line = if parts.len() > 1 { std.num.parse_u64(parts[1]) ?? 0 } else { 0 }
+    if line == 0 { return (s.clone(), 0, 0) }
+    (parts[0].clone(), line, if parts.len() > 2 { std.num.parse_u64(parts[2]) ?? 1 } else { 1 })
+}
+
+/// The ends that a language leaves out of its paths.
+fn endings(lang: str) -> Vec<str> { match lang { "typescript" => [".ts", ".mts", ".cts"], "tsx" => [".tsx", ".jsx", ".js", ".mjs"], "vue" => [".vue", ".ts"], "css" => [".css"], "scss" => [".scss"], "markdown" => [".md"], _ => [] } }
+
+/// Every path to look at for byte `at` of file `i`: from the project, then from the folder of the file.
+fn App.tries_at(a: App, i: u64, at: u64) -> Vec<Try> {
+    let out: Vec<Try> = []
+    let dir = std.path.parent(a.files[i].place()) ?? ""
+    let roots: Vec<str> = if a.root.is_empty() || a.root == dir { [dir] } else { [a.root.clone(), dir] }
+    for (lo, hi, name) in names_at(a.files[i].doc.text.bytes, at) {
+        let (bare, line, col) = placed(name)
+        let forms: Vec<(str, u64, u64)> = [(name.clone(), 0, 0)]
+        if line > 0 { forms.push((bare.clone(), line, col)) }
+        for e in endings(a.files[i].lang) { if !bare.ends_with(e) { forms.push(("$bare$e", line, col)) } }
+        for f in forms { for r in roots {
+            out.push(Try { path: if f.0.starts_with("/") { f.0.clone() } else { std.path.normalize("$r/${f.0}") }, line: f.1, col: f.2, lo, hi })
+            if f.0.starts_with("/") { break }
+        } }
+    }
+    out
+}
+
+/// Whether byte `at` is in the word already looked at.
+fn Reach.about(r: Reach, t: File, at: u64) -> bool { r.path == t.path && r.version == t.doc.version && at >= r.lo && at < r.hi }
+
+/// Has the paths at byte `at` of file `i` looked at. False when there are none.
+fn App.reach_for(mut a: App, i: u64, at: u64, go: Option<u64>) -> bool {
+    let tries = a.tries_at(i, at)
+    if tries.is_empty() { a.reach = Reach {}; return false }
+    a.questions += 1
+    let (lo, hi) = (tries[tries.len() - 1].lo, tries[tries.len() - 1].hi)
+    a.asks.push(.Reach { token: a.questions, tries: [t.path.clone() for t in tries] })
+    a.reach = Reach { path: a.files[i].path.clone(), version: a.files[i].doc.version, lo, hi, token: a.questions, tries: move tries, waits: true, go, x: a.px, y: a.py }
+    true
+}
+
+/// Under the pointer with Cmd held: what a click would open, when it isn't a name.
+fn App.link_at(mut a: App, p: u64, at: u64) -> Option<(u64, u64, u64)> {
+    let i = a.panes[p].tabs[a.panes[p].active].file
+    if address_at(a.files[i].doc.text.bytes, at) is .Some(x) { return .Some((p, x.0, x.1)) }
+    if !a.reach.about(a.files[i], at) { let _ = a.reach_for(i, at, .None) }
+    a.reach.x = a.px
+    a.reach.y = a.py
+    let t = a.reach.tries.get_view(a.reach.found?)?
+    if a.reach.about(a.files[i], at) && at >= t.lo && at < t.hi { .Some((p, t.lo, t.hi)) } else { .None }
+}
+
+/// Goes where byte `at` of the active file leads: to a page, to a file, or where its name is defined.
+fn App.follow_at(mut a: App, at: u64, way: Seek, side: bool) {
+    let i = a.here()
+    if address_at(a.files[i].doc.text.bytes, at) is .Some(x) { a.follow_link(x.2); return }
+    if side || !(way is .Definition) { a.seek(way, at, side); return }
+    if a.reach.about(a.files[i], at) && a.reach.waits { a.reach.go = .Some(at); return }
+    if a.reach.about(a.files[i], at) { if a.reach.found is .Some(k) { a.open_try(a.reach.tries[k].clone()) } else { a.seek(.Definition, at) }; return }
+    if !a.reach_for(i, at, .Some(at)) { a.seek(.Definition, at) }
+}
+
+fn App.open_try(mut a: App, t: Try) { a.effects.push(.Open { path: t.path.clone(), keep: false, line: t.line, col: t.col }) }
+
+/// The first of the paths that is a file.
+pub fn App.take_reach(mut a: App, token: u64, found: Option<u64>) {
+    if token != a.reach.token { return }
+    a.reach.waits = false
+    a.reach.found = found
+    if a.files.is_empty() { return }
+    if a.reach.go is .Some(at) {
+        a.reach.go = .None
+        if found is .Some(k) { a.open_try(a.reach.tries[k].clone()) } else if a.files[a.here()].path == a.reach.path && a.files[a.here()].doc.version == a.reach.version { a.seek(.Definition, at) }
+        return
+    }
+    // The pointer rests where it was when the question was made.
+    if a.px != a.reach.x || a.py != a.reach.y { return }
+    let p = a.pane_at(a.px, a.py) ?? return
+    if a.text_at(a.frame_of(p), a.px, a.py) is .Some(at) { if a.link_at(p, at) is .Some(l) { a.link = .Some(l) } }
+}

@@ -1,0 +1,58 @@
+/// The commit that wrote a line.
+namespace bolt.view
+
+fn byline(a: bolt.app.App, r: ui.Rect, mut v: ui.View<bolt.app.Msg>) {
+    let t = a.byline_of() ?? return
+    let text = a.theme.get("text")
+    let muted = a.theme.get("text.muted")
+    let line = a.theme.get("border.focused")
+    let x = r.x + bolt.app.HOVER_PAD
+    let wide = r.w - bolt.app.HOVER_PAD * 2.0
+    let head = bolt.app.BYLINE_HEAD
+    let foot = r.y + r.h - bolt.app.BYLINE_FOOT
+    v.stack("byline", ui.Box { h: .Fill }) { mut v =>
+        surface(a, mut v, r)
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y: r.y + 6.0, w: 20.0, h: 20.0 }, fill: a.theme.get("element.selected"), radius: 10.0, border_w: 1.0, border_color: line })
+        glyph(mut v, 0xe19f, x + 4.4, r.y, head, muted, FACE_ICONS, 11.25)
+        put(mut v, t.author, x + 27.5, r.y, head, text, label(LABEL))
+        let from = x + 27.5 + v.measure_text(t.author, label(LABEL)) + 7.5
+        put(mut v, fit(mut v, t.email, x + wide - from), from, r.y, head, muted, label(LABEL))
+        rect(mut v, x, r.y + head - 1.0, wide, 1.0, line, 0.0)
+        rect(mut v, x, foot, wide, 1.0, line, 0.0)
+        put(mut v, t.date, x, foot + 1.0, bolt.app.BYLINE_FOOT - 1.0, muted, label(LABEL))
+        let buttons = a.byline_buttons()
+        for i in 0..buttons.len() {
+            let (_, at, said, icon, _) = buttons[i]
+            if bolt.app.inside(at, a.px, a.py) { rect(mut v, at.x, at.y, at.w, at.h, a.theme.get("element.active"), 3.75) }
+            glyph(mut v, icon, at.x + (if said.is_empty() { (at.w - 13.13) / 2.0 } else { 3.75 }), at.y, at.h, muted, FACE_ICONS, 13.13)
+            put(mut v, said, at.x + 21.0, at.y, at.h, muted, label(LABEL))
+            if i > 0 { rect(mut v, at.x + at.w + 3.75, at.y + 3.0, 1.0, at.h - 6.0, line, 0.0) }
+        }
+        if !t.tags.is_empty() && !buttons.is_empty() {
+            let said = fit(mut v, std.text.join(t.tags, ", "), 110.0, SMALL)
+            let w = v.measure_text(said, label(SMALL)) + 9.0
+            let left = buttons[buttons.len() - 1].1.x - w - 7.5
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: left, y: foot + 8.0, w, h: 17.0 }, fill: a.theme.get("element.background"), radius: 3.75, border_w: 1.0, border_color: line })
+            put(mut v, said, left + 4.5, foot + 8.0, 17.0, muted, label(SMALL))
+        }
+    }
+    let at = bolt.app.byline_text(r)
+    let pad = v.style(ui.Style { pad: ui.Insets { left: at.x, top: at.y, right: 0.0, bottom: 0.0 } })
+    let cut = v.style(ui.Style { clip_children: true })
+    v.stack("message", ui.Box { h: .Fill, style: pad }) { mut v => v.stack("in", ui.Box { w: .Fixed { pt: at.w }, h: .Fixed { pt: at.h }, style: cut }) { mut v =>
+        for l in a.byline.lines { said_line(a, l, 0.0, l.y - a.byline.top, at.w, at.h, mut v) }
+        if a.byline.h > at.h + 1.0 { rect(mut v, at.w - 4.0, a.byline.top / a.byline.h * at.h, 4.0, at.h * at.h / a.byline.h, a.theme.get("scrollbar.thumb.background"), 2.0) }
+    } }
+    if a.byline_over() is .Some((_, b, said)) { tip(mut v, said, b.x, b.y + b.h + 4.0, a.w) }
+}
+
+/// A line of Markdown with its corner at `x`, `y`, in a room `w` by `h`.
+fn said_line(a: bolt.app.App, l: bolt.hover.Line, x: f32, y: f32, w: f32, h: f32, mut v: ui.View<bolt.app.Msg>) {
+    if y + l.h < 0.0 || y > h { return }
+    if l.rule { rect(mut v, x, y, w, 1.0, a.theme.get("border.focused"), 0.0); return }
+    for b in l.bits {
+        let p = b.piece
+        let ink = match p.ink { .Link => a.theme.get("text.accent"), .Muted => a.theme.get("text.muted"), _ => if p.code { a.theme.style(p.style, a.theme.get("editor.foreground")) } else { a.theme.get("text") } }
+        put(mut v, p.text, x + b.x, y, l.h, ink, if p.code { code(a) } else { ui.Font { face: face_of(p), size_pt: LABEL, explicit_face: true } })
+    }
+}

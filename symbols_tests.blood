@@ -1,0 +1,117 @@
+/// Names: what the real TypeScript and Vue servers say about them. Run `npm ci` in `servers` first.
+namespace bolt.symbols_tests
+
+/// A project with a type, two files that use it and a component.
+fn project(dir: str) needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError, std.sys.Nonzero } {
+    let _ = std.sys.Process.run(std.sys.Command { args: ["-s", std.path.resolve("servers/node_modules")?, "$dir/node_modules"], ..std.sys.command("/bin/ln") })?
+    std.sys.write_text("$dir/tsconfig.json", "{\"compilerOptions\":{\"strict\":true,\"module\":\"esnext\",\"moduleResolution\":\"bundler\"},\"include\":[\"*\"]}")?
+    std.sys.write_text("$dir/user.ts", "export interface User { name: string }\n\n/** Who is **here**. */\nexport const guest: User = { name: 'Ada' }\n")?
+    std.sys.write_text("$dir/other.ts", "import { guest } from './user'\nexport const label = guest.name\n")?
+    std.sys.write_text("$dir/App.vue", "<script setup lang=\"ts\">\nimport { guest } from './user'\n</script>\n\n<template><p>{{ guest.name }}</p></template>\n")?
+}
+
+fn put(mut a: bolt.app.App, text: str) { let i = a.here(); let at = a.files[i].doc.text.bytes; a.files[i].doc.carets = [bolt.doc.Caret.at((bolt.doc.find(at, std.bytes.of_str(text), 0) ?? 0) + 1)] }
+
+fn content(a: bolt.app.App, i: u64) -> str { std.text.from_utf8_slice(a.files[i].doc.text.bytes.view_of()) ?? "" }
+
+/// Does what the window does for these effects.
+fn go(mut a: bolt.app.App) needs { std.sys.Fs, std.os.Libc, bolt.syntax.Sitter } {
+    while !a.effects.is_empty() || !a.asks.is_empty() {
+    for e in std.mem.take(mut a.effects) { match e {
+        .Goto { path, at } => { let _ = try a.open(path, false); a.arrive(at) }
+        .Keep(path) => a.keep(path)
+        .Plain(path) => a.keep(path, true)
+        _ => ()
+    } }
+    for x in std.mem.take(mut a.asks) { match x {
+        .Rewrite { id, files } => { let done: Vec<bolt.app.Both> = []; for f in files { if bolt.scout.rewrite(f) is .Some(b) { done.push(b.clone()) } }; a.take_rewritten(id, done, []) }
+        .Swap { id, back, files } => { let changed = bolt.scout.swap(files); a.take_swapped(id, back, changed) }
+        .Lines(places) => a.take_lines(bolt.scout.lines(places))
+        _ => ()
+    } }
+    }
+}
+
+test "hover, definition, references and renaming, from a .vue file too" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live } {
+        if !std.sys.Fs.exists("servers/node_modules")? { return }
+        let t = std.r#test.TempDir.with_prefix("bolt")?
+        let link = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.path.resolve(link)?
+        project(dir)?
+        let theme = bolt.theme.load(std.sys.Fs.read("assets/themes/bolt_dark.json")?)?
+        let engine = bolt.syntax.Engine.new("assets/languages", theme.names)
+        let a = bolt.app.App { settings: bolt.settings.Settings { autosave: false, fix: .Never }, theme: move theme, engine: move engine, root: dir.clone() }
+        a.open("$dir/App.vue")?
+        let mail = bolt.mail.Mail.open<bolt.mail.News>()?
+        defer bolt.mail.Mail.close(move mail)
+        let l = bolt.servers.Links.new()
+        defer bolt.servers.Links.close(move l)
+        // The first answers are empty while the project loads.
+        let hovered = false
+        for _ in 0..20 {
+            put(mut a, "guest.name")
+            bolt.app.update(mut a, .Run(.ShowHover))
+            if bolt.servers_tests.wait_for(mut a, mut l, mail, { a => a.hover.open && a.hover.said.view_of().any({ s => s.1.contains("User") }) }, 700) { hovered = true; break }
+        }
+        put(mut a, "guest.name")
+        bolt.app.update(mut a, .Run(.Definition))
+        let found = bolt.servers_tests.wait_for(mut a, mut l, mail, { a => a.effects.view_of().any({ e => e is .Goto { .. } }) }, 12000)
+        go(mut a)
+        let there = "${a.files[a.here()].name} ${a.files[a.here()].doc.text.line_of(a.files[a.here()].doc.main().head)}"
+        bolt.app.update(mut a, .Blink)
+        bolt.app.update(mut a, .Run(.ShowHover))
+        let expanded = bolt.servers_tests.wait_for(mut a, mut l, mail, { a => a.hover.said.view_of().any({ s => s.1.contains("name: string") }) }, 9000)
+        let said = std.text.join([s.1.clone() for s in a.hover.said], "|")
+        let words = a.read_hover()
+        a.lay_hover([w.0.len().to_f32() * 8.0 for w in words])
+        let laid = a.hover.laid && a.hover.lines.len() >= 4 && a.hover.w > 0.0
+        // On the definition, its uses.
+        bolt.app.update(mut a, .Run(.Definition))
+        let listed = bolt.servers_tests.wait_for(mut a, mut l, mail, { a => a.finder.open }, 12000)
+        go(mut a)
+        let uses = std.text.join([x.detail.clone() for x in a.finder.lines], " ")
+        let first = if a.finder.lines.is_empty() { "" } else { a.finder.lines[0].label.clone() }
+        a.finder.open = false
+        bolt.app.update(mut a, .Run(.Back))
+        go(mut a)
+        let back = a.files[a.here()].name.clone()
+        bolt.app.update(mut a, .Run(.Forward))
+        go(mut a)
+        bolt.app.update(mut a, .Run(.RenameSymbol))
+        let asked = bolt.servers_tests.wait_for(mut a, mut l, mail, { a => a.renaming_open() }, 12000)
+        if a.renaming is .Some(n) { let n = n.clone(); n.field.set("visitor"); a.renaming = .Some(move n) }
+        bolt.app.update(mut a, .Pressed(.Enter))
+        let renamed = bolt.servers_tests.wait_for(mut a, mut l, mail, { a => a.note.starts_with("Renamed") }, 12000)
+        dbg(a.note.clone())
+        go(mut a)
+        let other = std.sys.Fs.read_text("$dir/other.ts")?
+        let vue = std.sys.Fs.read_text("$dir/App.vue")?
+        // One undo takes the change back in all the files, closed ones included, and redo makes it again.
+        bolt.files_tests.key(mut a, .Char { ch: 'z' }, true)
+        let question = if a.asked_joint() is .Some((label, n)) { "$label $n ${a.ask.is_some()}" } else { "" }
+        bolt.app.update(mut a, .Answer(.Yes))
+        go(mut a)
+        let undone = "${std.sys.Fs.read_text("$dir/other.ts")?.contains("guest.name")} ${std.sys.Fs.read_text("$dir/App.vue")?.contains("{{ guest.name }}")} ${std.sys.Fs.read_text("$dir/user.ts")?.contains("const guest")} ${a.files[a.here()].doc.is_dirty()}"
+        a.step_back(false)
+        go(mut a)
+        let redone = "${std.sys.Fs.read_text("$dir/other.ts")?.contains("visitor.name")} ${std.sys.Fs.read_text("$dir/user.ts")?.contains("const visitor")}"
+        // A file changed meanwhile stops it, and nothing is touched.
+        std.sys.write_text("$dir/other.ts", "mine")?
+        a.step_back(true)
+        bolt.app.update(mut a, .Answer(.Yes))
+        go(mut a)
+        let stopped = "${std.sys.Fs.read_text("$dir/other.ts")?} ${std.sys.Fs.read_text("$dir/user.ts")?.contains("const visitor")} ${a.toasts.items().len}"
+        dbg(question.clone())
+        dbg("$undone / $redone / $stopped")
+        assert question == "Renaming 'guest' to 'visitor' 3 true"
+        assert undone == "true true true false" && redone == "true true" && stopped == "mine true 1"
+        dbg(said)
+        dbg("$there ; $uses ; $first ; $back ; $other ; $vue")
+        assert hovered && expanded && laid && found && listed && asked && renamed
+        assert there == "user.ts 3" && back == "App.vue"
+        assert other.contains("import { visitor }") && other.contains("visitor.name")
+        assert vue.contains("import { visitor }") && vue.contains("{{ visitor.name }}")
+    }
+}

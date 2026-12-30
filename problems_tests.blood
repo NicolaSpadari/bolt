@@ -1,0 +1,130 @@
+namespace bolt.problems_tests
+
+fn wrong(line: u64, col: u64, level: u64, text: str, source: str) -> bolt.lsp.Problem { bolt.lsp.Problem { at: bolt.lsp.Span { line, col, end_line: line, end_col: col + 2 }, level, text: text.clone(), source: source.clone(), code: "x" } }
+
+/// Two files, five problems, one of them a hint.
+fn ready(dir: str) -> bolt.app.App needs { std.sys.Fs, std.sys.Process, std.os.Libc, bolt.syntax.Sitter } fails { std.sys.IoError } {
+    for n in ["a.ts", "b.ts"] { std.sys.write_text("$dir/$n", "one two\nthree four\nfive six\n")? }
+    let a = bolt.files_tests.app(dir)
+    a.w = 1200.0
+    a.h = 800.0
+    a.open("$dir/a.ts")?
+    a.open("$dir/b.ts")?
+    a.files[0].problems = [wrong(2, 0, 2, "late warning", "ts"), wrong(0, 4, 2, "early warning", "ts"), wrong(1, 0, 4, "a hint", "ts")]
+    a.files[1].problems = [wrong(1, 0, 3, "an info", "eslint"), wrong(2, 5, 1, "an error", "eslint")]
+    a.settle()
+    a
+}
+
+fn shown(a: bolt.app.App) -> str { std.text.join([if l.mark.text.is_empty() { "${std.path.file_name(l.mark.path) ?? ""} ${l.count}" } else { l.mark.text.clone() } for l in a.problem_lines()], ", ") }
+
+fn press(mut a: bolt.app.App, key: ui.KeyIn, mods: ui.Mods = ui.Mods {}) needs { bolt.syntax.Sitter, std.sys.Fs } { send(mut a, .Key { key, repeat: false }, 0.0, 0.0, mods) }
+
+fn send(mut a: bolt.app.App, move kind: ui.InputKind, x: f32, y: f32, mods: ui.Mods = ui.Mods {}) needs { bolt.syntax.Sitter, std.sys.Fs } {
+    bolt.app.update(mut a, .Input(ui.InputEvent { kind: move kind, x, y, rect: ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, mods, time_ns: 0 }))
+    for e in move std.mem.take(mut a.effects) { if move e is .Goto { path, at } { let _ = try a.open(path, false); a.arrive(at) } }
+}
+
+fn here(a: bolt.app.App) -> str {
+    let t = a.files[a.here()]
+    "${t.name} ${t.doc.text.line_of(t.doc.main().head)} ${if a.seat is .Panel { "panel" } else { "text" }}"
+}
+
+test "the panel lists files and problems, the worst first, and filters them" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = ready(dir)?
+            let out: Vec<str> = [shown(a)]
+            for f in ["WARN", "b.ts", "!warning", "eslint", "nothing"] { a.panel.filter.set(f); out.push(shown(a)) }
+            a.panel.filter.set("")
+            bolt.app.update(mut a, .Run(.ShowWarnings))
+            out.push(shown(a))
+            let n = a.tally()
+            out.push("${n[0]} ${n[1]} ${n[2]}")
+            out
+        }?
+        assert got == [
+            "b.ts 2, an error, an info, a.ts 2, early warning, late warning",
+            "a.ts 2, early warning, late warning",
+            "b.ts 2, an error, an info",
+            "b.ts 2, an error, an info",
+            "b.ts 2, an error, an info",
+            "",
+            "b.ts 2, an error, an info",
+            "1 2 1",
+        ]
+    }
+}
+
+test "keys and clicks in the panel" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = ready(dir)?
+            let out: Vec<str> = []
+            let before = a.area().h
+            press(mut a, .Char { ch: 'm' }, ui.Mods { cmd: true, shift: true })
+            out.push("${a.panel.open} ${before - a.area().h}")
+            for _ in 0..4 { press(mut a, .Down) }
+            send(mut a, .Text { text: "x" }, 0.0, 0.0)
+            press(mut a, .Space)
+            out.push(here(a))
+            press(mut a, .Enter)
+            out.push("${here(a)} ${a.files[a.here()].doc.is_dirty()}")
+            // The first line is a file: a click folds it.
+            let list = a.panel_list()
+            send(mut a, .Down { button: .Left, clicks: 1 }, list.x + 60.0, list.y + 5.0)
+            out.push(shown(a))
+            send(mut a, .Down { button: .Left, clicks: 1 }, list.x + 60.0, list.y + 5.0)
+            send(mut a, .Down { button: .Left, clicks: 1 }, list.x + 60.0, list.y + bolt.tree.ROW_H + 5.0)
+            out.push(here(a))
+            press(mut a, .Char { ch: 'f' }, ui.Mods { cmd: true })
+            out.push("${a.focus() is .Filter}")
+            bolt.app.update(mut a, .Pressed(.Enter))
+            press(mut a, .Char { ch: 'm' }, ui.Mods { cmd: true, shift: true })
+            out.push("${a.panel.open} ${here(a)}")
+            // The count in the status bar is there only for who wants it.
+            send(mut a, .Down { button: .Left, clicks: 1 }, 15.0, 795.0)
+            out.push("${a.panel.open} ${a.counts().len()}")
+            a.settings.count = true
+            send(mut a, .Down { button: .Left, clicks: 1 }, 15.0, 795.0)
+            out.push("${a.panel.open}")
+            // The upper edge.
+            let r = a.panel_rect()
+            send(mut a, .Move, r.x + 50.0, r.y)
+            send(mut a, .Down { button: .Left, clicks: 1 }, r.x + 50.0, r.y)
+            send(mut a, .Move, r.x + 50.0, r.y - 80.0)
+            send(mut a, .Up { button: .Left }, r.x + 50.0, r.y - 80.0)
+            out.push("${a.panel_rect().h}")
+            send(mut a, .Move, r.x + 200.0, 200.0)
+            send(mut a, .Down { button: .Left, clicks: 1 }, r.x + 200.0, 200.0)
+            out.push(here(a))
+            out
+        }?
+        assert got[0] == "true 320.0"
+        assert got[1] == "a.ts 0 panel"
+        assert got[2] == "a.ts 0 text false"
+        assert got[3] == "b.ts 2, a.ts 2, early warning, late warning"
+        assert got[4] == "b.ts 2 panel"
+        assert got[5] == "true"
+        assert got[6] == "false b.ts 2 text"
+        assert got[7] == "false 0"
+        assert got[8] == "true"
+        assert got[9] == "400.0"
+        assert got[10].ends_with("text")
+    }
+}
+
+test "F8 goes through the problems of all the files and starts over" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = ready(dir)?
+            let out: Vec<str> = []
+            for _ in 0..5 { press(mut a, .F { n: 8 }); out.push(here(a)) }
+            press(mut a, .F { n: 8 }, ui.Mods { shift: true })
+            out.push(here(a))
+            out.push("${a.next_hover().is_some()}")
+            out
+        }?
+        assert got == ["b.ts 2 text", "b.ts 1 text", "a.ts 0 text", "a.ts 2 text", "b.ts 2 text", "a.ts 2 text", "true"]
+    }
+}

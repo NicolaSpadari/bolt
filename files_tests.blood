@@ -1,0 +1,471 @@
+/// Tabs, the finder and what the explorer does to real files.
+namespace bolt.files_tests
+
+fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write(path, std.bytes.of_str(text))? }
+
+fn has(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+fn seen(body: |str| -> Vec<str> fails E) -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, E } {
+    let t = std.r#test.TempDir.with_prefix("bolt")?
+    let link = t.path().clone()
+    defer std.r#test.TempDir.close_quiet(move t)
+    body(std.path.resolve(link)?)?
+}
+
+fn app(dir: str) -> bolt.app.App needs { std.sys.Fs, std.sys.Process, std.os.Libc, bolt.syntax.Sitter } {
+    let a = bolt.app.App { settings: bolt.settings.Settings { autosave: false }, theme: bolt.theme.Theme {}, engine: bolt.syntax.Engine.new("assets/languages", []) }
+    a.start(dir)
+    a.asks.clear()
+    listen(mut a)
+    a
+}
+
+/// Does at once what the thread and the window loop would do.
+fn listen(mut a: bolt.app.App) needs { std.sys.Fs, std.sys.Process, std.os.Libc, bolt.syntax.Sitter } {
+    let lore = bolt.scout.Lore.load("assets/explorer")
+    while !a.asks.is_empty() || !a.tree.asks.is_empty() || !a.effects.is_empty() {
+        for dir in std.mem.take(mut a.tree.asks) { a.tree.hear(dir, lore.read(dir), 700.0) }
+        a.greet_copy()
+        for ask in std.mem.take(mut a.asks) { if ask is .Do(op) { let (done, outcome, back) = bolt.scout.perform(op); a.did(done, outcome, back) } }
+        for e in std.mem.take(mut a.effects) {
+            match e {
+                .Open { path, keep, line, col } => { let _ = try a.open(path, keep); a.jump(line, col) }
+                .Save(n) => a.save(n)
+                .Drop { paths, goal } => a.open_dropped(paths, goal)
+                _ => ()
+            }
+        }
+        for t in mut a.files { t.w = 100.0 }
+    }
+}
+
+fn key(mut a: bolt.app.App, k: ui.KeyIn, cmd: bool = false) needs { std.sys.Fs, std.sys.Process, std.os.Libc, bolt.syntax.Sitter } {
+    if a.focus() is .Main { bolt.app.update(mut a, .Input(ui.InputEvent { kind: .Key { key: k, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, mods: ui.Mods { cmd }, time_ns: 0 })) } else { bolt.app.update(mut a, .Pressed(k)) }
+    listen(mut a)
+}
+
+fn mouse(mut a: bolt.app.App, kind: ui.InputKind, x: f32, y: f32) needs { std.sys.Fs, std.sys.Process, std.os.Libc, bolt.syntax.Sitter } {
+    bolt.app.update(mut a, .Input(ui.InputEvent { kind: kind.clone(), x, y, rect: ui.Rect { x: 0.0, y: 0.0, w: 1200.0, h: 800.0 }, mods: ui.Mods {}, time_ns: 0 }))
+    listen(mut a)
+}
+
+/// The middle of the line with this name.
+fn line(a: bolt.app.App, name: str) -> f32 { bolt.app.TITLE_H + ((a.tree.rows.view_of().find_index({ r => r.at.label == name }) ?? 999).to_f32() + 0.5) * bolt.tree.ROW_H }
+
+fn pick(mut a: bolt.app.App, name: str) { a.tree.pick = a.tree.rows.view_of().find_index({ r => r.at.label == name }); a.seat = .Side }
+
+fn named(mut a: bolt.app.App, text: str) { if a.tree.edit is .Some(e) { let f = e.clone(); f.field.set(text); a.tree.edit = .Some(move f) } }
+
+/// The tabs of each pane, `*` the one it shows, `>` before the pane with the keyboard.
+fn tabs(a: bolt.app.App) -> str {
+    let order: Vec<u64> = []
+    a.grid.panes(mut order)
+    std.text.join(["${if p == a.pane && order.len() > 1 { ">" } else { "" }}${std.text.join([{ let t = a.panes[p].tabs[i]; "${if t.preview { "~" } else { "" }}${a.files[t.file].name}${if i == a.panes[p].active { "*" } else { "" }}" } for i in 0..a.panes[p].tabs.len()], " ")}" for p in order], " | ")
+}
+
+test "copies get VS Code's names" {
+    assert bolt.scout.copy_name("a.ts", false) == "a copy.ts"
+    assert bolt.scout.copy_name("a copy.ts", false) == "a copy 2.ts"
+    assert bolt.scout.copy_name("a copy 9.ts", false) == "a copy 10.ts"
+    assert bolt.scout.copy_name(".env", false) == ".env copy"
+    assert bolt.scout.copy_name("v1.2", true) == "v1.2 copy"
+}
+
+test "creating, renaming, copying and moving" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = seen() { dir =>
+            std.sys.Fs.make_dir_all("$dir/src")?
+            put("$dir/one.ts", "1")?
+            put("$dir/src/z", "")?
+            let a = app(dir)
+            pick(mut a, "src")
+            a.run(.NewFile)
+            listen(mut a)
+            named(mut a, "deep/new.vue")
+            key(mut a, .Enter)
+            let made = "${has("$dir/src/deep/new.vue")} ${tabs(a)}"
+            // A name that is taken is refused, and the field stays.
+            pick(mut a, "one.ts")
+            key(mut a, .Enter)
+            let shown = if a.tree.edit is .Some(e) { "${e.field.value} ${e.field.selected()}" } else { "" }
+            named(mut a, "src")
+            key(mut a, .Enter)
+            let refused = a.tree.edit.is_some() && has("$dir/one.ts")
+            named(mut a, "two.ts")
+            a.open("$dir/one.ts")?
+            a.files[a.here()].doc.insert("my ", 0)
+            key(mut a, .Enter)
+            let renamed = "${has("$dir/two.ts")} ${has("$dir/one.ts")} ${tabs(a)} ${a.files[a.here()].doc.is_dirty()}"
+            pick(mut a, "two.ts")
+            a.run(.Copy)
+            a.run(.Paste)
+            listen(mut a)
+            let copied = has("$dir/two copy.ts")
+            pick(mut a, "two.ts")
+            mouse(mut a, .Down { button: .Left, clicks: 1 }, 100.0, line(a, "two.ts"))
+            mouse(mut a, .Move, 110.0, line(a, "src"))
+            mouse(mut a, .Up { button: .Left }, 110.0, line(a, "src"))
+            let asked = a.ask == .Some(.Move)
+            bolt.app.update(mut a, .Answer(.Yes))
+            listen(mut a)
+            ["$made", shown, "$refused", renamed, "$copied $asked ${has("$dir/src/two.ts")} ${has("$dir/two.ts")}", std.text.join([a.short(t.path) for t in a.files], " ")]
+        }?
+        assert got == ["true new.vue*", "one.ts one", "true", "true false new.vue two.ts* true", "true true true false", "src/deep/new.vue src/two.ts two copy.ts"]
+    }
+}
+
+test "a taken place is replaced only when told so" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = seen() { dir =>
+            std.sys.Fs.make_dir_all("$dir/src")?
+            put("$dir/a", "outer")?
+            put("$dir/src/a", "inner")?
+            let a = app(dir)
+            a.asks.push(.Do(.Move { from: "$dir/a", to: "$dir/src/a", over: false }))
+            listen(mut a)
+            let asked = a.ask == .Some(.Replace)
+            let safe = !bolt.app.Ask.Replace.by_enter() && !bolt.app.Ask.Stale(.Stay).by_enter()
+            bolt.app.update(mut a, .Answer(.Cancel))
+            listen(mut a)
+            ["$asked $safe", std.sys.Fs.read_text("$dir/src/a") ?? "", std.sys.Fs.read_text("$dir/a") ?? ""]
+        }?
+        assert got == ["true true", "inner", "outer"]
+    }
+}
+
+test "a folder can't go into itself" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = seen() { dir =>
+            std.sys.Fs.make_dir_all("$dir/a/b")?
+            put("$dir/a/x", "")?
+            let a = app(dir)
+            pick(mut a, "a")
+            a.tree.toggle(0)
+            listen(mut a)
+            mouse(mut a, .Down { button: .Left, clicks: 1 }, 100.0, line(a, "a"))
+            mouse(mut a, .Move, 110.0, line(a, "b"))
+            ["${a.tree.drop.is_none()}"]
+        }?
+        assert got == ["true"]
+    }
+}
+
+test "previews replace each other, typing keeps them, closing goes back to the last used" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = seen() { dir =>
+            for n in ["a", "b", "c", "d"] { put("$dir/$n", n)? }
+            let a = app(dir)
+            for n in ["a", "b", "c"] {
+                mouse(mut a, .Down { button: .Left, clicks: 1 }, 100.0, line(a, n))
+                mouse(mut a, .Up { button: .Left }, 100.0, line(a, n))
+            }
+            let one = tabs(a)
+            a.files[0].doc.insert("x", 0)
+            bolt.app.update(mut a, .Read)
+            a.open("$dir/a", false)?
+            let two = tabs(a)
+            a.open("$dir/b")?
+            a.open("$dir/d")?
+            a.show(0)
+            a.show(3)
+            let three = tabs(a)
+            key(mut a, .Char { ch: 'w' }, true)
+            let four = tabs(a)
+            a.run(.Reopen)
+            listen(mut a)
+            [one, two, three, four, tabs(a)]
+        }?
+        assert got == ["~c*", "c ~a*", "c ~a b d*", "c* ~a b", "c d* ~a b"]
+    }
+}
+
+test "closing many stops at the first that asks" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = seen() { dir =>
+            for n in ["a", "b", "c"] { put("$dir/$n", n)? }
+            let a = app(dir)
+            for n in ["a", "b", "c"] { a.open("$dir/$n")? }
+            a.files[1].doc.insert("x", 0)
+            a.run(.CloseAll)
+            let asked = "${tabs(a)} ${a.ask == .Some(.Unsaved(.Close))}"
+            bolt.app.update(mut a, .Answer(.No))
+            [asked, "${a.files.len()}", std.sys.Fs.read_text("$dir/b") ?? ""]
+        }?
+        assert got == ["a b* true", "0", "b"]
+    }
+}
+
+test "a tab goes where it is dropped" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = seen() { dir =>
+            for n in ["a", "b", "c"] { put("$dir/$n", n)? }
+            let a = app(dir)
+            for n in ["a", "b", "c"] { a.open("$dir/$n")? }
+            listen(mut a)
+            for t in mut a.files { t.w = 100.0 }
+            let x = a.frame().tabs.x
+            let y = bolt.app.TITLE_H + 10.0
+            mouse(mut a, .Down { button: .Left, clicks: 1 }, x + 10.0, y)
+            mouse(mut a, .Move, x + 280.0, y)
+            mouse(mut a, .Up { button: .Left }, x + 280.0, y)
+            let moved = tabs(a)
+            mouse(mut a, .Down { button: .Left, clicks: 1 }, x + 95.0, y)
+            [moved, tabs(a)]
+        }?
+        assert got == ["b c a*", "c a*"]
+    }
+}
+
+test "the finder puts names before folders, and knows lines and commands" {
+    let f = bolt.finder.Finder {}
+    f.set_files([bolt.scout.File { rel: p.clone(), icon: 1 } for p in ["app/calendar/index.ts", "app/utils/date.ts", "app/Calendar.vue", "README.md"]])
+    f.start("calendar")
+    f.refresh([], [])
+    assert f.lines[0].label == "Calendar.vue"
+    assert f.lines[0].label_marks.len() == 8
+    assert f.lines[1].detail == "app/calendar"
+    f.start("")
+    f.refresh(["README.md"], [])
+    assert f.lines[0].label == "README.md"
+    f.start(">clo")
+    f.refresh([], [bolt.finder.Command { label: "Save", keys: "" }, bolt.finder.Command { label: "Close", keys: "" }])
+    assert f.lines.len() == 1
+    assert f.lines[0].at == 1
+    assert bolt.finder.split("a.ts:12:5") == ("a.ts", 12, 5)
+    f.start(":7")
+    f.refresh([], [])
+    assert f.lines[0].label == "Go to line 7"
+    f.line = 40
+    f.of = 90
+    let said: Vec<str> = []
+    for typed in [":", ":7:3", ":+5", ":-3", ":-90", ":+"] { f.start(typed); f.refresh([], []); said.push(f.lines[0].label.clone()) }
+    assert said == ["Current Line: 40 of 90 (column 1)", "Go to line 7, character 3", "Go to line 45 (+5 from current)", "Go to line 37 (-3 from current)", "Go to line 1 (-90 from current)", "Current Line: 40 of 90 (column 1)"]
+}
+
+test "git's state reaches the folders above, ignored ones pass it below" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = seen() { dir =>
+            for d in ["src/deep", "dist/x", "clean"] { std.sys.Fs.make_dir_all("$dir/$d")? }
+            put("$dir/.gitignore", "dist\n")?
+            put("$dir/src/deep/a", "1")?
+            put("$dir/clean/b", "1")?
+            put("$dir/dist/x/c", "1")?
+            let q = "git -C '$dir' -c user.name=t -c user.email=t@t"
+            let _ = std.sys.Process.run(std.sys.Command { args: ["-c", "$q init -q && $q add . && $q commit -qm one"], ..std.sys.command("/bin/sh") })?
+            put("$dir/src/deep/a", "22")?
+            put("$dir/fresh", "")?
+            let a = app(dir)
+            a.tree.set_states(bolt.scout.marks(dir))
+            pick(mut a, "dist/x")
+            if a.tree.pick is .Some(i) { a.tree.toggle(i) }
+            listen(mut a)
+            ["${r.at.label}:${r.state}" for r in a.tree.rows]
+        }?
+        assert got.contains("src/deep:3")
+        assert got.contains("clean:0")
+        assert got.contains("dist/x:1")
+        assert got.contains("c:1")
+        assert got.contains("fresh:2")
+    }
+}
+
+test "find goes from the caret, replaces one, then all in one step" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = seen() { dir =>
+            put("$dir/a.ts", "one two one two one")?
+            let a = app(dir)
+            a.open("$dir/a.ts")?
+            a.files[0].doc.carets = [bolt.doc.Caret { anchor: 8, head: 11 }]
+            a.run(.Find)
+            let seeded = "${a.panes[a.pane].find.what.value} ${a.panes[a.pane].find.hits.len()}"
+            key(mut a, .Enter)
+            let next = a.files[0].doc.main().lo()
+            key(mut a, .Enter)
+            let round = a.files[0].doc.main().lo()
+            a.panes[a.pane].find.with.set("1")
+            a.run(.ReplaceOne)
+            let one = "${std.text.from_utf8_slice(a.files[0].doc.text.bytes.view_of()) ?? ""} at ${a.files[0].doc.main().lo()}"
+            a.run(.ReplaceAll)
+            let all = std.text.from_utf8_slice(a.files[0].doc.text.bytes.view_of()) ?? ""
+            let _ = a.files[0].doc.undo()
+            let undone = std.text.from_utf8_slice(a.files[0].doc.text.bytes.view_of()) ?? ""
+            key(mut a, .Escape)
+            [seeded, "$next $round", one, all, undone, "${a.panes[a.pane].find.open}"]
+        }?
+        assert got == ["one 3", "16 0", "1 two one two one at 6", "1 two 1 two 1", "1 two one two one", "false"]
+    }
+}
+
+test "the find box floats over the text, searches in the selection, keeps capitals" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = seen() { dir =>
+            put("$dir/a.ts", "Foo foo\nFOO\nfoo\nfoo-bar\n")?
+            let a = app(dir)
+            a.open("$dir/a.ts")?
+            let before = a.frame().text
+            // Two lines, and the start of the third.
+            a.files[0].doc.carets = [bolt.doc.Caret { anchor: 0, head: 12 }]
+            a.run(.Replace)
+            a.panes[0].find.what.set("foo")
+            a.search(0, true)
+            let r = a.frame().find
+            let out: Vec<str> = ["${a.frame().text == before} ${r.x + r.w < before.x + before.w} ${a.panes[0].find.hits.len()}"]
+            let b = a.find_plan(a.frame()).buttons[3].1
+            let (x, y) = (b.x + 5.0, b.y + 5.0)
+            mouse(mut a, .Down { button: .Left, clicks: 1 }, x, y)
+            out.push("${a.panes[0].find.hits.len()} ${a.panes[0].find.scope.len()}")
+            a.panes[0].find.with.set("bar")
+            a.run(.ReplaceCase)
+            a.run(.ReplaceAll)
+            out.push(std.text.from_utf8_lossy(a.files[0].doc.text.bytes.view_of()).replace("\n", "/"))
+            // The first line comes out from under the box.
+            a.scroll_to(0, -500.0, 0.0)
+            let up = a.panes[0].tabs[0].top
+            a.run(.CloseFind)
+            out.push("${up < 0.0} ${a.panes[0].tabs[0].top} ${a.panes[0].find.scope.len()}")
+            out
+        }?
+        assert got == ["true true 5", "3 1", "Bar bar/BAR/foo/foo-bar/", "true 0.0 0"]
+    }
+    assert bolt.find.alike("Foo-Bar", "one-two") == "One-Two"
+    assert bolt.find.alike("foo_BAR", "One_Two") == "one_TWO"
+    assert bolt.find.alike("fooBar", "Quick") == "quick"
+}
+
+test "the language at the caret decides the comment in a Vue file" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = seen() { dir =>
+            put("$dir/a.vue", "<script setup lang=\"ts\">\nconst a = 1\n</script>\n<template>\n\t<p>x</p>\n</template>\n<style>\na { b: c }\n</style>\n")?
+            let a = app(dir)
+            a.open("$dir/a.vue")?
+            bolt.app.update(mut a, .Read)
+            let out: Vec<str> = []
+            for line in [1u64, 4, 7] {
+                a.files[0].doc.carets = [bolt.doc.Caret.at(a.files[0].doc.text.line_start(line) + 2)]
+                a.run(.Comment)
+                bolt.app.update(mut a, .Read)
+                out.push(std.text.from_utf8_slice(a.files[0].doc.text.bytes.view_of()[a.files[0].doc.text.line_start(line)..a.files[0].doc.text.line_end(line)]) ?? "")
+            }
+            out
+        }?
+        assert got == ["// const a = 1", "\t<!-- <p>x</p> -->", "/* a { b: c } */"]
+    }
+}
+
+/// Presses a key in the explorer with something held.
+fn held(mut a: bolt.app.App, k: ui.KeyIn, mods: ui.Mods) needs { std.sys.Fs, std.sys.Process, std.os.Libc, bolt.syntax.Sitter } {
+    a.seat = .Side
+    bolt.app.update(mut a, .Input(ui.InputEvent { kind: .Key { key: k, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, mods, time_ns: 0 }))
+    listen(mut a)
+}
+
+fn click(mut a: bolt.app.App, name: str, mods: ui.Mods) needs { std.sys.Fs, std.sys.Process, std.os.Libc, bolt.syntax.Sitter } {
+    for kind in [ui.InputKind.Down { button: .Left, clicks: 1 }, ui.InputKind.Up { button: .Left }] {
+        bolt.app.update(mut a, .Input(ui.InputEvent { kind: kind.clone(), x: 120.0, y: line(a, name), rect: ui.Rect { x: 0.0, y: 0.0, w: 1200.0, h: 800.0 }, mods, time_ns: 0 }))
+        listen(mut a)
+    }
+}
+
+fn names(paths: Vec<str>) -> str { std.text.join([std.path.file_name(p) ?? "" for p in paths], " ") }
+
+test "several files are picked, moved and deleted at once, and it all comes back" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = seen() { dir =>
+            std.sys.Fs.make_dir_all("$dir/in")?
+            std.sys.Fs.make_dir_all("$dir/zoo")?
+            put("$dir/zoo/x", "x")?
+            for n in ["a", "b", "c", "d"] { put("$dir/$n", n)? }
+            let a = app(dir)
+            click(mut a, "a", ui.Mods {})
+            click(mut a, "c", ui.Mods { shift: true })
+            let range = names(a.tree.picks())
+            click(mut a, "b", ui.Mods { cmd: true })
+            click(mut a, "d", ui.Mods { cmd: true })
+            let some = names(a.tree.picks())
+            held(mut a, .Char { ch: 'x' }, ui.Mods { cmd: true })
+            pick(mut a, "in")
+            a.tree.unmark()
+            held(mut a, .Char { ch: 'v' }, ui.Mods { cmd: true })
+            let moved = "${has("$dir/in/a")} ${has("$dir/in/c")} ${has("$dir/in/d")} ${has("$dir/b")} ${has("$dir/a")}"
+            held(mut a, .Char { ch: 'z' }, ui.Mods { cmd: true })
+            let back = "${has("$dir/a")} ${has("$dir/c")} ${has("$dir/d")} ${has("$dir/in/a")}"
+            held(mut a, .Char { ch: 'z' }, ui.Mods { cmd: true, shift: true })
+            let again = "${has("$dir/in/a")} ${has("$dir/in/d")} ${has("$dir/d")}"
+            held(mut a, .Char { ch: 'z' }, ui.Mods { cmd: true })
+            click(mut a, "a", ui.Mods {})
+            click(mut a, "zoo", ui.Mods { cmd: true })
+            bolt.app.update(mut a, .Run(.Delete))
+            let (_, text, listed) = a.ops_question(.Trash)
+            bolt.app.update(mut a, .Answer(.Yes))
+            listen(mut a)
+            let gone = "${has("$dir/a")} ${has("$dir/zoo")} ${text.contains("the following 2 files/directories and their contents")} ${listed.len()}"
+            held(mut a, .Char { ch: 'z' }, ui.Mods { cmd: true })
+            let restored = "${has("$dir/a")} ${std.sys.Fs.read_text("$dir/zoo/x") ?? ""}"
+            [range, some, moved, back, again, gone, restored]
+        }?
+        assert got == ["a b c", "a c d", "true true true true false", "true true true false", "true true false", "false false true 2", "true x"]
+    }
+}
+
+test "undo stops where something is in the way, and a replaced file comes back" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = seen() { dir =>
+            std.sys.Fs.make_dir_all("$dir/in")?
+            put("$dir/a", "new")?
+            put("$dir/in/a", "old")?
+            let a = app(dir)
+            a.do_ops([.Move { from: "$dir/a", to: "$dir/in/a", over: false }])
+            listen(mut a)
+            let asked = "${a.ask == .Some(.Replace)}"
+            bolt.app.update(mut a, .Answer(.Yes))
+            listen(mut a)
+            let over = std.sys.Fs.read_text("$dir/in/a") ?? ""
+            put("$dir/a", "in the way")?
+            a.undo_files(true)
+            listen(mut a)
+            let stopped = "${std.sys.Fs.read_text("$dir/a") ?? ""} ${a.toasts.items().len}"
+            [asked, over, stopped]
+        }?
+        assert got == ["true", "new", "in the way 1"]
+        let whole = seen() { dir =>
+            std.sys.Fs.make_dir_all("$dir/in")?
+            put("$dir/a", "new")?
+            put("$dir/in/a", "old")?
+            let a = app(dir)
+            a.do_ops([.Move { from: "$dir/a", to: "$dir/in/a", over: true }])
+            listen(mut a)
+            a.undo_files(true)
+            listen(mut a)
+            [std.sys.Fs.read_text("$dir/a") ?? "", std.sys.Fs.read_text("$dir/in/a") ?? ""]
+        }?
+        assert whole == ["new", "old"]
+    }
+}
+
+test "a change from outside that keeps the length is not overwritten in silence" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = seen() { dir =>
+            put("$dir/a", "one")?
+            let a = app(dir)
+            a.open("$dir/a")?
+            a.files[0].doc.insert("x", 0)
+            a.files[0].disk_ns -= 1_000_000_000
+            put("$dir/a", "two")?
+            a.save(.Stay)
+            ["${a.ask == .Some(.Stale(.Stay))} ${std.sys.Fs.read_text("$dir/a") ?? ""}"]
+        }?
+        assert got == ["true two"]
+    }
+}
+
+test "a word in the name of a file comes before its letters here and there" {
+    let f = bolt.finder.Finder {}
+    let paths = ["src/fully-like-int.ts", "src/link-tint.ts", "deep/er/splinter.ts", "a/very/long/way/my-lint-rules.ts", "lint/index.ts", "src/linting.ts", "src/lint.ts", "src/other.ts"]
+    f.set_files([bolt.scout.File { rel: p.clone(), icon: 0 } for p in paths])
+    f.start("lint")
+    f.refresh([], [])
+    assert [l.label.clone() for l in f.lines] == ["lint.ts", "linting.ts", "my-lint-rules.ts", "splinter.ts", "index.ts", "link-tint.ts", "fully-like-int.ts"]
+    f.field.set("src lint")
+    f.refresh([], [])
+    assert f.lines[0].label == "lint.ts" && f.lines[1].label == "linting.ts"
+}

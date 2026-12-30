@@ -1,0 +1,254 @@
+/// Problems asked for, fixes on saving and quick fixes. Whatever server offers them will do.
+namespace bolt.app
+
+/// How long after the last key the problems are asked again.
+const PULL_NS: u64 = 250_000_000
+/// How long saving waits for the fixes.
+const FIX_NS: u64 = 3_000_000_000
+
+/// A file going through the `steps` that are left before it is written, unless it was only to be fixed or formatted.
+/// `ours` is the version of the text that saving itself has made, while nobody has changed it since.
+pub struct Saving { path: str, next: Next, left: u64 = 0, until: u64 = 0, write: bool, steps: Vec<bolt.zed.Step>, formatting: bool = false, ours: Option<u64> = .None }
+
+/// Asks for the fixes of file `i`. False when nobody has any to give.
+fn App.fix(mut a: App, i: u64) -> bool { a.saves.view_of().any({ s => s.path == a.files[i].path }) || a.begin_steps(i, .Stay, false, [.Fixes]) }
+
+/// False when there is nothing to wait for before file `i` is written.
+fn App.fix_on_save(mut a: App, i: u64, next: Next, by_itself: bool) -> bool needs { std.sys.Fs } {
+    if a.files[i].picture.is_some() { return false }
+    let path = a.files[i].path.clone()
+    let steps = a.steps(i, true, by_itself)
+    // What is being fixed must not change.
+    if a.saves.view_of().find_index({ s => s.path == path }) is .Some(k) {
+        if !(next is .Stay) { a.saves[k].next = next }
+        if !std.mem.replace(mut a.saves[k].write, true) { a.saves[k].steps = [s.clone() for s in steps if !(s is .Fixes)] }
+        return true
+    }
+    let was = a.files[i].doc.version
+    a.tidy(i, path)
+    let waits = a.begin_steps(i, next, true, steps)
+    if waits { a.one_step(path, was) }
+    waits
+}
+
+/// Starts the first of `steps` that has something to do. False when none has.
+fn App.begin_steps(mut a: App, i: u64, next: Next, write: bool, steps: Vec<bolt.zed.Step>) -> bool {
+    a.saves.push(Saving { path: a.files[i].path.clone(), next, write, steps: steps.clone() })
+    let k = a.saves.len() - 1
+    let waits = a.next_step(k)
+    if !waits { let _ = a.saves.try_remove(k) }
+    waits
+}
+
+fn App.next_step(mut a: App, k: u64) -> bool {
+    let i = a.files.view_of().find_index({ t => t.path == a.saves[k].path }) ?? return false
+    while a.saves[k].steps.try_remove(0) is .Some(step) {
+        let left: u64 = match step {
+            .Fixes => a.ask_fixes(i, "")
+            .Action(kind) => a.ask_fixes(i, kind)
+            _ => if a.format(i, [], step, true) { 1 } else { 0 }
+        }
+        if left == 0 { continue }
+        a.saves[k].left = left
+        a.saves[k].until = std.perf.now_ns() + FIX_NS
+        a.saves[k].formatting = !(step is .Fixes | .Action(_))
+        return true
+    }
+    false
+}
+
+/// The answers of a step of save `k` are all in.
+fn App.step_done(mut a: App, k: u64) {
+    a.saves[k].left = 0
+    if !a.next_step(k) { a.effects.push(.Finish(a.saves[k].path.clone())) }
+}
+
+/// Asks who can for the fixes of a `kind`, or for all of the linters'. Answers how many were asked.
+fn App.ask_fixes(mut a: App, i: u64, kind: str) -> u64 {
+    a.flush(i)
+    let left: u64 = 0
+    for s in mut a.servers { if s.speaks(a.files[i].lang) && s.open.contains(a.files[i].path) && s.fix(a.files[i].path, a.files[i].doc.version, kind) { left += 1 } }
+    left
+}
+
+/// The fixes of one server came: they count only for the text they were made for.
+fn App.take_fixes(mut a: App, path: str, version: u64, edits: Vec<bolt.lsp.Edit>) {
+    let k = a.saves.view_of().find_index({ s => s.path == path }) ?? return
+    if a.files.view_of().find_index({ t => t.path == path }) is .Some(i) { if a.files[i].doc.version == version { a.make_edits(i, edits); a.one_step(path, version) } }
+    a.saves[k].left -= 1
+    if a.saves[k].left == 0 { a.step_done(k) }
+}
+
+/// A server's edits as places in the text.
+pub fn patches(t: bolt.text.Text, edits: Vec<bolt.lsp.Edit>) -> Vec<bolt.doc.Patch> {
+    [bolt.doc.Patch { from: t.at16(e.at.line, e.at.col), to: t.at16(e.at.end_line, e.at.end_col), text: bolt.doc.lf(std.bytes.of_str(e.text)) } for e in edits]
+}
+
+/// Whether the text is still the one the edits are for.
+pub fn fresh(t: bolt.text.Text, edits: Vec<bolt.lsp.Edit>) -> bool {
+    for e in edits {
+        let was = (e.was ?? continue).replace("\r\n", "\n")
+        let from = t.at16(e.at.line, e.at.col)
+        if from + was.len() > t.len() || t.bytes.view_of()[from..from + was.len()] != std.bytes.of_str(was).view_of() || t.at16(e.at.end_line, e.at.end_col) != from + was.len() { return false }
+    }
+    true
+}
+
+fn App.make_edits(mut a: App, i: u64, edits: Vec<bolt.lsp.Edit>) {
+    let made = patches(a.files[i].doc.text, edits)
+    a.files[i].doc.apply(move made, .None)
+    a.flush(i)
+}
+
+/// Writes a file whose fixes are in, or late, and goes on with what was to follow.
+pub fn App.finish(mut a: App, path: str) needs { std.sys.Fs, std.os.Libc, bolt.syntax.Sitter } {
+    let k = a.saves.view_of().find_index({ s => s.path == path }) ?? return
+    let s = a.saves.try_remove(k) ?? return
+    a.formats.retain { f => !(f.saving && f.path == path) }
+    let i = a.files.view_of().find_index({ t => t.path == path }) ?? return
+    if s.left > 0 { a.warn(if s.formatting && !s.write { "The formatter is slow: nothing was formatted" } else if s.formatting { "${a.files[i].name} was saved without being formatted: the formatter is slow" } else if s.write { "${a.files[i].name} was saved without its fixes: the linter is slow" } else { "The linter is slow: nothing was fixed" }) }
+    if !s.write || !a.write(i) { return }
+    if s.next is .Stay { return }
+    // The user may have gone elsewhere meanwhile.
+    if a.tab_of(i) is .Some((p, t)) { a.show_in(p, t) }
+    a.resume(s.next)
+}
+
+/// Asks for problems where it is time, and stops waiting for late fixes.
+pub fn App.ask_linters(mut a: App) {
+    let now = std.perf.now_ns()
+    for i in 0..a.files.len() {
+        if a.files[i].pull_at == 0 || now < a.files[i].pull_at { continue }
+        a.files[i].pull_at = 0
+        a.flush(i)
+        a.files[i].pull_at = 0
+        for s in mut a.servers { if s.open.contains(a.files[i].path) { s.pull(a.files[i].path) } }
+        a.ask_symbols(i)
+        a.ask_tokens(i)
+        a.ask_colors(i)
+    }
+    for s in a.saves { if now >= s.until && !a.effects.view_of().any({ e => e is .Finish(_) }) { a.effects.push(.Finish(s.path.clone())) } }
+}
+
+/// A server stopped: its problems go, and nobody waits for it any more.
+pub fn App.forget_server(mut a: App, k: u64) {
+    if a.globals_left > 0 { a.globals_left = 0; a.globals_of = "" }
+    a.menu = Menu {}
+    a.adding = Adding {}
+    for t in mut a.files { t.problems.retain { p => p.server != k } }
+    a.menu.items.retain { it => it.server != k }
+    a.formats.retain { f => f.server != k }
+    a.menu.open = false
+    for s in a.saves { a.effects.push(.Finish(s.path.clone())) }
+    a.token += 1
+    a.quest = Quest {}
+    a.actions_left = 0
+    a.uses = Uses {}
+    a.sign = Sign {}
+    for t in mut a.files { t.hinted = Hinted {}; t.tags.stamp += 1; t.tags.swaps.retain { s => !s.look.added() || s.server != k } }
+    let waiting = if a.renaming is .Some(n) { !n.open } else { false }
+    if waiting { a.renaming = .None }
+}
+
+/// When `ask_linters` or `tick_hint` has something to do.
+pub fn App.next_linting(a: App) -> Option<u64> {
+    let least: Option<u64> = .None
+    for t in a.files { if t.pull_at > 0 { least = .Some(std.num.min(least ?? t.pull_at, t.pull_at)) } }
+    for s in a.saves { least = .Some(std.num.min(least ?? s.until, s.until)) }
+    if a.hint.due > 0 { least = .Some(std.num.min(least ?? a.hint.due, a.hint.due)) }
+    least
+}
+
+/// Asks what can be done at the caret: about its problems, and with what is selected.
+fn App.ask_actions(mut a: App) {
+    a.actions = []
+    a.actions_at = .Some((a.files[a.here()].path.clone(), a.files[a.here()].doc.version))
+    a.actions_left = a.send_actions(0)
+    if a.actions_left == 0 { a.note = "No code actions here" }
+}
+
+/// Answers how many servers were asked. `token` is zero when the user asked.
+fn App.send_actions(mut a: App, token: u64) -> u64 {
+    let left: u64 = 0
+    let i = a.here()
+    a.flush(i)
+    let d = a.files[i].doc
+    let c = d.main()
+    let from = d.text.place(c.lo())
+    let to = d.text.place(c.hi())
+    let at = bolt.lsp.Span { line: from.line, col: d.text.col16(c.lo()), end_line: to.line, end_col: d.text.col16(c.hi()) }
+    for k in 0..a.servers.len() {
+        if !a.servers[k].speaks(a.files[i].lang) || !a.servers[k].acts || !a.servers[k].open.contains(a.files[i].path) { continue }
+        let about: Vec<str> = [p.raw.clone() for p in a.files[i].problems if p.server == k && !p.raw.is_empty() && p.at.line <= at.end_line && p.at.end_line >= at.line]
+        a.servers[k].actions(a.files[i].path, at, about, token)
+        left += 1
+    }
+    left
+}
+
+/// Puts the imports of the active file in order.
+fn App.organize(mut a: App) {
+    let i = a.here()
+    a.flush(i)
+    let asked = false
+    for s in mut a.servers { if s.speaks(a.files[i].lang) && s.open.contains(a.files[i].path) { if s.tidy(a.files[i].path) { asked = true } } }
+    if !asked { a.note = "Nothing here organizes imports" }
+}
+
+fn App.take_actions(mut a: App, k: u64, move list: Vec<bolt.lsp.Action>) {
+    if a.actions_left == 0 { return }
+    a.actions_left -= 1
+    for x in move list { x.server = k; a.actions.push(move x) }
+    if a.actions_left > 0 { return }
+    if a.files.is_empty() { a.actions.clear(); return }
+    let i = a.here()
+    if a.actions_at != .Some((a.files[i].path.clone(), a.files[i].doc.version)) { a.actions.clear(); return }
+    if a.actions.is_empty() { a.note = "No code actions here"; return }
+    let (x, y) = a.point(a.frame(), a.files[i].doc.main().head)
+    a.open_context(x, y + a.settings.line_height, [.None for _ in a.actions], "", [x.title.clone() for x in a.actions])
+}
+
+/// Does action `n` of the ones on offer.
+fn App.act(mut a: App, n: u64) {
+    let x = a.actions[n].clone()
+    a.actions.clear()
+    if a.files.is_empty() { a.actions.clear(); return }
+    let i = a.here()
+    if a.actions_at != .Some((a.files[i].path.clone(), a.files[i].doc.version)) { return }
+    a.do_action(x)
+}
+
+fn App.do_action(mut a: App, x: bolt.lsp.Action) {
+    let k = x.server
+    if x.lazy { a.servers[k].resolve(x.raw); return }
+    if !x.changes.is_empty() { let _ = a.change_files(x.changes, if x.title.is_empty() { "Quick Fix" } else { x.title.clone() }) }
+    if !x.command.is_empty() { a.servers[k].execute(x.command) }
+}
+
+/// Makes the edits a server wants, all or none. Files that aren't open are changed on disk; the open ones that had nothing unsaved are
+/// saved too, as VS Code does.
+fn App.change_files(mut a: App, changes: Vec<bolt.lsp.FileEdits>, label: str) -> bool {
+    for c in changes { if a.files.view_of().find_index({ t => t.path == c.path }) is .Some(i) {
+        if c.version > 0 && c.version != a.files[i].doc.version || !fresh(a.files[i].doc.text, c.edits) { a.warn("Not done: ${a.files[i].name} has changed meanwhile"); return false }
+    } }
+    a.turns += 1
+    let id = a.turns
+    let both: Vec<Both> = []
+    let shut: Vec<bolt.lsp.FileEdits> = []
+    for c in changes {
+        if a.files.view_of().find_index({ t => t.path == c.path }) is .Some(i) {
+            let clean = !a.files[i].doc.is_dirty()
+            let before = a.files[i].doc.raw()
+            a.make_edits(i, c.edits)
+            a.files[i].doc.join(id)
+            both.push(Both { path: c.path.clone(), before: move before, after: a.files[i].doc.raw() })
+            // Without the linter's fixes: they would be a later step, and stand in the way of undoing this one.
+            if clean && changes.len() > 1 { a.effects.push(.Plain(c.path.clone())) }
+        } else { shut.push(c.clone()) }
+    }
+    a.joints.push(Joint { id, label: label.clone(), files: move both })
+    if a.joints.len() > JOINTS { let _ = a.joints.try_remove(0) }
+    if !shut.is_empty() { a.asks.push(.Rewrite { id, files: shut }) }
+    if !a.files.is_empty() { a.after() }
+    true
+}

@@ -1,0 +1,429 @@
+/// The page of the settings: a tab without a file, `settings:`. It shows and changes the user's own file. The measures are Bolt's.
+namespace bolt.app
+
+pub const PREFS: str = "settings:"
+
+pub fn File.is_prefs(t: File) -> bool { t.path == PREFS }
+
+const NAV: f32 = 226.0
+/// With less room than this beside them the sections are left out.
+const PREFS_LEAST: f32 = 400.0
+const NAV_PAD: f32 = 9.38
+pub const PREF_SIDE: f32 = 30.0
+const PREF_PAD: f32 = 15.0
+/// Fields, buttons and sections are this high.
+pub const PREF_H: f32 = 26.25
+const SAID_H: f32 = 18.0
+const TITLE_LINE: f32 = 21.0
+const HEADER_H: f32 = 32.0
+const NUMBER_W: f32 = 60.0
+
+/// What can be clicked, and where Tab stops. `Control` is the switch, the field or the button of a line of `bolt.prefs.TABLE`, `Part` one of its choices.
+@derive(Copy, Eq)
+pub enum Stop { Search, Clear, Section(u64), Json, Reset(u64), Control(u64), Part(u64, u64), Less(u64), More(u64) }
+
+/// `mine` is what the user's file says, `text` the file. `at` has the keyboard, `ringed` when it came there with a key.
+pub struct Prefs {
+    pub mine: bolt.settings.Settings = bolt.settings.Settings {}
+    pub broken: bool = false
+    /// The ones the file has.
+    pub there: Vec<bool> = []
+    pub query: ui.TextField = ui.TextField {}
+    /// The value being typed.
+    pub own: ui.TextField = ui.TextField {}
+    pub at: Option<Stop> = .None
+    pub typing: bool = false
+    pub ringed: bool = false
+}
+
+/// A setting on the page: its place, and what is said of it in lines. `first` and `last` of its section.
+pub struct PrefLine { pub pref: u64, pub first: bool, pub last: bool, pub at: ui.Rect, pub said: Vec<str> }
+
+/// `nav` has no height without room for the sections, `thumb` none when all is seen. `section` is the one at the top.
+pub struct PrefPlan { pub nav: ui.Rect, pub head: ui.Rect, pub room: ui.Rect, pub thumb: ui.Rect, pub top: f32, pub most: f32, pub section: u64, pub starts: Vec<(u64, f32)>, pub lines: Vec<PrefLine>, pub spots: Vec<(Stop, ui.Rect)> }
+
+pub fn pref_sections() -> Vec<str> {
+    let out: Vec<str> = []
+    for p in bolt.prefs.TABLE { if !out.contains(p.section) { out.push(p.section.clone()) } }
+    out
+}
+
+/// Takes what the user's file says, before anything else is put over it.
+pub fn App.note_prefs(mut a: App, text: str) {
+    let text = if text.trim().is_empty() { "{}" } else { text.clone() }
+    let read = try bolt.settings.read(text)
+    a.prefs.broken = read is .Err(_)
+    a.prefs.mine = match move read { .Ok(s) => s, .Err(_) => bolt.settings.Settings {} }
+    a.prefs.there = [bolt.jsonc.has(text, p.key) for p in bolt.prefs.TABLE]
+}
+
+pub fn App.on_prefs(a: App, p: u64) -> bool { p < a.panes.len() && a.panes[p].active < a.panes[p].tabs.len() && a.files[a.panes[p].tabs[a.panes[p].active].file].is_prefs() }
+
+/// The field with the keyboard: zero is the search, the others are the settings counted from one.
+fn App.pref_field(a: App) -> Option<u64> {
+    if !a.prefs.typing || !(a.seat is .Text) || !a.on_prefs(a.pane) { return .None }
+    match a.prefs.at? { .Search => .Some(0), .Control(i) => .Some(i + 1), _ => .None }
+}
+
+pub fn App.pref_value(a: App, i: u64) -> str { bolt.prefs.value(a.prefs.mine, bolt.prefs.TABLE[i].key) }
+
+/// How wide the control of a setting is.
+fn App.control_w(a: App, p: bolt.prefs.Pref) -> f32 {
+    match p.kind {
+        .Switch => 30.0
+        .Choice => { let w: f32 = 0.0; for n in p.names.split("|") { w += a.small_w(n) + 18.76 }; std.f32.round(w) }
+        .Number { .. } => NUMBER_W + PREF_H * 2.0
+        .Text => 210.0
+        .File { keys } => std.f32.round(a.small_w(file_words(keys)) + 18.76)
+    }
+}
+
+pub fn file_words(keys: bool) -> str { if keys { "Edit in keybindings.json" } else { "Edit in settings.json" } }
+
+/// The words of a small text in lines of this width.
+fn App.lines_of(a: App, text: str, w: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    let line = ""
+    for word in text.split(" ") {
+        let next = if line.is_empty() { word.clone() } else { "$line $word" }
+        if !line.is_empty() && a.small_w(next) > w { out.push(line); line = word.clone() } else { line = next }
+    }
+    out.push(line)
+    out
+}
+
+/// Where everything is, in the pane of `f`, for drawing and for clicks.
+pub fn App.pref_plan(a: App, f: Frame) -> PrefPlan {
+    let r = f.text
+    let wide = r.w >= NAV + PREFS_LEAST
+    let x = if wide { r.x + NAV } else { r.x }
+    let search = ui.Rect { x: r.x + NAV_PAD, y: r.y + NAV_PAD, w: (if wide { NAV - 1.0 } else { r.w }) - NAV_PAD * 2.0, h: PREF_H }
+    let above = if wide { 22.5 } else { NAV_PAD + PREF_H + 11.25 }
+    let head = ui.Rect { x, y: r.y, w: r.x + r.w - x, h: above + 20.63 + PREF_PAD + (if a.prefs.broken { 27.0 } else { 0.0 }) }
+    let room = ui.Rect { x, y: r.y + head.h, w: head.w, h: std.num.max(r.h - head.h, 0.0) }
+    let spots: Vec<(Stop, ui.Rect)> = [(.Search, search)]
+    if !a.prefs.query.value.is_empty() { spots.push((.Clear, ui.Rect { x: search.x + search.w - 22.0, y: search.y + 4.7, w: 16.88, h: 16.88 })) }
+    let edit = std.f32.round(a.small_w(file_words(false)) + 15.0)
+    let inner = std.num.max(room.w - PREF_SIDE * 2.0, 120.0)
+    // The settings, from the top of the page.
+    let lines: Vec<PrefLine> = []
+    let starts: Vec<(u64, f32)> = []
+    let names = pref_sections()
+    let y: f32 = 0.0
+    for i in 0..bolt.prefs.TABLE.len() {
+        let p = bolt.prefs.TABLE[i]
+        if !p.fits(a.prefs.query.value) { continue }
+        let s = names.view_of().find_index({ n => n == p.section }) ?? 0
+        let first = if starts.is_empty() { true } else { starts[starts.len() - 1].0 != s }
+        if first {
+            if !lines.is_empty() { let k = lines.len() - 1; lines[k].last = true; lines[k].at.h += 22.5; y += 22.5 }
+            starts.push((s, y))
+            y += HEADER_H
+        }
+        let said = a.lines_of(p.about, std.num.min(inner * 2.0 / 3.0, inner - a.control_w(p) - PREF_PAD))
+        let h = PREF_PAD * 2.0 + TITLE_LINE + SAID_H * said.len().to_f32()
+        lines.push(PrefLine { pref: i, first, last: false, at: ui.Rect { x: room.x + PREF_SIDE, y, w: inner, h }, said })
+        y += h
+    }
+    if !lines.is_empty() { let k = lines.len() - 1; lines[k].last = true; y += 22.5 }
+    // The last section can come to the top too, as in Bolt.
+    let tail = if starts.is_empty() { 0.0 } else { y - starts[starts.len() - 1].1 }
+    let whole = if y <= room.h { y } else { y + std.num.max(room.h - tail, 0.0) }
+    let most = std.num.max(whole - room.h, 0.0)
+    let top = std.num.clamp(a.panes[f.pane].tabs[a.panes[f.pane].active].top, 0.0, most)
+    let section = if starts.is_empty() { 0 } else { starts[0].0 }
+    for s in mut starts { if s.1 <= top + 1.0 { section = s.0 }; s.1 += room.y - top }
+    let nav = ui.Rect { x: r.x, y: search.y + PREF_H + 11.25, w: if wide { NAV } else { 0.0 }, h: if wide { std.num.max(r.y + r.h - search.y - PREF_H - 11.25, 0.0) } else { 0.0 } }
+    if wide { for k in 0..starts.len() { spots.push((.Section(starts[k].0), ui.Rect { x: search.x, y: nav.y + k.to_f32() * PREF_H, w: search.w, h: PREF_H })) } }
+    spots.push((.Json, ui.Rect { x: room.x + room.w - PREF_SIDE - edit, y: r.y + above, w: edit, h: 20.63 }))
+    for l in mut lines {
+        l.at.y += room.y - top
+        a.pref_spots(l, mut spots)
+    }
+    // What has scrolled away can't be clicked.
+    spots.retain { s => s.0 is .Search | .Clear | .Section(_) | .Json || s.1.y + s.1.h > room.y && s.1.y < room.y + room.h }
+    let h = std.num.max(room.h * room.h / std.num.max(whole, 1.0), 25.0)
+    let thumb = ui.Rect { x: room.x + room.w - BAR_W, y: room.y + top / std.num.max(most, 1.0) * (room.h - h), w: BAR_W, h: if most > 0.0 { h } else { 0.0 } }
+    PrefPlan { nav, head, room, thumb, top, most, section, starts, lines, spots }
+}
+
+fn App.pref_spots(a: App, l: PrefLine, mut out: Vec<(Stop, ui.Rect)>) {
+    let p = bolt.prefs.TABLE[l.pref]
+    let y = l.at.y + PREF_PAD
+    let w = a.control_w(p)
+    let mid = std.f32.round(y + (TITLE_LINE + SAID_H * l.said.len().to_f32()) / 2.0)
+    let h: f32 = if p.kind is .Switch { 18.75 } else { PREF_H }
+    let at = ui.Rect { x: l.at.x + l.at.w - w, y: std.f32.round(mid - h / 2.0), w, h }
+    match p.kind {
+        .Number { .. } => {
+            out.push((.Less(l.pref), ui.Rect { w: PREF_H, ..at }))
+            out.push((.Control(l.pref), ui.Rect { x: at.x + PREF_H, w: NUMBER_W, ..at }))
+            out.push((.More(l.pref), ui.Rect { x: at.x + PREF_H + NUMBER_W, w: PREF_H, ..at }))
+        }
+        .Choice => {
+            let x = at.x
+            let names = p.names.split("|")
+            for k in 0..names.len() { let w = a.small_w(names[k]) + 18.76; out.push((.Part(l.pref, k), ui.Rect { x, w, ..at })); x += w }
+        }
+        _ => out.push((.Control(l.pref), at))
+    }
+    if a.pref_changed(l.pref) { out.push((.Reset(l.pref), ui.Rect { x: std.f32.round(l.at.x + a.small_w(p.title) * 13.13 / 11.25 + 5.0), y: y, w: 20.63, h: 20.63 })) }
+}
+
+/// What is under the pointer.
+pub fn App.pref_hot(a: App) -> Option<(Stop, ui.Rect)> {
+    let p = a.pane_at(a.px, a.py)?
+    if !a.on_prefs(p) || !(a.drag is .Idle) || a.finder.open || a.context.is_some() || a.ask.is_some() || a.edge.is_some() || a.panel.on_edge { return .None }
+    let plan = a.pref_plan(a.frame_of(p))
+    let i = plan.spots.view_of().find_index({ s => inside(s.1, a.px, a.py) })?
+    // What stands above the settings covers them.
+    if !(plan.spots[i].0 is .Search | .Clear | .Section(_) | .Json) && !inside(plan.room, a.px, a.py) { return .None }
+    // The cross is on the search.
+    if plan.spots[i].0 is .Search { if plan.spots.get_cloned(1) is .Some(c) { if c.0 is .Clear && inside(c.1, a.px, a.py) { return .Some(c) } } }
+    plan.spots.get_cloned(i)
+}
+
+/// What the buttons without words do, and where they are.
+pub fn App.pref_tip(a: App) -> Option<(str, ui.Rect)> {
+    let (s, r) = a.pref_hot()?
+    match s {
+        .Clear => .Some(("Clear", r))
+        .Json => .Some(("Edit in settings.json  ${a.signs(.SettingsFile)}", r))
+        .Reset(_) => .Some(("Reset to Default", r))
+        .Less(_) => .Some(("Decrease", r))
+        .More(_) => .Some(("Increase", r))
+        _ => .None
+    }
+}
+
+/// A field that is being typed in shows the kit's pointer.
+fn App.pref_cursor(a: App) -> ui.PointerCursor {
+    let .Some((s, _)) = a.pref_hot() else { return .Default }
+    let field = match s { .Search => true, .Control(i) => bolt.prefs.TABLE[i].kind is .Text | .Number { .. }, _ => false }
+    if !field { .Pointer } else if a.prefs.typing && a.prefs.at == .Some(s) { .Default } else { .Text }
+}
+
+fn App.search_prefs(mut a: App) {
+    a.end_pref(true)
+    a.prefs.at = .Some(.Search)
+    a.prefs.typing = true
+    a.prefs.query.select_all()
+    a.seat = .Text
+    a.lit_at = a.now
+}
+
+/// Leaves the field, and keeps what was typed in it if it can be the value.
+fn App.end_pref(mut a: App, keep: bool) {
+    if !a.prefs.typing { return }
+    a.prefs.typing = false
+    if !keep { return }
+    if a.prefs.at is .Some(.Control(i)) { if bolt.prefs.TABLE[i].take(a.prefs.own.value) is .Some(w) { a.set_pref(i, w) } }
+}
+
+/// The file says something else than what there would be without it.
+fn App.pref_changed(a: App, i: u64) -> bool {
+    i < a.prefs.there.len() && a.prefs.there[i] && !(bolt.prefs.TABLE[i].kind is .File { .. }) && a.pref_value(i) != usual(i)
+}
+
+/// The value of a setting that nobody set.
+fn usual(i: u64) -> str { bolt.prefs.value(bolt.settings.Settings {}, bolt.prefs.TABLE[i].key) }
+
+/// Back at its usual value a setting leaves the file.
+fn App.set_pref(mut a: App, i: u64, word: str) {
+    let p = bolt.prefs.TABLE[i]
+    if word == a.pref_value(i) { return }
+    a.effects.push(.Set(p.key.clone(), if word.is_empty() || word == usual(i) { "" } else { p.json(word) }))
+}
+
+/// One more or one less than what is there, or than what is being typed.
+fn App.step_pref(mut a: App, i: u64, by: f32) {
+    let p = bolt.prefs.TABLE[i]
+    let mine = a.prefs.typing && a.prefs.at == .Some(.Control(i))
+    let typed: Option<str> = if mine { p.take(a.prefs.own.value) } else { .None }
+    let now = typed ?? a.pref_value(i)
+    let n = (std.num.parse_f64(now) ?? 0.0).to_f32()
+    let new = p.take("${n + by}") ?? return
+    if mine { a.prefs.own.set(new); a.prefs.own.select_all() }
+    a.set_pref(i, new)
+}
+
+fn App.do_stop(mut a: App, s: Stop) {
+    if !(s is .Less(_) | .More(_)) || a.prefs.at != .Some(match s { .Less(i) | .More(i) => .Control(i), _ => s }) { a.end_pref(true) }
+    a.lit_at = a.now
+    match s {
+        .Search => { a.prefs.at = .Some(s); a.prefs.typing = true }
+        .Clear => { a.prefs.query.set(""); a.search_prefs() }
+        .Section(n) => { a.prefs.at = .Some(s); a.show_section(n) }
+        .Json => { a.prefs.at = .None; a.effects.push(.Config(false)) }
+        .Reset(i) => { a.prefs.at = .Some(.Control(i)); a.effects.push(.Set(bolt.prefs.TABLE[i].key.clone(), "")) }
+        .Part(i, k) => { a.prefs.at = .Some(.Control(i)); let words = bolt.prefs.TABLE[i].words.split("|"); a.set_pref(i, words[k]) }
+        .Less(i) => { a.step_pref(i, -1.0); if !a.prefs.typing { a.prefs.at = .Some(.Control(i)) } }
+        .More(i) => { a.step_pref(i, 1.0); if !a.prefs.typing { a.prefs.at = .Some(.Control(i)) } }
+        .Control(i) => {
+            a.prefs.at = .Some(s)
+            match bolt.prefs.TABLE[i].kind {
+                .Switch | .Choice => a.turn_pref(i, 1)
+                .Text | .Number { .. } => { a.prefs.own = ui.TextField {}; a.prefs.own.set(a.pref_value(i)); a.prefs.own.select_all(); a.prefs.typing = true }
+                .File { keys } => a.effects.push(.Config(keys))
+            }
+        }
+    }
+}
+
+/// The next of its words, or the one before; after the last comes the first.
+fn App.turn_pref(mut a: App, i: u64, by: u64) {
+    let words = bolt.prefs.TABLE[i].words.split("|")
+    let now = a.pref_value(i)
+    let k = words.view_of().find_index({ w => w == now }) ?? 0
+    a.set_pref(i, words[(k + by) % words.len()])
+}
+
+fn App.scroll_prefs(mut a: App, p: u64, to: f32) {
+    let k = a.panes[p].active
+    a.panes[p].tabs[k].top = std.num.clamp(to, 0.0, a.pref_plan(a.frame_of(p)).most)
+}
+
+fn App.show_section(mut a: App, n: u64) {
+    let plan = a.pref_plan(a.frame())
+    for s in plan.starts { if s.0 == n { a.scroll_prefs(a.pane, s.1 - plan.room.y + plan.top) } }
+}
+
+/// Where Tab stops, from the first.
+fn App.pref_stops(a: App, plan: PrefPlan) -> Vec<Stop> {
+    let out: Vec<Stop> = [.Search]
+    if plan.nav.w > 0.0 && !plan.starts.is_empty() { out.push(.Section(plan.section)) }
+    out.push(.Json)
+    for l in plan.lines {
+        out.push(.Control(l.pref))
+        if a.pref_changed(l.pref) { out.push(.Reset(l.pref)) }
+    }
+    out
+}
+
+/// Goes to the next stop, or to the one before. A field is entered.
+pub fn App.stroll_prefs(mut a: App, ahead: bool) {
+    a.end_pref(true)
+    let plan = a.pref_plan(a.frame())
+    let stops = a.pref_stops(plan)
+    let n = stops.len()
+    let at = a.prefs.at
+    let k: Option<u64> = if at is .Some(s) { stops.view_of().find_index({ x => x == s || x is .Section(_) && s is .Section(_) }) } else { .None }
+    a.stand(stops[if k is .Some(k) { (if ahead { k + 1 } else { k + n - 1 }) % n } else if ahead { 0 } else { n - 1 }])
+}
+
+fn App.stand(mut a: App, s: Stop) {
+    a.prefs.ringed = true
+    a.prefs.at = .Some(s)
+    a.lit_at = a.now
+    if s is .Search { a.search_prefs() } else if s is .Control(i) { if bolt.prefs.TABLE[i].kind is .Text | .Number { .. } { a.do_stop(s) } }
+    let i = match s { .Control(i) | .Reset(i) => i, _ => return }
+    let plan = a.pref_plan(a.frame())
+    for l in plan.lines {
+        if l.pref != i { continue }
+        let up = if l.first { HEADER_H } else { 0.0 }
+        if l.at.y - up < plan.room.y { a.scroll_prefs(a.pane, plan.top - (plan.room.y - l.at.y) - up) } else if l.at.y + l.at.h > plan.room.y + plan.room.h { a.scroll_prefs(a.pane, plan.top + l.at.y + l.at.h - plan.room.y - plan.room.h) }
+    }
+}
+
+/// The events of the page. False when the pane shows something else.
+fn App.prefs_input(mut a: App, ev: ui.InputEvent) -> bool needs { bolt.syntax.Sitter } {
+    if ev.kind is .Wheel { dy, .. } {
+        let p = a.pane_at(ev.x, ev.y) ?? a.pane
+        if !a.on_prefs(p) { return false }
+        a.scroll_prefs(p, a.pref_plan(a.frame_of(p)).top + dy)
+        return true
+    }
+    if !a.on_prefs(a.pane) { return false }
+    match ev.kind {
+        .Down { button: .Left, .. } => {
+            a.prefs.ringed = false
+            let plan = a.pref_plan(a.frame())
+            if plan.thumb.h > 0.0 && ev.x >= plan.thumb.x && inside(plan.room, ev.x, ev.y) {
+                a.end_pref(true)
+                let grab = if inside(plan.thumb, ev.x, ev.y) { ev.y - plan.thumb.y } else { plan.thumb.h / 2.0 }
+                a.drag_prefs(ev.y - grab)
+                a.drag = .Prefs(grab)
+                return true
+            }
+            if a.pref_hot() is .Some((s, _)) { a.do_stop(s) } else { a.end_pref(true); a.prefs.at = .None }
+        }
+        .Move => if a.drag is .Prefs(grab) { a.drag_prefs(ev.y - grab) }
+        .Up { .. } | .Cancel => a.drag = .Idle
+        .Key { key, .. } => a.prefs_key(key, ev.mods)
+        _ => ()
+    }
+    true
+}
+
+fn App.drag_prefs(mut a: App, y: f32) {
+    let plan = a.pref_plan(a.frame())
+    a.scroll_prefs(a.pane, (y - plan.room.y) / std.num.max(plan.room.h - plan.thumb.h, 1.0) * plan.most)
+}
+
+/// The keys of the page, when no field has them.
+fn App.prefs_key(mut a: App, key: ui.KeyIn, mods: ui.Mods) {
+    if mods.cmd || mods.ctrl || mods.opt { return }
+    if key is .Tab { a.stroll_prefs(!mods.shift); return }
+    let plan = a.pref_plan(a.frame())
+    if key is .Escape { if a.prefs.at.is_some() { a.prefs.at = .None } else { a.prefs.query.set("") }; return }
+    if key is .Enter | .Space | .Left | .Right | .Up | .Down { a.prefs.ringed = true }
+    match a.prefs.at {
+        .Some(.Section(_)) => {
+            let k = plan.starts.view_of().find_index({ s => s.0 == plan.section }) ?? 0
+            match key {
+                .Up | .Down => {
+                    let to = if key is .Down { std.num.min(k + 1, plan.starts.len() - 1) } else { k - std.num.min(k, 1) }
+                    a.prefs.at = .Some(.Section(plan.starts[to].0))
+                    a.show_section(plan.starts[to].0)
+                }
+                .Enter | .Right | .Space => for l in plan.lines { if l.first && bolt.prefs.TABLE[l.pref].section == pref_sections()[plan.section] { a.stand(.Control(l.pref)); return } }
+                _ => ()
+            }
+            return
+        }
+        .Some(.Control(i)) => {
+            let turns = bolt.prefs.TABLE[i].kind is .Switch | .Choice
+            match key {
+                .Enter | .Space => { a.do_stop(.Control(i)); return }
+                .Left | .Right if turns => { a.turn_pref(i, if key is .Right { 1 } else { bolt.prefs.TABLE[i].words.split("|").len() - 1 }); return }
+                .Up | .Down => { a.near_pref(i, key is .Down, plan); return }
+                _ => ()
+            }
+        }
+        .Some(s) => if key is .Enter | .Space { a.do_stop(s); return }
+        .None => ()
+    }
+    let to = match key { .Up => plan.top - 40.0, .Down => plan.top + 40.0, .PageUp => plan.top - plan.room.h + 40.0, .PageDown | .Space => plan.top + plan.room.h - 40.0, .Home => 0.0, .End => plan.most, _ => return }
+    a.scroll_prefs(a.pane, to)
+}
+
+/// The control of the setting above or below.
+fn App.near_pref(mut a: App, i: u64, down: bool, plan: PrefPlan) {
+    let k = plan.lines.view_of().find_index({ l => l.pref == i }) ?? return
+    if down { if k + 1 < plan.lines.len() { a.stand(.Control(plan.lines[k + 1].pref)) } } else if k > 0 { a.stand(.Control(plan.lines[k - 1].pref)) }
+}
+
+/// What is typed in one of the fields.
+fn App.pref_typed(mut a: App, change: ui.FieldChange) {
+    if a.pref_field() is .Some(0) {
+        let was = a.prefs.query.value.clone()
+        let _ = a.prefs.query.apply_change(change)
+        if a.prefs.query.value != was { let k = a.panes[a.pane].active; a.panes[a.pane].tabs[k].top = 0.0 }
+    } else if a.prefs.typing { let _ = a.prefs.own.apply_change(change) }
+}
+
+/// The keys that a field leaves to us.
+fn App.pref_pressed(mut a: App, key: ui.KeyIn) {
+    let .Some(.Control(i)) = a.prefs.at else {
+        match key {
+            .Escape => if a.prefs.query.value.is_empty() { a.prefs.typing = false; a.prefs.at = .None } else { a.prefs.query.set("") }
+            .Down | .Enter => { let plan = a.pref_plan(a.frame()); if !plan.lines.is_empty() { a.end_pref(true); a.stand(.Control(plan.lines[0].pref)) } }
+            _ => ()
+        }
+        return
+    }
+    match key {
+        .Up | .Down => if bolt.prefs.TABLE[i].kind is .Number { .. } { a.step_pref(i, if key is .Up { 1.0 } else { -1.0 }) }
+        _ => { a.end_pref(key is .Enter); a.prefs.ringed = true }
+    }
+}

@@ -1,0 +1,122 @@
+/// `.editorconfig`: what a project says of its files. The format is the one of editorconfig.org, without ranges of numbers in the names.
+namespace bolt.editorconfig
+
+/// What is said of one file. `tabs` or spaces, `trim` the spaces at the end of lines, `last` a line break at the end.
+@derive(Copy, Eq)
+pub struct Rules { pub tab: Option<u64> = .None, pub tabs: Option<bool> = .None, pub trim: Option<bool> = .None, pub last: Option<bool> = .None, pub crlf: Option<bool> = .None }
+
+pub struct Section { pub glob: str, pub said: Vec<(str, str)> = [] }
+
+/// The sections in order, and whether the folders above don't count.
+pub fn parse(text: str) -> (bool, Vec<Section>) {
+    let top = false
+    let out: Vec<Section> = []
+    for l in text.lines() {
+        let line = l.trim().clone()
+        if line.is_empty() || line.starts_with("#") || line.starts_with(";") { continue }
+        if line.starts_with("[") && line.ends_with("]") { out.push(Section { glob: line[1..line.len() - 1].clone() }); continue }
+        let cut = line.find("=") ?? continue
+        let key = line[0..cut].clone().trim().lower()
+        let value = line[cut + 1..line.len()].clone().trim().lower()
+        let n = out.len()
+        if n > 0 { out[n - 1].said.push((key, value)) } else if key == "root" { top = value == "true" }
+    }
+    (top, out)
+}
+
+/// The names that the braces stand for: `*.{ts,vue}` is two.
+fn spread(g: str) -> Vec<str> {
+    let open = g.find("{") ?? return [g.clone()]
+    let cuts: Vec<u64> = [open]
+    let depth: u64 = 0
+    let i = open
+    while i < g.len() {
+        let c = g.byte(i)
+        if c == '{' { depth += 1 } else if c == '}' { depth -= 1; if depth == 0 { break } } else if c == ',' && depth == 1 { cuts.push(i) }
+        i += 1
+    }
+    if i == g.len() { return [g.clone()] }
+    let rest = g[i + 1..g.len()].clone()
+    // Braces around one name are only braces.
+    if cuts.len() == 1 { return ["${g[0..i + 1]}$r" for r in spread(rest)] }
+    cuts.push(i)
+    let out: Vec<str> = []
+    for k in 0..cuts.len() - 1 { for r in spread("${g[cuts[k] + 1..cuts[k + 1]]}$rest") { out.push("${g[0..open]}$r") } }
+    out
+}
+
+fn fits(g: [u8], s: [u8]) -> bool {
+    if g.len == 0 { return s.len == 0 }
+    let more = g[1..g.len]
+    match g[0] {
+        '*' => {
+            let deep = more.len > 0 && more[0] == '*'
+            let rest = if deep { more[1..more.len] } else { more }
+            for k in 0..s.len + 1 {
+                if fits(rest, s[k..s.len]) { return true }
+                if !deep && k < s.len && s[k] == '/' { return false }
+            }
+            false
+        }
+        '?' => s.len > 0 && s[0] != '/' && fits(more, s[1..s.len])
+        '\\' => more.len > 0 && s.len > 0 && more[0] == s[0] && fits(more[1..more.len], s[1..s.len])
+        '[' => {
+            let end = std.bytes.find_byte(g, 1, g.len, ']')
+            if end == g.len { return s.len > 0 && s[0] == '[' && fits(more, s[1..s.len]) }
+            if s.len == 0 || s[0] == '/' { return false }
+            let not = g[1] == '!'
+            let i: u64 = if not { 2 } else { 1 }
+            let hit = false
+            while i < end {
+                if i + 2 < end && g[i + 1] == '-' { hit = hit || s[0] >= g[i] && s[0] <= g[i + 2]; i += 3 } else { hit = hit || s[0] == g[i]; i += 1 }
+            }
+            hit != not && fits(g[end + 1..g.len], s[1..s.len])
+        }
+        c => {
+            // `a/**/b` is `a/b` too.
+            if c == '/' && g.len > 3 && g[0..4].eq(std.bytes.of_str("/**/")) && fits(g[3..g.len], s) { return true }
+            s.len > 0 && s[0] == c && fits(more, s[1..s.len])
+        }
+    }
+}
+
+/// `rel` counts from the folder of the file with the rules. A name without a slash is meant for every folder.
+pub fn applies(glob: str, rel: str) -> bool {
+    let name = if glob.contains("/") { rel.clone() } else { std.path.file_name(rel) ?? rel.clone() }
+    let from: u64 = if glob.starts_with("/") { 1 } else { 0 }
+    spread(glob[from..glob.len()].clone()).view_of().any({ g => fits(std.bytes.of_str(g), std.bytes.of_str(name)) })
+}
+
+/// What the files from the folder of `path` upwards say of it: the nearest counts most, and in one file the last section.
+pub fn rules(path: str) -> Rules needs { std.sys.Fs } {
+    let said: Vec<Vec<(str, str)>> = []
+    let dir = std.path.parent(path) ?? return Rules {}
+    loop {
+        let base = if dir == "/" { "/" } else { "$dir/" }
+        let (top, sections) = parse(std.sys.Fs.read_text("$base.editorconfig") ?? "")
+        let here: Vec<(str, str)> = []
+        for s in sections { if applies(s.glob, path[base.len()..path.len()].clone()) { for p in s.said { here.push(p.clone()) } } }
+        said.push(move here)
+        if top || dir == "/" { break }
+        dir = std.path.parent(dir) ?? break
+    }
+    let r = Rules {}
+    let size = ""
+    let width = ""
+    while said.try_pop() is .Some(list) { for (key, value) in list {
+        match key {
+            "indent_style" => r.tabs = if value == "tab" { .Some(true) } else if value == "space" { .Some(false) } else { .None }
+            "indent_size" => size = value.clone()
+            "tab_width" => width = value.clone()
+            "trim_trailing_whitespace" => r.trim = told(value)
+            "insert_final_newline" => r.last = told(value)
+            "end_of_line" => r.crlf = if value == "crlf" { .Some(true) } else if value == "lf" { .Some(false) } else { .None }
+            _ => ()
+        }
+    } }
+    let n = std.num.parse_u64(size) ?? std.num.parse_u64(width) ?? 0
+    if n > 0 && n <= 16 { r.tab = .Some(n) }
+    r
+}
+
+fn told(value: str) -> Option<bool> { match value { "true" => .Some(true), "false" => .Some(false), _ => .None } }

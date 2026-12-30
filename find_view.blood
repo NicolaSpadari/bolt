@@ -1,0 +1,58 @@
+/// The box to find and replace in a file.
+namespace bolt.view
+
+fn find_icon(c: bolt.app.Cmd, open: bool) -> u32 {
+    match c { .ReplaceRow => if open { CHEVRON_DOWN } else { CHEVRON_RIGHT }, .FindCase => 0xe3d9, .FindWord => 0xe3df, .FindRegex => 0xe1fc, .FindPrevious => 0xe04a, .FindNext => 0xe042, .ReplaceOne => 0xe3db, .ReplaceAll => 0xe3dc, .FindSelection => 0xe185, .ReplaceCase => 0xe3da, _ => CLOSE }
+}
+
+/// `at` counts from the corner of the pane.
+fn find_bar(a: bolt.app.App, at: bolt.app.Frame, mut v: ui.View<bolt.app.Msg>) {
+    let f = a.panes[at.pane].find
+    let p = a.find_plan(at)
+    v.stack("find", ui.Box { h: .Fill }) { mut v =>
+        surface(a, mut v, at.find)
+        for b in p.buttons {
+            let on = b.0 is .FindSelection && !f.scope.is_empty()
+            let idle = match b.0 { .FindPrevious | .FindNext | .ReplaceOne | .ReplaceAll => f.hits.is_empty(), .FindSelection => !a.can_scope(at.pane), _ => false }
+            // The ones in a field are drawn over it, below.
+            if b.0 is .FindCase | .FindWord | .FindRegex | .ReplaceCase { continue }
+            if on { rect(mut v, b.1.x, b.1.y, b.1.w, b.1.h, a.theme.get("ghost_element.selected"), 3.75) }
+            if a.find_hot == .Some((at.pane, b.0)) && !idle { rect(mut v, b.1.x, b.1.y, b.1.w, b.1.h, a.theme.get("element.active"), 3.75) }
+            glyph(mut v, find_icon(b.0, f.replacing), b.1.x + (b.1.w - 13.13) / 2.0, b.1.y, b.1.h, a.theme.get(if on { "text.accent" } else if idle { "text.disabled" } else { "text.muted" }), FACE_ICONS, 13.13)
+        }
+        if p.count.w > 0.0 {
+            let own = carets(a, at.pane)
+            let c = own[own.len() - 1]
+            let said = if !f.wrong.is_empty() { "Invalid" } else if f.what.value.is_empty() || f.hits.is_empty() { "No results" } else { "${if f.which(c.lo(), c.hi()) is .Some(i) { "${i + 1}" } else { "?" }} of ${f.hits.len()}" }
+            put(mut v, said, p.count.x, p.count.y, p.count.h, a.theme.get(if f.hits.is_empty() && !f.what.value.is_empty() { "error" } else { "text.muted" }), label(SMALL))
+        }
+        find_field(a, mut v, at.pane, "what", .What, f.what, p.what, f.hits.is_empty() && !f.what.value.is_empty())
+        for k in [(ui.Mods {}, bolt.app.Cmd.FindNext), (ui.Mods { shift: true }, bolt.app.Cmd.FindPrevious), (ui.Mods { opt: true }, bolt.app.Cmd.FindAll)] { v.on_key(.Enter, k.0, .RunIn(at.pane, k.1)) }
+        for k in [ui.KeyIn.Up, ui.KeyIn.Down] { v.on_key(k, ui.Mods {}, .Pressed(k)) }
+        if f.replacing {
+            find_field(a, mut v, at.pane, "with", .With, f.with, p.with, false)
+            for k in [(ui.Mods {}, bolt.app.Cmd.ReplaceOne), (ui.Mods { cmd: true }, bolt.app.Cmd.ReplaceAll)] { v.on_key(.Enter, k.0, .RunIn(at.pane, k.1)) }
+        }
+        v.stack("toggles", ui.Box { h: .Fill }) { mut v => for b in p.buttons {
+            if !(b.0 is .FindCase | .FindWord | .FindRegex | .ReplaceCase) { continue }
+            let on = match b.0 { .FindCase => f.case, .FindWord => f.word, .ReplaceCase => f.keep, _ => f.regex }
+            if on || a.find_hot == .Some((at.pane, b.0)) { rect(mut v, b.1.x, b.1.y, b.1.w, b.1.h, a.theme.get(if on { "ghost_element.selected" } else { "element.active" }), 3.75) }
+            glyph(mut v, find_icon(b.0, false), b.1.x + 3.75, b.1.y, b.1.h, a.theme.get(if on { "text.accent" } else { "text.muted" }), FACE_ICONS, 13.13)
+        } }
+    }
+}
+
+/// One of the two fields, with the keys they share. The first leaves room for its three buttons.
+fn find_field(a: bolt.app.App, mut v: ui.View<bolt.app.Msg>, pane: u64, key: str, b: bolt.find.Box, f: ui.TextField, r: ui.Rect, wrong: bool) {
+    let on = a.panes[pane].find.focus == .Some(b)
+    let at = v.style(ui.Style { pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 } })
+    let style = v.style(field(a, ui.Style { font: ui.Font.sized(LABEL, FACE_CODE), color: .Some(a.theme.get(if f.value.is_empty() { "text.placeholder" } else { "text" })), bg: .Some(a.theme.get("editor.background")), border_w: 1.0, border: .Some(a.theme.get(if wrong { "error" } else if on { "text.accent" } else { "border.focused" })), radius: 3.75, pad: ui.Insets { left: 6.0, right: if b is .What { 70.0 } else { 26.0 }, top: 0.0, bottom: 0.0 } }, r.h, LABEL))
+    v.col(key, ui.Box { w: .Hug, h: .Hug, style: at }) { mut v => v.text_field("field", if b is .What { "Find" } else { "Replace" }, f, ui.FieldSpec { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style }) { move c => .Sought(pane, b, move c) } }
+    v.on_key(.Escape, ui.Mods {}, .RunIn(pane, .CloseFind))
+    v.on_key(.Tab, ui.Mods {}, .Pressed(.Tab))
+    // In here these are the box's, as in VS Code: elsewhere some of them copy paths.
+    let own: Vec<(u32, bolt.app.Cmd)> = [('c', .FindCase), ('w', .FindWord), ('r', .FindRegex), ('l', .FindSelection), ('p', .ReplaceCase)]
+    let held = ui.Mods { cmd: true, opt: true }
+    for k in own { v.on_key(.Char { ch: k.0 }, held, .RunIn(pane, k.1)) }
+    for k in a.field_keys() { if !own.view_of().any({ o => k.1 == held && k.0 == (ui.KeyIn.Char { ch: o.0 }) }) { v.on_key(k.0, k.1, .RunIn(pane, k.2)) } }
+}

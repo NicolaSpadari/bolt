@@ -1,0 +1,225 @@
+/// Long lines on more rows in the panes: when they are broken, where things are on them, and the carets that go from row to row.
+namespace bolt.app
+
+/// The room for a row in pane `p`, in columns; zero where long lines go on past the edge.
+fn App.wrap_cols(a: App, p: u64) -> u64 {
+    let tab = a.panes[p].tabs[a.panes[p].active]
+    let t = a.files[tab.file]
+    if tab.page.is_some() || t.picture.is_some() || !(tab.wrap ?? a.rules(tab.file).wrap) { return 0 }
+    let f = a.frame_of(p)
+    // Two columns stay free before the scrollbar, as in Bolt.
+    std.num.max(((std.num.max(f.text.w - f.gutter - BAR_W, 0.0) / a.cell).to_u64()), bolt.wrap.LEAST + 2) - 2
+}
+
+/// Whether the active tab breaks its long lines.
+pub fn App.is_wrapped(a: App) -> bool { !a.files.is_empty() && a.wrap_cols(a.pane) > 0 }
+
+/// For the active tab alone, until it closes.
+fn App.toggle_wrap(mut a: App) {
+    if a.files.is_empty() || a.on_page(a.pane) { return }
+    let i = a.panes[a.pane].active
+    let on = a.is_wrapped()
+    a.panes[a.pane].tabs[i].wrap = .Some(!on)
+}
+
+/// Breaks the lines of pane `p` that need it: all of them when the room has changed, else the ones that were edited. Part of `refresh`.
+fn App.lay_wraps(mut a: App, p: u64) {
+    let cols = a.wrap_cols(p)
+    let i = a.panes[p].active
+    let t = a.panes[p].tabs[i].file
+    let was = a.panes[p].tabs[i].folds.wraps.cols
+    if cols == 0 && was == 0 { return }
+    let lines = a.files[t].doc.text.lines()
+    let (tab, stamp, version) = (a.files[t].doc.tab, a.files[t].tags.stamp, a.files[t].doc.version)
+    let w = a.panes[p].tabs[i].folds.wraps
+    let whole = cols != was || w.tab != tab || w.stamp != stamp || w.version != version && w.stale.is_none()
+    let stale: Option<(u64, u64)> = if whole { .Some((0, lines - 1)) } else { w.stale }
+    if whole && w.pin.is_none() { a.hold_top(p, i) }
+    a.panes[p].tabs[i].folds.wraps.cols = cols
+    if cols == 0 { a.panes[p].tabs[i].folds.wraps.all.clear() } else {
+        if stale is .Some((from, to)) { a.wrap_lines(p, i, from, std.num.min(to, lines - 1)) }
+        // A line with the caret shows its labels as they are written: it may take more rows, or less.
+        if !a.files[t].tags.swaps.is_empty() {
+            let carets = if p != a.pane { a.panes[p].tabs[i].carets.clone() } else if a.drag is .Text(_) { a.labels.held.clone() } else { a.files[t].doc.carets.clone() }
+            if whole || stale.is_some() || a.panes[p].tabs[i].folds.wraps.carets != carets {
+                let done: Option<u64> = .None
+                for k in 0..a.files[t].tags.swaps.len() {
+                    let line = a.files[t].doc.text.line_of(a.files[t].tags.swaps[k].from)
+                    if done == .Some(line) { continue }
+                    done = .Some(line)
+                    a.wrap_lines(p, i, line, line)
+                }
+                stale = .Some((0, 0))
+                a.panes[p].tabs[i].folds.wraps.carets = move carets
+            }
+        }
+    }
+    if stale.is_none() { return }
+    a.panes[p].tabs[i].folds.wraps.stale = .None
+    a.panes[p].tabs[i].folds.wraps.tab = tab
+    a.panes[p].tabs[i].folds.wraps.stamp = stamp
+    a.panes[p].tabs[i].folds.wraps.version = version
+    a.panes[p].tabs[i].folds.wraps.lines = lines
+    let hidden = a.panes[p].tabs[i].folds.hidden.clone()
+    a.panes[p].tabs[i].folds.wraps.count(hidden)
+}
+
+fn App.wrap_lines(mut a: App, p: u64, i: u64, from: u64, to: u64) {
+    let d = a.files[a.panes[p].tabs[i].file].doc
+    let cols = a.panes[p].tabs[i].folds.wraps.cols
+    let new: Vec<bolt.wrap.Wrapped> = []
+    for line in from..to + 1 {
+        if short(d, line, cols) && a.plain_line(p, line) { continue }
+        let c = bolt.wrap.Cutter { cols }
+        a.cells(p, line) { at, _, col, w, _ => c.take(d.text.bytes[at], col, w); true }
+        if c.done(line) is .Some(x) { new.push(move x) }
+    }
+    a.panes[p].tabs[i].folds.wraps.put(from, to, move new)
+}
+
+/// Told without measuring it: no character takes more columns than bytes, but a tab.
+fn short(d: bolt.doc.Doc, line: u64, cols: u64) -> bool {
+    let (from, end) = (d.text.line_start(line), d.text.line_end(line))
+    let n = end - from
+    n * d.tab <= cols || n <= cols && std.bytes.find_byte(d.text.bytes, from, end, '\t') >= end
+}
+
+/// Nothing on the line is drawn in place of its text.
+fn App.plain_line(a: App, p: u64, line: u64) -> bool {
+    let t = a.files[a.swaps_of(p)]
+    if t.tags.swaps.is_empty() { return true }
+    let (k, last) = bolt.swap.on(t.doc, t.tags.swaps, line)
+    k == last
+}
+
+/// The old text of file `t` in pane `p`, for the rows that show some of it.
+fn App.wrap_old(mut a: App, p: u64) {
+    let i = a.panes[p].active
+    let t = a.panes[p].tabs[i].file
+    let cols = a.panes[p].tabs[i].folds.wraps.cols
+    let was = a.panes[p].tabs[i].folds.olds
+    if was.cols == cols && (cols == 0 || was.stamp == a.files[t].match_.turn) { return }
+    let new: Vec<bolt.wrap.Wrapped> = []
+    if cols > 0 { if a.files[t].match_.old is .Some(d) { for line in 0..d.text.lines() {
+        if short(d, line, cols) { continue }
+        let c = bolt.wrap.Cutter { cols }
+        d.cells(line) { at, _, col, w => c.take(d.text.bytes[at], col, w); true }
+        if c.done(line) is .Some(x) { new.push(move x) }
+    } } }
+    let w = bolt.wrap.Wraps { all: move new, cols, stamp: a.files[t].match_.turn }
+    w.count([])
+    a.panes[p].tabs[i].folds.olds = move w
+}
+
+/// How many rows the old lines of a change take.
+fn App.old_rows(a: App, p: u64, h: Hunk) -> u64 {
+    let w = a.panes[p].tabs[a.panes[p].active].folds.olds
+    h.old_to - h.old + w.before(h.old_to) - w.before(h.old)
+}
+
+// ---- keeping the text in its place ----
+
+/// Remembers the line at the top of a tab before its rows change.
+fn App.hold_top(mut a: App, p: u64, i: u64) {
+    if a.panes[p].tabs[i].top <= 0.0 { return }
+    let rows = a.panes[p].tabs[i].top / a.settings.line_height
+    let (line, row) = a.panes[p].tabs[i].folds.spot(rows.to_u64())
+    a.panes[p].tabs[i].folds.wraps.pin = .Some((line, row.to_f32() + rows - rows.to_u64().to_f32()))
+}
+
+/// Puts it back there, and shows the caret if somebody has asked while the rows were not known.
+fn App.unpin(mut a: App, p: u64) {
+    let i = a.panes[p].active
+    if std.mem.take(mut a.panes[p].tabs[i].folds.wraps.pin) is .Some((line, rows)) {
+        let line = std.num.min(line, a.files[a.panes[p].tabs[i].file].doc.text.lines() - 1)
+        let (_, left) = a.scrolled(p)
+        a.scroll_to(p, a.line_y(p, line) + std.num.min(rows * a.settings.line_height, a.line_h(p, line) - 1.0), left)
+    }
+    if a.panes[p].tabs[i].folds.wraps.reveal {
+        a.panes[p].tabs[i].folds.wraps.reveal = false
+        if p == a.pane { a.reveal_now() }
+    }
+}
+
+/// How far from the top the tab would be if no line were broken: what a session keeps, for a window that may be larger.
+fn App.plain_top(a: App, t: Tab) -> f32 {
+    if t.folds.wraps.all.is_empty() || t.top <= 0.0 { return t.top }
+    let (line, _) = t.folds.spot((t.top / a.settings.line_height).to_u64())
+    (t.folds.row(line) - t.folds.wraps.before(line)).to_f32() * a.settings.line_height
+}
+
+// ---- where things are ----
+
+/// The height of a line: all of its rows.
+pub fn App.line_h(a: App, p: u64, line: u64) -> f32 { (1 + a.panes[p].tabs[a.panes[p].active].folds.wraps.more(line)).to_f32() * a.settings.line_height }
+
+/// Where column `col` of a line is, from the corner of its first row.
+pub fn App.offset(a: App, p: u64, line: u64, col: u64) -> (f32, f32) {
+    let (row, x) = a.panes[p].tabs[a.panes[p].active].folds.wraps.spot(line, col)
+    (x.to_f32() * a.cell, row.to_f32() * a.settings.line_height)
+}
+
+/// The line of pane `p` at height `y`, and which of its rows.
+pub fn App.row_at(a: App, p: u64, y: f32) -> (u64, u64) {
+    let t = a.panes[p].tabs[a.panes[p].active]
+    let (line, row) = t.folds.spot(std.num.min((std.num.max(y - a.frame_of(p).text.y + t.top, 0.0) / a.settings.line_height).to_u64(), a.last_row(p)))
+    (std.num.min(line, a.files[t.file].doc.text.lines() - 1), row)
+}
+
+/// The byte nearest to column `x` of a row of a line. What goes to the next row starts there, so it never is the end of this one.
+fn App.at_row(a: App, p: u64, line: u64, row: u64, x: u64) -> u64 {
+    let w = a.panes[p].tabs[a.panes[p].active].folds.wraps
+    let at = a.at_col(p, line, w.col(line, row, x))
+    if row < w.more(line) && w.spot(line, a.col_of(p, at)).0 > row { a.files[a.panes[p].tabs[a.panes[p].active].file].doc.text.before(at) } else { at }
+}
+
+// ---- carets ----
+
+/// Moves the carets by rows on screen. False when no line is broken, or when the move doesn't depend on it: then `Doc.move_by` does it.
+fn App.move_rows(mut a: App, m: bolt.doc.Motion, extend: bool) -> bool {
+    let t = a.here()
+    if a.panes[a.pane].tabs[a.panes[a.pane].active].folds.wraps.all.is_empty() || !(m is .Up | .Down | .PageUp(_) | .PageDown(_) | .LineStart | .LineEnd) { return false }
+    let out: Vec<bolt.doc.Caret> = []
+    for c in a.files[t].doc.carets {
+        let (head, goal) = a.row_target(c, m)
+        out.push(bolt.doc.Caret { anchor: if extend { c.anchor } else { head }, head, goal })
+    }
+    a.files[t].doc.carets = move out
+    a.files[t].doc.merge()
+    true
+}
+
+fn App.row_target(a: App, c: bolt.doc.Caret, m: bolt.doc.Motion) -> (u64, Option<u64>) {
+    let d = a.files[a.here()].doc
+    let folds = a.panes[a.pane].tabs[a.panes[a.pane].active].folds
+    let line = d.text.line_of(c.head)
+    let (row, x) = folds.wraps.spot(line, a.col_of(a.pane, c.head))
+    let goal = c.goal ?? x
+    let (up, n): (bool, u64) = match m {
+        .Up => (true, 1)
+        .Down => (false, 1)
+        .PageUp(n) => (true, n)
+        .PageDown(n) => (false, n)
+        // The start and the end of the row; from there, those of the line.
+        .LineStart => { let from = a.at_row(a.pane, line, row, 0); return if row > 0 && c.head != from { (from, .None) } else { d.target(c, m) } }
+        _ => { let end = a.at_row(a.pane, line, row, std.u32.MAX.to_u64()); return if c.head != end { (end, .None) } else { d.target(c, m) } }
+    }
+    let left = n
+    while left > 0 {
+        if up {
+            if row > 0 { row -= 1 } else {
+                let next = bolt.fold.row_of(folds.hidden, line)
+                if next == 0 { if left == n { return (0, .Some(goal)) }; break }
+                line = bolt.fold.line_at(folds.hidden, next - 1)
+                row = folds.wraps.more(line)
+            }
+        } else if row < folds.wraps.more(line) { row += 1 } else {
+            let next = bolt.fold.line_at(folds.hidden, bolt.fold.row_of(folds.hidden, line) + 1)
+            if next >= d.text.lines() { if left == n { return (d.text.len(), .Some(goal)) }; break }
+            line = next
+            row = 0
+        }
+        left -= 1
+    }
+    (a.at_row(a.pane, line, row, goal), .Some(goal))
+}

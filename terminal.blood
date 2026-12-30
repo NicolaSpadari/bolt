@@ -1,0 +1,710 @@
+/// The terminals, in the panel under the panes: panes of their own, each with a bar and tabs, as Bolt's. What a shell shows and how keys
+/// become bytes is `pkg/ui/terminal`; which keys stay ours is VS Code's rule. The shells themselves are in `shells.blood`.
+namespace bolt.app
+
+const TERM_FONT: f32 = 13.0
+const TERM_LINE: f32 = 17.0
+/// What a tab holds besides its title: the icon, the gaps, the close button.
+const TERM_TAB: f32 = 55.0
+/// Characters of a title, as in Bolt.
+const TERM_NAME: u64 = 25
+/// The two buttons at the end of a bar.
+pub const TERM_TOOLS: f32 = 56.0
+/// The button of the status bar, and the line before it.
+pub const TOGGLE_W: f32 = 36.0
+
+/// `own` is the name given by hand, `pid` the number of the shell.
+pub struct Term { pub id: u64, pub title: str = "", pub own: str = "", pub pid: i32 = 0, pub cwd: str = "", pub state: ui.terminal.PaneState, wheel: f32 = 0.0, size: (f32, f32), pub run: Option<Run> = .None }
+
+/// Never without tabs. `at` is the one it shows.
+pub struct TermPane { pub terms: Vec<Term> = [], pub at: u64 = 0, scroll: f32 = 0.0, show: bool = false }
+
+/// For the shells, see `bolt.shells.tend`. Without a `cwd` one starts where the shell `like` is. With `run` it is a task.
+pub enum ToShell { Start { id: u64, size: vt.GridSize, cwd: str, like: u64, run: Option<Run> }, Send { id: u64, bytes: std.bytes.Bytes }, Resize { id: u64, size: vt.GridSize, pixels: Option<vt.PixelSize> } }
+
+pub struct Terms {
+    /// The panel shows the terminals, not the problems.
+    pub shown: bool = false
+    pub panes: Vec<TermPane> = []
+    pub grid: bolt.grid.Grid = bolt.grid.Grid {}
+    /// The pane with the keyboard, or the last that had it.
+    pub at: u64 = 0
+    /// Those of the last time, started when the panel shows them.
+    left: Vec<bolt.session.TermTab> = []
+    left_at: u64 = 0
+    left_grid: bolt.grid.Grid = bolt.grid.Grid {}
+    pub asks: Vec<ToShell> = []
+    /// Closed here: their shells and images are still to go.
+    pub gone: Vec<Term> = []
+    /// What the shells write to, for the loop to wait on.
+    pub fds: Vec<i32> = []
+    /// A shell has not taken all that was sent.
+    pub stuck: bool = false
+    /// The pane and the tab under the pointer, and whether on its close button.
+    pub hover: Option<(u64, u64, bool)> = .None
+    /// Since when it is there; zero once it has been pressed.
+    since: u64 = 0
+    /// The shell being named, and what is typed.
+    pub naming: Option<(u64, ui.TextField)> = .None
+    /// The last click was on the empty part of a bar: only then does a second one open a terminal, not after closing a tab.
+    bare: bool = false
+    /// The pane that dragged files would be written in.
+    pub goal: Option<u64> = .None
+    /// Where a dragged tab goes, among these panes.
+    pub tab_goal: Option<Goal> = .None
+    /// The system's input methods write in a shell.
+    pub writing: bool = false
+    last: u64 = 0
+}
+
+fn App.has_shell(a: App) -> bool { a.seat is .Terminal && a.panel.open && a.terms.shown && !a.terms.panes.is_empty() }
+
+/// Where pane `p` stands in the panel, its bar included.
+pub fn App.term_pane(a: App, p: u64) -> ui.Rect { let r = a.panel_rect(); a.terms.grid.rect(r, p) ?? r }
+
+/// The shell that each pane shows, under its bar.
+pub fn App.term_rects(a: App) -> Vec<ui.Rect> {
+    if !a.panel.open || !a.terms.shown { return [] }
+    [{ let r = a.term_pane(p); ui.Rect { x: r.x, y: r.y + PANEL_TOP, w: r.w, h: std.num.max(r.h - PANEL_TOP, 0.0) } } for p in 0..a.terms.panes.len()]
+}
+
+/// The room of the tabs of pane `p`.
+pub fn App.term_bar(a: App, p: u64) -> ui.Rect { let r = a.term_pane(p); ui.Rect { x: r.x, y: r.y, w: std.num.max(r.w - TERM_TOOLS, 0.0), h: PANEL_TOP } }
+
+fn App.term_pane_at(a: App, x: f32, y: f32) -> Option<u64> {
+    if !a.panel.open || !a.terms.shown { return .None }
+    for p in 0..a.terms.panes.len() { if inside(a.term_pane(p), x, y) { return .Some(p) } }
+    .None
+}
+
+pub fn Term.name(t: Term) -> str {
+    if !t.own.is_empty() { return t.own.clone() }
+    let title = if t.run is .Some(r) { r.task.label.clone() } else { t.title.clone() }
+    if title.is_empty() { return "Terminal" }
+    let n: u64 = 0
+    let end: u64 = 0
+    for c in title.chars() { if n == TERM_NAME { return "${title[0..end]}…" }; let s = ""; std.text.push_char(mut s, std.text.Char(c)); end += s.len(); n += 1 }
+    title
+}
+
+/// The widths known are those of the small label.
+pub fn App.term_tab_w(a: App, p: u64, i: u64) -> f32 { TERM_TAB + std.f32.ceil(a.small_w(a.terms.panes[p].terms[i].name()) * bolt.view.LABEL / bolt.view.SMALL) }
+
+/// Where tab `i` of pane `p` starts.
+pub fn App.term_tab_left(a: App, p: u64, i: u64) -> f32 {
+    let x = a.term_pane(p).x - a.terms.panes[p].scroll
+    for k in 0..i { x += a.term_tab_w(p, k) }
+    x
+}
+
+/// Keeps the bars within their tabs, and the shown tab in sight when it was just chosen.
+fn App.fit_terms(mut a: App) {
+    for p in 0..a.terms.panes.len() {
+        let bar = a.term_bar(p)
+        let t = a.terms.panes[p].at
+        let scroll = a.terms.panes[p].scroll
+        let from = bar.x - scroll
+        if std.mem.replace(mut a.terms.panes[p].show, false) {
+            let left = a.term_tab_left(p, t) - from
+            let right = left + a.term_tab_w(p, t)
+            if left < scroll { scroll = left } else if right > scroll + bar.w { scroll = std.num.min(right - bar.w, left) }
+        }
+        a.terms.panes[p].scroll = std.num.clamp(scroll, 0.0, std.num.max(a.term_tab_left(p, a.terms.panes[p].terms.len()) - from - bar.w, 0.0))
+    }
+}
+
+fn App.term_metrics(a: App) -> ui.terminal.CellMetrics {
+    let cell = a.cell * TERM_FONT / a.settings.font_size
+    ui.terminal.CellMetrics { cell_w: cell, cell_h: TERM_LINE, ascent: 13.0, descent: 4.0, pad_x: cell, pad_y: 0.0, scale_factor: 2.0 }
+}
+
+fn rgb(c: ui.Color) -> vt.Rgb { vt.Rgb { r: ui.linear_to_srgb_u8(c.r), g: ui.linear_to_srgb_u8(c.g), b: ui.linear_to_srgb_u8(c.b) } }
+
+const ANSI: [str; 8] = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"]
+
+fn term_theme(t: bolt.theme.Theme) -> ui.terminal.Theme {
+    let bg = rgb(t.get("terminal.background"))
+    let ansi: [vt.Rgb; 16] = [bg; 16]
+    for i in 0..8 {
+        ansi[i] = rgb(t.get("terminal.ansi.${ANSI[i]}"))
+        ansi[i + 8] = rgb(t.get("terminal.ansi.bright_${ANSI[i]}"))
+    }
+    ui.terminal.Theme {
+        fg: rgb(t.get("terminal.foreground")), bg, cursor: rgb(t.caret), cursor_text: bg
+        selection_bg: rgb(t.selection), selection_alpha: t.selection.a
+        match_bg: rgb(t.get("search.match_background")), active_match_bg: rgb(t.get("search.active_match_background"))
+        link_color: rgb(t.get("text.accent")), ansi
+    }
+}
+
+/// Shows the terminals and gives them the keyboard; when they already have it, closes the panel.
+fn App.toggle_terminal(mut a: App) {
+    if a.has_shell() { a.close_panel(); return }
+    a.bring_back()
+    if a.terms.panes.is_empty() { a.new_terminal() } else { a.show_terminal() }
+}
+
+fn App.show_terminal(mut a: App) {
+    a.panel.open = true
+    a.panel.typing = false
+    a.panel.hover = .None
+    a.panes[a.pane].find.focus = .None
+    a.terms.shown = true
+    a.menu.open = false
+    a.seat = .Terminal
+}
+
+/// What the session keeps of the terminals. Tasks don't come back: a pane with nothing else gets a shell.
+fn App.term_tabs(a: App) -> Vec<bolt.session.TermTab> {
+    if !a.terms.left.is_empty() { return a.terms.left.clone() }
+    if !a.terms.panes.view_of().any({ p => p.terms.view_of().any({ t => t.run.is_none() }) }) { return [] }
+    [{
+        let cwds: Vec<str> = [s.cwd.clone() for s in t.terms if s.run.is_none()]
+        let before: u64 = 0
+        for i in 0..t.at { if t.terms[i].run.is_none() { before += 1 } }
+        if cwds.is_empty() { cwds.push(a.root.clone()) }
+        bolt.session.TermTab { at: std.num.min(before, cwds.len() - 1), cwds: move cwds, names: [s.own.clone() for s in t.terms if s.run.is_none()] }
+    } for t in a.terms.panes]
+}
+
+/// Starts new shells in the place of those of the last time.
+fn App.bring_back(mut a: App) {
+    if a.terms.left.is_empty() { return }
+    a.terms.grid = std.mem.take(mut a.terms.left_grid)
+    let left = std.mem.take(mut a.terms.left)
+    a.terms.panes = [TermPane {} for _ in left]
+    for p in 0..left.len() {
+        a.terms.at = p
+        for cwd in left[p].cwds { a.add_shell(cwd) }
+        for i in 0..std.num.min(left[p].names.len(), left[p].cwds.len()) { a.terms.panes[p].terms[i].own = left[p].names[i].clone() }
+        a.terms.panes[p].at = std.num.min(left[p].at, left[p].cwds.len() - 1)
+    }
+    a.terms.at = std.num.min(a.terms.left_at, a.terms.panes.len() - 1)
+}
+
+/// A new tab in the pane with the keyboard.
+fn App.new_terminal(mut a: App, cwd: str = "", run: Option<Run> = .None) {
+    a.bring_back()
+    if a.terms.panes.is_empty() { a.terms.panes.push(TermPane {}); a.terms.grid = bolt.grid.Grid {}; a.terms.at = 0 }
+    a.add_shell(cwd, 0, run)
+}
+
+/// A new pane at a side of the one with the keyboard, with a shell in the same folder.
+fn App.split_terminal(mut a: App, side: bolt.grid.Side) {
+    a.bring_back()
+    if a.terms.panes.is_empty() { a.new_terminal(); return }
+    let own = a.terms.panes[a.terms.at]
+    let like = own.terms[own.at].id
+    let new = a.terms.panes.len()
+    let _ = a.terms.grid.split(a.terms.at, side, new)
+    a.terms.panes.push(TermPane {})
+    a.terms.at = new
+    a.add_shell("", like)
+}
+
+/// One more tab in the pane with the keyboard, after the one it shows.
+fn App.add_shell(mut a: App, cwd: str = "", like: u64 = 0, run: Option<Run> = .None) {
+    a.show_terminal()
+    a.terms.last += 1
+    let id = a.terms.last
+    let m = a.term_metrics()
+    let r = a.term_rects()[a.terms.at]
+    let size = m.grid_for(r.w, r.h)
+    let s = ui.terminal.PaneState.new(size.rows, size.cols, .Dark)
+    s.mono_face = bolt.view.FACE_CODE
+    s.bold_face = bolt.view.FACE_CODE
+    s.italic_face = bolt.view.FACE_CODE
+    s.bold_italic_face = bolt.view.FACE_CODE
+    s.set_custom_theme(term_theme(a.theme), .Dark)
+    s.set_metrics(m, TERM_FONT)
+    // Paths without a folder are looked for in the project, until the shell says where it is.
+    s.restore_metadata("", if cwd.is_empty() { a.root } else { cwd })
+    let none: Vec<ui.terminal.PaneAction> = []
+    // A bar that blinks. Programs can ask for another.
+    s.feed(std.bytes.of_str("\x1b[5 q"), a.now, mut none)
+    let k = a.terms.at
+    let at = if a.terms.panes[k].terms.is_empty() { 0 } else { a.terms.panes[k].at + 1 }
+    a.terms.asks.push(.Start { id, size, cwd: cwd.clone(), like, run: run.clone() })
+    let _ = try a.terms.panes[k].terms.insert(at, Term { id, cwd: cwd.clone(), state: move s, size: (0.0, 0.0), run: run.clone() })
+    a.show_term(k, at)
+}
+
+/// Shows tab `i` of pane `p` and gives it the keyboard.
+fn App.show_term(mut a: App, p: u64, i: u64) {
+    a.show_terminal()
+    a.terms.at = p
+    a.terms.panes[p].at = i
+    a.terms.panes[p].show = true
+}
+
+/// The tab after or before the shown one; past the last of a pane, those of the next.
+fn App.step_terminal(mut a: App, ahead: bool) {
+    let order: Vec<u64> = []
+    a.terms.grid.panes(mut order)
+    let all: Vec<(u64, u64)> = []
+    for p in order { for i in 0..a.terms.panes[p].terms.len() { all.push((p, i)) } }
+    let n = all.len()
+    if n == 0 { return }
+    let own = (a.terms.at, a.terms.panes[a.terms.at].at)
+    let k = all.view_of().find_index({ x => x == own }) ?? 0
+    let to = all[(k + (if ahead { 1 } else { n - 1 })) % n]
+    a.show_term(to.0, to.1)
+}
+
+fn App.term_at(a: App, id: u64) -> Option<(u64, u64)> {
+    for k in 0..a.terms.panes.len() { if a.terms.panes[k].terms.view_of().find_index({ t => t.id == id }) is .Some(i) { return .Some((k, i)) } }
+    .None
+}
+
+/// Closes a tab; with the last one its pane, whose room goes to the others; with the last pane the panel.
+fn App.end_shell(mut a: App, p: u64, i: u64) {
+    // A task that is stopped has not gone well.
+    if a.terms.panes[p].terms[i].run.clone() is .Some(r) { if r.ended.is_none() { if r.spot is .Some(s) { a.mark_spot(s, .Some(false)) } } }
+    if a.terms.panes[p].terms.try_remove(i) is .Some(t) { a.terms.gone.push(move t) }
+    a.shut_gap(p, i)
+}
+
+/// Tab `i` of pane `p` is gone from there.
+fn App.shut_gap(mut a: App, p: u64, i: u64) {
+    let n = a.terms.panes[p].terms.len()
+    if a.terms.panes[p].at > i || a.terms.panes[p].at == n { a.terms.panes[p].at = std.num.max(a.terms.panes[p].at, 1) - 1 }
+    a.terms.hover = .None
+    if a.drag is .Shell | .TermTab { .. } { a.drag = .Idle; a.terms.tab_goal = .None }
+    if n > 0 { return }
+    let _ = a.terms.panes.try_remove(p)
+    if a.terms.panes.is_empty() { a.terms.at = 0; if a.terms.shown { a.close_panel() }; a.terms.shown = false; return }
+    a.terms.grid.remove(p)
+    if a.terms.at > p || a.terms.at == a.terms.panes.len() { a.terms.at -= 1 }
+}
+
+/// Takes the shown tab of the pane with the keyboard to `goal`.
+fn App.carry_term(mut a: App, goal: Goal) {
+    let from = a.terms.at
+    let i = a.terms.panes[from].at
+    let to = goal.pane
+    if to == from && goal.side.is_none() {
+        let at = goal.at ?? return
+        if at > i { at -= 1 }
+        if a.terms.panes[from].terms.try_remove(i) is .Some(t) { let _ = try a.terms.panes[from].terms.insert(at, move t) }
+        a.show_term(from, at)
+        return
+    }
+    if goal.side is .Some(side) {
+        to = a.terms.panes.len()
+        a.terms.panes.push(TermPane {})
+        let _ = a.terms.grid.split(goal.pane, side, to)
+    }
+    let at = goal.at ?? if a.terms.panes[to].terms.is_empty() { 0 } else { a.terms.panes[to].at + 1 }
+    if a.terms.panes[from].terms.try_remove(i) is .Some(t) { let _ = try a.terms.panes[to].terms.insert(at, move t) }
+    a.show_term(to, at)
+    a.shut_gap(from, i)
+}
+
+/// Where the tab dragged to this point would go: the rules are those of the files' tabs.
+fn App.term_goal_at(a: App, x: f32, y: f32) -> Option<Goal> {
+    let pane = a.term_pane_at(x, y)?
+    let r = a.term_pane(pane)
+    let n = a.terms.panes[pane].terms.len()
+    if y < r.y + PANEL_TOP {
+        for i in 0..n { if x < a.term_tab_left(pane, i) + a.term_tab_w(pane, i) / 2.0 { return .Some(Goal { pane, at: .Some(i) }) } }
+        return .Some(Goal { pane, at: .Some(n) })
+    }
+    if pane == a.terms.at && n == 1 { return .None }
+    .Some(Goal { pane, side: side_at(x - r.x, y - r.y - PANEL_TOP, r.w, r.h - PANEL_TOP) })
+}
+
+fn App.kill_terminal(mut a: App) { if !a.terms.panes.is_empty() { a.end_shell(a.terms.at, a.terms.panes[a.terms.at].at) } }
+
+/// Types a name over the one that the shown tab has.
+fn App.rename_terminal(mut a: App) {
+    if a.terms.panes.is_empty() { return }
+    a.show_terminal()
+    let own = a.terms.panes[a.terms.at]
+    let field = ui.TextField {}
+    field.set(own.terms[own.at].name())
+    field.select_all()
+    a.terms.naming = .Some((own.terms[own.at].id, move field))
+    a.terms.panes[a.terms.at].show = true
+}
+
+/// With `keep` the name typed stays: the shell's own when it is empty or the same.
+fn App.end_term_name(mut a: App, keep: bool) {
+    let (id, field) = std.mem.take(mut a.terms.naming) ?? return
+    a.seat = .Terminal
+    let (p, i) = a.term_at(id) ?? return
+    if !keep { return }
+    let own = field.value.trim().clone()
+    a.terms.panes[p].terms[i].own = ""
+    if own != a.terms.panes[p].terms[i].name() { a.terms.panes[p].terms[i].own = own }
+}
+
+/// Where the name is typed: over the one of the tab.
+pub fn App.term_name_box(a: App) -> Option<ui.Rect> {
+    let .Some((id, _)) = a.terms.naming else { return .None }
+    if !a.panel.open || !a.terms.shown { return .None }
+    let (p, i) = a.term_at(id)?
+    .Some(ui.Rect { x: a.term_tab_left(p, i) + 26.0, y: a.term_pane(p).y + 3.0, w: std.num.max(a.term_tab_w(p, i) - 31.0, 90.0), h: PANEL_TOP - 7.0 })
+}
+
+/// What the tip of a tab says: all of its title and the number of its shell, or what its button does.
+pub fn App.term_tip(a: App) -> Option<(str, str, ui.Rect)> {
+    let (p, i, on_close) = a.terms.hover?
+    if a.terms.since == 0 || std.perf.now_ns() < a.terms.since + TIP_NS || a.context.is_some() || a.finder.open || a.terms.naming.is_some() || !(a.drag is .Idle) || p >= a.terms.panes.len() || i >= a.terms.panes[p].terms.len() { return .None }
+    let t = a.terms.panes[p].terms[i]
+    let x = a.term_tab_left(p, i)
+    let at = ui.Rect { x: std.num.max(x, a.term_pane(p).x), y: a.term_pane(p).y, w: a.term_tab_w(p, i), h: PANEL_TOP }
+    if on_close { return .Some(("Close Terminal  ${a.signs(.KillTerminal)}", "", ui.Rect { x: x + at.w - TAB_CLOSE, w: TAB_CLOSE, ..at })) }
+    .Some((if t.title.is_empty() { t.name() } else { t.title.clone() }, if t.pid > 0 { "Process ID (PID): ${t.pid}" } else { "" }, at))
+}
+
+/// Scrolls what the shell has written, whatever runs in it.
+fn App.scroll_shell(mut a: App, to: vt.ScrollTarget) {
+    let p = a.terms.at
+    let i = a.terms.panes[p].at
+    a.terms.panes[p].terms[i].state.term.scroll(to)
+    a.terms.panes[p].terms[i].state.snap_dirty = true
+    a.terms.panes[p].terms[i].state.flush_snapshot()
+    a.terms.panes[p].terms[i].state.dirty = true
+}
+
+/// Bolt's keys for it.
+fn scrolled_by(key: ui.KeyIn, m: ui.Mods) -> Option<vt.ScrollTarget> {
+    let shift = m == (ui.Mods { shift: true })
+    if !shift && m != (ui.Mods { cmd: true }) { return .None }
+    match key {
+        .Up => .Some(if shift { .Delta(1) } else { .PageUp })
+        .Down => .Some(if shift { .Delta(-1) } else { .PageDown })
+        .PageUp if shift => .Some(.PageUp)
+        .PageDown if shift => .Some(.PageDown)
+        .Home => .Some(.Top)
+        .End => .Some(.Bottom)
+        _ => .None
+    }
+}
+
+/// Files dropped on a shell: their paths, as it wants them.
+fn App.tell_paths(mut a: App, p: u64, paths: Vec<str>) {
+    a.show_term(p, a.terms.panes[p].at)
+    a.tell_shell(.Paste(" ${std.text.join([quoted(x) for x in paths], " ")} "))
+}
+
+fn quoted(s: str) -> str {
+    let plain = !s.is_empty()
+    for i in 0..s.len() { let b = s.byte(i); if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '/' || b == '.' || b == '-' || b == '_' || b == '+' || b == ':' || b == ',' || b == '@') { plain = false } }
+    if plain { s.clone() } else { "'${s.replace("'", "'\\''")}'" }
+}
+
+fn App.select_terminal(mut a: App) {
+    let p = a.terms.at
+    let i = a.terms.panes[p].at
+    let t = a.terms.panes[p].terms[i].state.term
+    let last = vt.AbsPoint.new(std.num.max(t.total_rows(), 1) - 1, std.num.max(t.cols(), 1) - 1)
+    a.terms.panes[p].terms[i].state.term.set_selection(vt.Selection { anchor: vt.AbsPoint.new(0, 0), focus: last, kind: .Char })
+    a.terms.panes[p].terms[i].state.snap_dirty = true
+    a.terms.panes[p].terms[i].state.flush_snapshot()
+    a.terms.panes[p].terms[i].state.dirty = true
+}
+
+/// The shell writes its line again at the top.
+fn App.clear_terminal(mut a: App) {
+    let p = a.terms.at
+    let i = a.terms.panes[p].at
+    a.terms.panes[p].terms[i].state.clear_scrollback()
+    a.tell_shell(.Commit { text: "\x0c", composed: true })
+}
+
+const TERM_SPLITS: [bolt.grid.Side; 4] = [.Right, .Left, .Up, .Down]
+
+/// The command a key stands for while a shell has the keyboard, when it is not the shell's. All with ⌘ are ours; of the others
+/// only those that VS Code keeps from it (`DEFAULT_COMMANDS_TO_SKIP_SHELL`). As in Bolt, ⌘W, ⌘\, ⌘N and ⌥⌘ with an arrow are about the terminals.
+fn Cmd.past_shell(c: Cmd, m: ui.Mods) -> Option<Cmd> {
+    match c {
+        .CloseTab => return .Some(.KillTerminal)
+        .SplitRight => return .Some(.SplitTerminal)
+        .NewText => return .Some(.NewTerminal)
+        .NextTab => return .Some(.NextTerminal)
+        .PreviousTab => return .Some(.PreviousTerminal)
+        // It has its own.
+        .Find | .FindNext | .FindPrevious => return .None
+        .NextPart | .PreviousPart | .TakeToast | .Files | .Commands | .LastTab | .FirstTab | .Pane(_) | .ToggleTerminal | .NewTerminal | .SplitTerminal | .KillTerminal => return .Some(c)
+        _ => ()
+    }
+    if m.cmd && !c.on_text() { .Some(c) } else { .None }
+}
+
+/// What VS Code sends for keys that terminals have no code for, or that shells don't know.
+fn sent(key: ui.KeyIn, m: ui.Mods) -> Option<str> {
+    if m == (ui.Mods { opt: true }) {
+        return match key { .Up => .Some("\x1b[1;5A"), .Down => .Some("\x1b[1;5B"), .Right => .Some("\x1bf"), .Left => .Some("\x1bb"), .Backspace => .Some("\x17"), .Delete => .Some("\x1bd"), _ => .None }
+    }
+    if m == (ui.Mods { cmd: true }) { return match key { .Backspace => .Some("\x15"), .Left => .Some("\x01"), .Right => .Some("\x05"), .Delete => .Some("\x0b"), _ => .None } }
+    let .Char { ch } = key else { return .None }
+    if m == (ui.Mods { ctrl: true, shift: true }) { return match ch { '2' => .Some("\0"), '6' => .Some("\x1e"), _ => .None } }
+    if m == (ui.Mods { ctrl: true }) && ch == '/' { .Some("\x1f") } else { .None }
+}
+
+fn vt_mods(m: ui.Mods) -> vt.KeyMods { vt.KeyMods { shift: m.shift, alt: m.opt, ctrl: m.ctrl, super_key: m.cmd } }
+
+fn vt_key(key: ui.KeyIn) -> Option<vt.Key> {
+    .Some(match key {
+        .Tab => .Tab, .Enter => .Enter, .Escape => .Escape, .Backspace => .Backspace, .Insert => .Insert, .Delete => .Delete
+        .Home => .Home, .End => .End, .PageUp => .PageUp, .PageDown => .PageDown, .Left => .Left, .Right => .Right, .Up => .Up, .Down => .Down
+        .Space => .Char(' ')
+        .F { n } => .F(n)
+        .Char { ch } => .Char(ch)
+        .Hotkey { .. } => return .None
+    })
+}
+
+/// Gives the shell with the keyboard something typed or pointed at, and does what comes of it.
+fn App.tell_shell(mut a: App, input: ui.terminal.PaneInput) {
+    let k = a.terms.at
+    let i = a.terms.panes[k].at
+    let acts: Vec<ui.terminal.PaneAction> = []
+    a.terms.panes[k].terms[i].state.handle_input(input, a.now, mut acts)
+    a.do_acts(a.terms.panes[k].terms[i].id, move acts)
+}
+
+fn App.do_acts(mut a: App, id: u64, move acts: Vec<ui.terminal.PaneAction>) {
+    for act in move acts {
+        match move act {
+            .SendBytes(bytes) => a.terms.asks.push(.Send { id, bytes: move bytes })
+            .ResizePty { size, pixels } => a.terms.asks.push(.Resize { id, size, pixels })
+            .CopyText(s) => a.effects.push(.Copy(s))
+            .RequestPaste => a.effects.push(.Paste)
+            .OpenLink(.File { path, line, col }) => a.open_from_shell(path, line ?? 0, col ?? 0)
+            .OpenLink(.Url(url)) => if url.lower().starts_with("file:") { a.open_from_shell(ui.terminal.strip_file_uri_cwd(url), 0, 0) } else if ui.terminal.is_safe_uri_scheme(url) { a.effects.push(.Browse(url)) }
+            _ => ()
+        }
+    }
+}
+
+fn App.open_from_shell(mut a: App, move path: str, line: u64, col: u64) {
+    a.seat = .Text
+    a.effects.push(.Open { path, keep: true, line, col })
+}
+
+pub fn App.name_shell(mut a: App, id: u64, title: str) { if a.term_at(id) is .Some((k, i)) { a.terms.panes[k].terms[i].title = title.trim().clone() } }
+
+/// What shell `id` wrote. It is laid out when it is to be drawn.
+pub fn App.hear_shell(mut a: App, id: u64, bytes: [u8]) {
+    let (k, i) = a.term_at(id) ?? return
+    let acts: Vec<ui.terminal.PaneAction> = []
+    a.terms.panes[k].terms[i].state.feed_deferred(bytes, std.perf.now_ns(), mut acts)
+    a.do_acts(id, move acts)
+}
+
+pub fn App.is_task(a: App, id: u64) -> bool { if a.term_at(id) is .Some((k, i)) { a.terms.panes[k].terms[i].run.is_some() } else { false } }
+
+/// The tab goes with its shell, but for the one of a task.
+pub fn App.shell_ended(mut a: App, id: u64) { if a.term_at(id) is .Some((k, i)) { if !a.is_task(id) { a.end_shell(k, i) } } }
+
+/// Once per turn: the size, the keyboard and the clocks of the shells. True when there is something new to draw.
+pub fn App.tick_shells(mut a: App) -> bool {
+    if a.panel.open && a.terms.shown && !a.terms.left.is_empty() {
+        // The keyboard stays where it is.
+        let seat = a.seat
+        a.bring_back()
+        a.seat = seat
+    }
+    let now = std.perf.now_ns()
+    a.fit_terms()
+    let rects = a.term_rects()
+    let keyed = a.has_shell() && a.focused && a.focus() is .Main
+    let m = a.term_metrics()
+    let fresh = false
+    for k in 0..a.terms.panes.len() { for i in 0..a.terms.panes[k].terms.len() {
+        let id = a.terms.panes[k].terms[i].id
+        let acts: Vec<ui.terminal.PaneAction> = []
+        let shown = i == a.terms.panes[k].at
+        let on = keyed && shown && k == a.terms.at
+        if a.terms.panes[k].terms[i].state.focused != on { a.terms.panes[k].terms[i].state.handle_input(.Focus(on), now, mut acts) }
+        if shown && k < rects.len() && rects[k].h > 0.0 {
+            let r = rects[k]
+            if a.terms.panes[k].terms[i].state.metrics != m { a.terms.panes[k].terms[i].state.set_metrics(m, TERM_FONT); a.terms.panes[k].terms[i].size = (0.0, 0.0) }
+            if a.terms.panes[k].terms[i].size != (r.w, r.h) {
+                a.terms.panes[k].terms[i].size = (r.w, r.h)
+                a.terms.panes[k].terms[i].state.handle_input(.Resize { width_pt: r.w, height_pt: r.h }, now, mut acts)
+            }
+            // The question about a paste takes Enter only after it was seen.
+            a.terms.panes[k].terms[i].state.mark_presented()
+            a.terms.panes[k].terms[i].state.tick(now, mut acts)
+            if std.mem.replace(mut a.terms.panes[k].terms[i].state.dirty, false) { fresh = true }
+        }
+        a.do_acts(id, move acts)
+    } }
+    fresh
+}
+
+/// When the shells on screen want their next turn: the cursor blinks, a size settles.
+pub fn App.next_shell(a: App) -> Option<u64> {
+    let now = std.perf.now_ns()
+    let least: Option<u64> = if a.terms.stuck { .Some(now + 10_000_000) } else { .None }
+    if a.term_rects().is_empty() { return least }
+    for p in a.terms.panes { let t = p.terms[p.at]; if t.state.next_tick_deadline_ns(now) is .Some(at) { least = .Some(std.num.min(least ?? at, at)) } }
+    least
+}
+
+/// Where the cursor of the shell with the keyboard is, for the system's input methods. With Option they write what the keyboard has there.
+pub fn App.shell_cursor(a: App) -> Option<ui.Rect> {
+    if !a.has_shell() || !a.focused || !(a.focus() is .Main) || a.ask.is_some() { return .None }
+    let t = a.terms.panes[a.terms.at]
+    let r = a.term_rects()[a.terms.at]
+    let m = a.term_metrics()
+    let (row, col): (u64, u64) = if t.terms[t.at].state.snap.cursor is .Visible { row, col, .. } { (row, col) } else { (0, 0) }
+    .Some(ui.Rect { x: r.x + m.pad_x + col.to_f32() * m.cell_w, y: r.y + row.to_f32() * m.cell_h, w: m.cell_w, h: m.cell_h })
+}
+
+fn App.shell_key(mut a: App, key: ui.KeyIn, repeat: bool, m: ui.Mods) {
+    let k = a.terms.at
+    let i = a.terms.panes[k].at
+    let bare = a.terms.panes[k].terms[i].state.overlay is .None
+    if key is .Escape && !bare { a.tell_shell(.CloseOverlay); return }
+    if m.cmd && !m.ctrl && !m.opt { if key is .Char { ch } {
+        match ch {
+            'c' => a.tell_shell(.Copy)
+            'v' => a.effects.push(.Paste)
+            'f' => a.tell_shell(.OpenFind)
+            'g' | 'G' => a.terms.panes[k].terms[i].state.find_next(if m.shift { -1 } else { 1 })
+            'k' => a.clear_terminal()
+            'a' => a.select_terminal()
+            'd' => a.split_terminal(.Right)
+            _ => ()
+        }
+        return
+    } }
+    if m == (ui.Mods { ctrl: true, opt: true }) {
+        let side: Option<bolt.grid.Side> = match key { .Left => .Some(.Left), .Right => .Some(.Right), .Up => .Some(.Up), .Down => .Some(.Down), _ => .None }
+        if side is .Some(s) { a.split_terminal(s); return }
+    }
+    if scrolled_by(key, m) is .Some(to) { a.scroll_shell(to); return }
+    if bare { if sent(key, m) is .Some(s) { a.tell_shell(.Commit { text: s, composed: true }); return } }
+    let to = vt_key(key) ?? return
+    a.tell_shell(.Key(vt.KeyEvent { key: to, mods: vt_mods(m), action: if repeat { .Repeat } else { .Press }, text: if key is .Space && !m.ctrl && !m.opt && !m.cmd { " " } else { "" } }))
+}
+
+fn App.on_shell_link(a: App) -> bool { a.has_shell() && a.terms.panes[a.terms.at].terms[a.terms.panes[a.terms.at].at].state.hover.is_some() }
+
+/// The same place counted from the corner of the shell that pane `p` shows, in points and in cells.
+fn App.in_shell(a: App, p: u64, x: f32, y: f32) -> (f32, f32, u64, u64) {
+    let r = a.term_rects()[p]
+    let s = a.terms.panes[p].terms[a.terms.panes[p].at].state
+    let (col, row) = s.metrics.hit_cell(x - r.x, y - r.y, s.snap.size)
+    (x - r.x, y - r.y, col, row)
+}
+
+fn vt_button(b: ui.Button) -> vt.MouseButton { match b { .Left => .Left, .Right => .Right, .Middle => .Middle } }
+
+/// The events of the terminals and of their tabs. False when they are for something else.
+fn App.on_terminal(mut a: App, ev: ui.InputEvent) -> bool {
+    if !a.panel.open || !a.terms.shown || a.terms.panes.is_empty() { return false }
+    let bar = a.panel_rect()
+    let rects = a.term_rects()
+    let over = rects.view_of().find_index({ r => inside(r, ev.x, ev.y) })
+    let held = a.drag is .Shell
+    if a.drag is .TermTab { from, live } {
+        match ev.kind {
+            .Move => {
+                let live = live || std.f32.abs(ev.x - from.0) + std.f32.abs(ev.y - from.1) > PULL
+                a.drag = .TermTab { from, live }
+                a.terms.tab_goal = if live { a.term_goal_at(ev.x, ev.y) } else { .None }
+                return true
+            }
+            .Up { .. } => { a.drag = .Idle; if std.mem.take(mut a.terms.tab_goal) is .Some(to) { a.carry_term(to) }; return true }
+            .Cancel | .Key { key: .Escape, .. } => { a.drag = .Idle; a.terms.tab_goal = .None; return true }
+            _ => ()
+        }
+    }
+    match ev.kind {
+        .Key { key, repeat } => { if !(a.seat is .Terminal) { return false }; a.shell_key(key, repeat, ev.mods); true }
+        .Text { text } => { if !(a.seat is .Terminal) { return false }; a.tell_shell(.Commit { text: text.clone(), composed: false }); true }
+        .Composing { text, caret } => { if !(a.seat is .Terminal) { return false }; a.tell_shell(.Preedit { text: text.clone(), cursor: caret }); true }
+        .Move => {
+            let was = std.mem.take(mut a.terms.hover)
+            if !held && !(a.drag is .Idle) { return false }
+            let at = a.terms.at
+            if held || over == .Some(at) {
+                let (x, y, col, row) = a.in_shell(at, ev.x, ev.y)
+                a.tell_shell(.PointerMove { col, row, x_pt: x, y_pt: y, mods: vt_mods(ev.mods) })
+            } else if !a.panel.on_edge && a.edge.is_none() { a.terms.hover = a.term_tab_at(ev.x, ev.y) }
+            if a.terms.hover != was { a.terms.since = std.perf.now_ns() }
+            held
+        }
+        .Leave => { a.terms.hover = .None; false }
+        .Down { button, clicks } => {
+            if !inside(bar, ev.x, ev.y) { if a.seat is .Terminal { a.seat = .Text }; return false }
+            let p = a.term_pane_at(ev.x, ev.y) ?? return true
+            let twice = std.mem.replace(mut a.terms.bare, false) && clicks == 2
+            if over.is_none() {
+                if a.term_tab_at(ev.x, ev.y) is .Some((_, i, close)) {
+                    a.show_term(p, i)
+                    a.terms.since = 0
+                    if close && button is .Left || button is .Middle { a.end_shell(p, i) } else if button is .Right { a.term_menu(ev.x, ev.y, false) } else if clicks == 2 { a.rename_terminal() } else { a.drag = .TermTab { from: (ev.x, ev.y), live: false } }
+                    return true
+                }
+                a.show_term(p, a.terms.panes[p].at)
+                if button is .Right { a.term_menu(ev.x, ev.y, false) } else if twice { a.new_terminal() } else { a.terms.bare = button is .Left }
+                return true
+            }
+            a.show_term(p, a.terms.panes[p].at)
+            // A program that wants the mouse gets it, unless Shift is held.
+            if button is .Right && (ev.mods.shift || a.terms.panes[p].terms[a.terms.panes[p].at].state.term.modes().mouse_tracking is .None) { a.term_menu(ev.x, ev.y, true); return true }
+            a.drag = .Shell
+            let (x, y, col, row) = a.in_shell(p, ev.x, ev.y)
+            a.tell_shell(.PointerDown { button: vt_button(button), col, row, x_pt: x, y_pt: y, clicks: if clicks % 3 == 1 { .Single } else if clicks % 3 == 2 { .Double } else { .Triple }, mods: vt_mods(ev.mods) })
+            true
+        }
+        .Up { button } => {
+            if !held { return false }
+            a.drag = .Idle
+            let (x, y, col, row) = a.in_shell(a.terms.at, ev.x, ev.y)
+            a.tell_shell(.PointerUp { button: vt_button(button), col, row, x_pt: x, y_pt: y, mods: vt_mods(ev.mods) })
+            true
+        }
+        .Cancel => {
+            if !held { return false }
+            a.drag = .Idle
+            let k = a.terms.at
+            let i = a.terms.panes[k].at
+            a.terms.panes[k].terms[i].state.cancel_pointer()
+            true
+        }
+        .Wheel { dx, dy, .. } => {
+            let k = a.term_pane_at(ev.x, ev.y) ?? return inside(bar, ev.x, ev.y)
+            if over.is_none() { a.terms.panes[k].scroll += if dx != 0.0 { dx } else { dy }; return true }
+            let i = a.terms.panes[k].at
+            let moved = a.terms.panes[k].terms[i].wheel - dy / TERM_LINE
+            let lines = std.f32.trunc(moved)
+            a.terms.panes[k].terms[i].wheel = moved - lines
+            if lines == 0.0 { return true }
+            let (x, y, col, row) = a.in_shell(k, ev.x, ev.y)
+            let acts: Vec<ui.terminal.PaneAction> = []
+            a.terms.panes[k].terms[i].state.handle_input(.Scroll { delta_lines: lines.to_i64(), mods: vt_mods(ev.mods), col, row, x_pt: x, y_pt: y }, a.now, mut acts)
+            a.do_acts(a.terms.panes[k].terms[i].id, move acts)
+            true
+        }
+        _ => false
+    }
+}
+
+/// The tab at a point: its pane, its place there, and whether on its close button.
+fn App.term_tab_at(a: App, x: f32, y: f32) -> Option<(u64, u64, bool)> {
+    let p = a.term_pane_at(x, y)?
+    if !inside(a.term_bar(p), x, y) { return .None }
+    for i in 0..a.terms.panes[p].terms.len() {
+        let end = a.term_tab_left(p, i + 1)
+        if x < end { return .Some((p, i, x >= end - TAB_CLOSE)) }
+    }
+    .None
+}
+
+/// The menu of a tab, and on the text also what is done with it.
+fn App.term_menu(mut a: App, x: f32, y: f32, text: bool) {
+    let items: Vec<Option<Cmd>> = [.Some(.NewTerminal)]
+    for s in TERM_SPLITS { items.push(.Some(.TermSplit(s))) }
+    if text { for c in [Option<Cmd>.None, .Some(.Copy), .Some(.Paste), .Some(.SelectAll), .Some(.ClearTerminal)] { items.push(c) } }
+    items.push(.None)
+    if !text { items.push(.Some(.RenameTerminal)) }
+    items.push(.Some(.KillTerminal))
+    a.open_context(x, y, items, "")
+}

@@ -1,0 +1,87 @@
+/// Saving with fixes, against a linter that says what the test wants.
+namespace bolt.linting_tests
+
+fn heard(bytes: Vec<u8>) -> Vec<bolt.lsp.Heard> { let b = bolt.lsp.Inbox {}; b.take(bytes) }
+
+fn framed(s: str) -> Vec<u8> { std.bytes.of_str("Content-Length: ${s.len()}\r\n\r\n$s") }
+
+/// One file open and one linter that is ready and has told its problems.
+fn start(dir: str) -> bolt.app.App needs { std.sys.Fs, std.sys.Process, std.os.Libc, bolt.syntax.Sitter } {
+    let a = bolt.files_tests.app(dir)
+    let s = bolt.lsp.Server.new("lint", ["json"], dir, 1, "{}", std.json.Value.Null, true)
+    let _ = s.hear(heard(framed("{\"id\":1,\"result\":{\"capabilities\":{\"diagnosticProvider\":{},\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\",\"source.fixAll.lint\"]}}}}")))
+    a.servers.push(move s)
+    let _ = try a.open("$dir/a.json")
+    a.settle()
+    a.ask_linters()
+    say(mut a, "{\"id\":2,\"result\":{\"kind\":\"full\",\"items\":[]}}")
+    a
+}
+
+fn say(mut a: bolt.app.App, body: str) needs { bolt.syntax.Sitter } { let news = a.servers[0].hear(heard(framed(body))); a.hear(0, move news) }
+
+fn fixes(mut a: bolt.app.App, id: u64, path: str) needs { bolt.syntax.Sitter } { say(mut a, "{\"id\":$id,\"result\":[{\"title\":\"Fix\",\"edit\":{\"documentChanges\":[{\"textDocument\":{\"uri\":\"file://$path\",\"version\":1},\"edits\":[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":1}},\"newText\":\"F\"}]}]}}]}") }
+
+fn finish(mut a: bolt.app.App) needs { std.sys.Fs, std.os.Libc, bolt.syntax.Sitter } { for e in std.mem.take(mut a.effects) { if e is .Finish(p) { a.finish(p) } } }
+
+test "fixes go in before writing, but not into a text that changed meanwhile" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            bolt.files_tests.put("$dir/a.json", "abc")?
+            let a = start(dir)
+            a.save(.Stay)
+            fixes(mut a, 3, "$dir/a.json")
+            finish(mut a)
+            let first = std.sys.Fs.read_text("$dir/a.json")?
+            a.save(.Stay)
+            a.paste("new ")
+            fixes(mut a, 4, "$dir/a.json")
+            finish(mut a)
+            [first, std.sys.Fs.read_text("$dir/a.json")?, "${a.saves.len()}"]
+        } catch { Malformed { .. } => [], std.sys.IoError { .. } => [] }
+        assert got == ["Fbc\n", "new Fbc\n", "0"]
+    }
+}
+
+test "a slow linter doesn't stop saving, and closing closes the right file" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            bolt.files_tests.put("$dir/a.json", "abc")?
+            bolt.files_tests.put("$dir/b", "b")?
+            let a = start(dir)
+            a.settings.autosave = true
+            a.paste("1")
+            bolt.files_tests.key(mut a, .Char { ch: 'w' }, true)
+            let waiting = "${a.files.len()} ${a.saves.len()} ${a.ask.is_none()}"
+            a.open("$dir/b")?
+            a.saves[0].until = 1
+            a.ask_linters()
+            finish(mut a)
+            [waiting, std.sys.Fs.read_text("$dir/a.json")?, bolt.files_tests.tabs(a), a.toasts.items()[0].title.clone()]
+        } catch { Malformed { .. } => [], std.sys.IoError { .. } => [] }
+        assert got == ["1 1 true", "1abc\n", "b*", "a.json was saved without its fixes: the linter is slow"]
+    }
+}
+
+test "autosave leaves the fixes to the user when told so" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            bolt.files_tests.put("$dir/a.json", "abc")?
+            let a = start(dir)
+            a.settings.fix = .Explicit
+            a.paste("1")
+            a.keep("$dir/a.json")
+            let by_itself = "${a.saves.len()} ${a.files[0].doc.is_dirty()}"
+            a.save(.Stay)
+            [by_itself, "${a.saves.len()}"]
+        }?
+        assert got == ["0 false", "1"]
+    }
+}
+
+test "ESLint is told which kind of configuration to use only where it guesses wrong" {
+    assert bolt.lint.eslint_flags((8, 40), .Some(true)).contains("experimental")
+    assert bolt.lint.eslint_flags((9, 39), .Some(false)).contains("\"useFlatConfig\":false")
+    let fine: Vec<((u64, u64), Option<bool>)> = [((8, 40), .Some(false)), ((8, 57), .Some(true)), ((9, 39), .Some(true)), ((9, 39), .None), ((10, 1), .Some(true))]
+    for x in fine { assert bolt.lint.eslint_flags(x.0, x.1).is_empty() }
+}

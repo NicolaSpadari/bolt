@@ -1,0 +1,109 @@
+namespace bolt.syntax_tests
+
+const VUE: str = """
+<script setup lang="ts">
+import { ref } from 'vue'
+const count = ref<number>(0)
+</script>
+
+<template>
+	<UButton :label="count.toFixed()" @click="count++">{{ count > 1 ? 'a' : 'b' }}</UButton>
+</template>
+
+<style lang="scss" scoped>
+.a { color: red; }
+</style>
+"""
+
+fn style(e: bolt.syntax.Engine, t: bolt.syntax.Tree, names: Vec<str>, text: str, what: str) -> str needs { bolt.syntax.Sitter } fails { NotFound } {
+    let p = bolt.syntax.Paint {}
+    let bytes = std.bytes.of_str(text)
+    e.paint(t, bytes, 0, bytes.len(), mut p)
+    let k = p.styles[text.find(what)?]
+    if k == 0 { "" } else { names[k.to_u64() - 1].clone() }
+}
+
+test "a Vue file is colored in all its languages" {
+    provide { std.sys.Host, bolt.syntax.Sitter } {
+        let names: Vec<str> = ["attribute", "embedded", "keyword", "number", "property", "string", "tag", "type", "variable", "operator"]
+        let e = bolt.syntax.Engine.new("assets/languages", names)
+        let t = bolt.syntax.Tree {}
+        e.parse(mut t, "vue", std.bytes.of_str(VUE))
+        assert e.faults.is_empty()
+        assert style(e, t, names, VUE, "import")? == "keyword"
+        assert style(e, t, names, VUE, "'vue'")? == "string"
+        assert style(e, t, names, VUE, "UButton")? == "type"
+        assert style(e, t, names, VUE, "'a'")? == "string"
+        assert style(e, t, names, VUE, "color")? == "property"
+        assert style(e, t, names, VUE, "template")? == "tag"
+        t.close()
+    }
+}
+
+test "every grammar loads its queries" {
+    provide { std.sys.Host, bolt.syntax.Sitter } {
+        let e = bolt.syntax.Engine.new("assets/languages", [])
+        for name in ["vue", "typescript", "tsx", "css", "scss", "html", "json", "yaml"] {
+            let t = bolt.syntax.Tree {}
+            e.parse(mut t, name, std.bytes.of_str("a: 1"))
+            t.close()
+        }
+        assert e.faults == Vec.new<str>()
+    }
+}
+
+test "editing gives the same colors as parsing again" {
+    provide { std.sys.Host, bolt.syntax.Sitter } {
+        let names: Vec<str> = ["keyword", "number", "property", "string", "tag", "type", "variable", "operator", "function", "comment"]
+        let e = bolt.syntax.Engine.new("assets/languages", names)
+        let d = bolt.doc.Doc.new(std.bytes.of_str(VUE))
+        let t = bolt.syntax.Tree {}
+        e.parse(mut t, "vue", d.text.bytes)
+        let seed: u64 = 7
+        let words: Vec<str> = ["x", "\n", "{", "}", "'", "<div>", "{{ a }}", "const b = 1\n", "</", ">", " "]
+        for round in 0..400 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+            let at = (seed >> 33) % (d.text.len() + 1)
+            d.carets = [bolt.doc.Caret { anchor: at, head: std.num.min(at + (seed >> 20) % 4, d.text.len()) }]
+            if round % 7 == 6 { let _ = d.undo() } else { d.insert(words[(seed >> 40) % words.len()], 0) }
+            for s in d.splices { t.edit(s.edit) }
+            d.splices.clear()
+            e.parse(mut t, "vue", d.text.bytes)
+            let fresh = bolt.syntax.Tree {}
+            e.parse(mut fresh, "vue", d.text.bytes)
+            let a = bolt.syntax.Paint {}
+            let b = bolt.syntax.Paint {}
+            e.paint(t, d.text.bytes, 0, d.text.len(), mut a)
+            e.paint(fresh, d.text.bytes, 0, d.text.len(), mut b)
+            if a.styles != b.styles { dbg(round) }
+            assert a.styles == b.styles
+            fresh.close()
+        }
+        t.close()
+    }
+}
+
+const CHART: str = """
+kind: Deployment
+spec:
+  image: {{ .Values.image }}:{{ .Values.tag }}
+  # a comment
+  replicas: 3
+  {{- if .Values.more }}
+  {{ .Values.key }}: on
+  {{- end }}
+  last: "{{ .Values.last }}"
+"""
+
+test "a template made of YAML keeps its colors after what YAML can't read" {
+    provide { std.sys.Host, bolt.syntax.Sitter } {
+        let names: Vec<str> = ["comment", "number", "property", "string"]
+        let e = bolt.syntax.Engine.new("assets/languages", names)
+        let t = bolt.syntax.Tree {}
+        e.parse(mut t, "yaml", std.bytes.of_str(CHART))
+        for (what, want) in [("image", "property"), (".Values.tag", "string"), ("# a comment", "comment"), ("replicas", "property"), ("3", "number"), ("last", "property")] { assert style(e, t, names, CHART, what)? == want }
+        t.close()
+        assert bolt.syntax.unveiled(std.bytes.of_str("a: \"{{ b }}\"\nc: $${{ d }}\ne: { f: 1 }\ng: {{ open\n")).is_none()
+        assert bolt.syntax.unveiled(std.bytes.of_str(CHART)) is .Some(v) && v.len() == CHART.len()
+    }
+}

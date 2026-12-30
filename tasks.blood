@@ -1,0 +1,242 @@
+/// Tasks: what `.zed/tasks.json`, `.vscode/tasks.json` and the `package.json` files say can be run, and the line that runs it. The names of the
+/// settings, of the variables and the rules are Zed's.
+namespace bolt.tasks
+
+/// Whether a task that starts comes into sight, and whether it takes the keyboard.
+@derive(Copy, Eq)
+pub enum Reveal { Always, NoFocus, Never }
+
+/// When its tab goes away by itself.
+@derive(Copy, Eq)
+pub enum Hide { Never, Always, OnSuccess }
+
+/// What is saved before it starts.
+@derive(Copy, Eq)
+pub enum Save { Nothing, Current, All }
+
+/// `fresh`: every time in a new tab. With `tags` it is for the buttons beside the lines, not for the list. `shell` is a program and its
+/// arguments, empty for the user's own.
+@derive(Eq)
+pub struct Task { pub label: str, pub command: str, pub args: Vec<str> = [], pub env: Vec<(str, str)> = [], pub cwd: str = "", pub fresh: bool = false, pub reveal: Reveal = .Always, pub hide: Hide = .Never, pub save: Save = .Nothing, pub tags: Vec<str> = [], pub shell: Vec<str> = [], pub summary: bool = true, pub shows: bool = true }
+
+/// What can be run from the files of the folder `dir`. `scripts` have the folder of their `package.json`, `runner` is the package manager,
+/// `vitest` and `jest` the folders of the projects that use them.
+pub struct Kit { pub dir: str, pub tasks: Vec<Task> = [], pub scripts: Vec<(str, str)> = [], pub runner: str = "npm", pub vitest: str = "", pub jest: str = "" }
+
+/// The tags of the buttons.
+pub const SCRIPT: str = "package-script"
+pub fn is_test(tag: str) -> bool { tag == "ts-test" || tag == "js-test" || tag == "tsx-test" }
+
+fn said(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
+
+fn yes(v: std.json.Value, key: str, or: bool) -> bool { if v.get_view(key) is .Some(x) { x.as_bool() ?? or } else { or } }
+
+/// A list of texts. VS Code writes one also as `{ "value": "x", "quoting": "strong" }`.
+fn words(v: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(all) = v.get_view(key) else { return out }
+    if !all.is_array() { return out }
+    for i in 0..all.len() { if all.at_view(i) is .Some(x) { if x.as_str() is .Some(s) { out.push(s) } else if x.is_object() { out.push(said(x, "value")) } } }
+    out
+}
+
+fn pairs(v: std.json.Value, key: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    if v.get_view(key) is .Some(all) { match all { .Object { keys, values } => for i in 0..keys.len() { if values[i].as_str() is .Some(s) { out.push((keys[i].clone(), s)) } }, _ => () } }
+    out
+}
+
+/// Without a name or a command it is not a task.
+fn read_task(v: std.json.Value) -> Option<Task> {
+    let t = Task { label: said(v, "label"), command: said(v, "command"), args: words(v, "args"), env: pairs(v, "env"), cwd: said(v, "cwd"), tags: words(v, "tags") }
+    if t.label.is_empty() || t.command.is_empty() { return .None }
+    t.fresh = yes(v, "use_new_terminal", false)
+    t.summary = yes(v, "show_summary", true)
+    t.shows = yes(v, "show_command", true)
+    t.reveal = match said(v, "reveal") { "no_focus" => .NoFocus, "never" => .Never, _ => .Always }
+    t.hide = match said(v, "hide") { "always" => .Always, "on_success" => .OnSuccess, _ => .Never }
+    t.save = match said(v, "save") { "all" => .All, "current" => .Current, _ => .Nothing }
+    if v.get_view("shell") is .Some(s) {
+        if !said(s, "program").is_empty() { t.shell = [said(s, "program")] }
+        if s.get_view("with_arguments") is .Some(w) { t.shell = [said(w, "program")]; for x in words(w, "args") { t.shell.push(x.clone()) } }
+    }
+    .Some(move t)
+}
+
+/// `.zed/tasks.json`: a list, comments allowed.
+pub fn read_tasks(text: str) -> Vec<Task> fails { std.json.Bad } {
+    let v = std.json.Value.parse_bytes(bolt.settings.plain(text))?
+    let out: Vec<Task> = []
+    if v.is_array() { for i in 0..v.len() { if v.at_view(i) is .Some(x) { if read_task(x) is .Some(t) { out.push(t.clone()) } } } }
+    out
+}
+
+/// VS Code's names for what Zed knows too.
+const ITS_NAMES: [(str, str); 9] = [("workspaceFolder", "ZED_WORKTREE_ROOT"), ("file", "ZED_FILE"), ("lineNumber", "ZED_ROW"), ("selectedText", "ZED_SELECTED_TEXT"), ("relativeFile", "ZED_RELATIVE_FILE"), ("relativeFileDirname", "ZED_RELATIVE_DIR"), ("fileBasename", "ZED_FILENAME"), ("fileBasenameNoExtension", "ZED_STEM"), ("fileDirname", "ZED_DIRNAME")]
+
+fn as_zed(s: str) -> str {
+    let out = s.clone()
+    for n in ITS_NAMES { out = out.replace("$${${n.0}}", "$${${n.1}}") }
+    out
+}
+
+/// `.vscode/tasks.json`. A task that waits for others is left out, as in Zed.
+pub fn read_code_tasks(text: str) -> Vec<Task> fails { std.json.Bad } {
+    let v = std.json.Value.parse_bytes(bolt.settings.plain(text))?
+    let out: Vec<Task> = []
+    let .Some(all) = v.get_view("tasks") else { return out }
+    if !all.is_array() { return out }
+    for i in 0..all.len() {
+        let .Some(x) = all.at_view(i) else { continue }
+        if x.get_view("dependsOn").is_some() { continue }
+        let t = Task { label: said(x, "label"), command: "" }
+        match said(x, "type") {
+            "npm" => {
+                t.command = "npm"
+                t.args = ["run", said(x, "script")]
+                if t.label.is_empty() { t.label = "npm: ${said(x, "script")}" }
+                if !said(x, "path").is_empty() { t.cwd = "$$ZED_WORKTREE_ROOT/${said(x, "path")}" }
+            }
+            "gulp" => {
+                t.command = "gulp"
+                t.args = [said(x, "task")]
+                if t.label.is_empty() { t.label = "gulp: ${said(x, "task")}" }
+            }
+            "shell" | "process" => {
+                t.command = as_zed(said(x, "command"))
+                t.args = [as_zed(a) for a in words(x, "args")]
+                if t.label.is_empty() { t.label = t.command.clone() }
+            }
+            _ => continue
+        }
+        if t.command.is_empty() { continue }
+        if x.get_view("options") is .Some(o) {
+            if !said(o, "cwd").is_empty() { t.cwd = as_zed(said(o, "cwd")) }
+            t.env = pairs(o, "env")
+        }
+        out.push(move t)
+    }
+    out
+}
+
+/// `pnpm` of `pnpm@10.1.0`; nothing for a package manager that isn't known.
+fn known(s: str) -> str {
+    let name = s.split("@")[0].clone()
+    match name { "pnpm" | "yarn" | "npm" | "bun" => name, _ => "" }
+}
+
+/// The package manager that a `package.json` asks for.
+fn manager(v: std.json.Value) -> str {
+    let own = known(said(v, "packageManager"))
+    if !own.is_empty() { return own }
+    let .Some(engines) = v.get_view("devEngines") else { return "" }
+    let .Some(p) = engines.get_view("packageManager") else { return "" }
+    if !p.is_array() { return known(said(p, "name")) }
+    for i in 0..p.len() { if p.at_view(i) is .Some(x) { let name = known(said(x, "name")); if !name.is_empty() { return name } } }
+    ""
+}
+
+/// Looks from `dir` up to `root`: the nearest `package.json` counts most, a lock file only when none names the package manager. Zed's own
+/// tasks hide VS Code's.
+pub fn Kit.read(root: str, dir: str) -> Kit needs { std.sys.Fs } {
+    let k = Kit { dir: dir.clone(), runner: "" }
+    let code: Vec<Task> = []
+    let at = dir.clone()
+    loop {
+        // While it is being written it may be wrong.
+        let v = std.json.Value.parse(std.sys.Fs.read_text("$at/package.json") ?? "{}") ?? std.json.Value.Null
+        if v.get_view("scripts") is .Some(s) { match s { .Object { keys, .. } => for i in 0..keys.len() { k.scripts.push((at.clone(), keys[i].clone())) }, _ => () } }
+        for list in ["devDependencies", "dependencies"] { if v.get_view(list) is .Some(l) {
+            if k.vitest.is_empty() && l.get_view("vitest").is_some() { k.vitest = at.clone() }
+            if k.jest.is_empty() && l.get_view("jest").is_some() { k.jest = at.clone() }
+        } }
+        if k.runner.is_empty() { k.runner = manager(v) }
+        for t in read_tasks(std.sys.Fs.read_text("$at/.zed/tasks.json") ?? "[]") ?? [] { k.tasks.push(t.clone()) }
+        for t in read_code_tasks(std.sys.Fs.read_text("$at/.vscode/tasks.json") ?? "{}") ?? [] { code.push(t.clone()) }
+        if at == root || !at.starts_with("$root/") { break }
+        at = std.path.parent(at) ?? break
+    }
+    if k.tasks.is_empty() { k.tasks = move code }
+    if k.runner.is_empty() { k.runner = if std.sys.Fs.exists("$root/pnpm-lock.yaml") ?? false { "pnpm" } else if std.sys.Fs.exists("$root/yarn.lock") ?? false { "yarn" } else { "npm" } }
+    k
+}
+
+fn part_of_name(b: u8) -> bool { b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' }
+
+/// Puts the variables in: `$ZED_FILE`, `${ZED_FILE}`, `${ZED_FILE:instead}`. Nothing when one of Zed's isn't known now; the others are the
+/// shell's.
+pub fn fill(text: str, vars: Vec<(str, str)>) -> Option<str> {
+    let out = ""
+    let from: u64 = 0
+    while (try text.find_from("$", from)) is .Ok(at) {
+        let braced = at + 1 < text.len() && text.byte(at + 1) == '{'
+        let start = if braced { at + 2 } else { at + 1 }
+        let end = start
+        while end < text.len() && part_of_name(text.byte(end)) { end += 1 }
+        let name = text[start..end].clone()
+        let close = if braced { text.find_from("}", end) ?? return .None } else { end }
+        let next = if braced { close + 1 } else { end }
+        out.push(text[from..at])
+        if vars.view_of().find_index({ v => v.0 == name }) is .Some(i) { out.push(vars[i].1) } else if !name.starts_with("ZED_") { out.push(text[at..next]) } else if braced && close > end { out.push(text[end + 1..close]) } else { return .None }
+        from = next
+    }
+    out.push(text[from..text.len()])
+    .Some(out)
+}
+
+/// The task with the variables of the moment, or nothing when it asks for one that isn't there.
+pub fn Task.resolve(t: Task, vars: Vec<(str, str)>) -> Option<Task> {
+    let args: Vec<str> = []
+    for x in t.args { let s = fill(x, vars)?; if !s.is_empty() || x.is_empty() { args.push(s) } }
+    let env = vars.clone()
+    for e in t.env { env.push((e.0.clone(), fill(e.1, vars)?)) }
+    .Some(Task { label: fill(t.label, vars)?, command: fill(t.command, vars)?, args: move args, env: move env, cwd: fill(t.cwd, vars)?, ..t.clone() })
+}
+
+/// What the shell gets. As in Zed the arguments go in as they are: who needs quotes writes them.
+pub fn Task.line(t: Task) -> str { if t.args.is_empty() { t.command.clone() } else { "${t.command} ${std.text.join(t.args, " ")}" } }
+
+/// A script of the `package.json` in `dir`.
+pub fn Kit.script(k: Kit, dir: str, name: str) -> Task {
+    let twins: u64 = 0
+    for s in k.scripts { if s.1 == name { twins += 1 } }
+    let whose = if twins > 1 { "${std.path.file_name(dir) ?? ""}/" } else { "" }
+    Task { label: "${whose}package.json > $name", command: k.runner.clone(), args: ["run", bolt.app.quoted(name)], cwd: dir.clone() }
+}
+
+/// The tests of `path`, or only the one called `name`, for each tool that the project has.
+pub fn Kit.tests(k: Kit, path: str, name: Option<str>) -> Vec<Task> {
+    let out: Vec<Task> = []
+    for (tool, dir) in [("vitest", k.vitest.clone()), ("jest", k.jest.clone())] {
+        if dir.is_empty() { continue }
+        let args: Vec<str> = if k.runner == "bun" { ["x", tool.clone()] } else { ["exec", "--", tool.clone()] }
+        if tool == "vitest" { args.push("run"); args.push("--no-file-parallelism") } else { args.push("--runInBand") }
+        if name is .Some(n) { args.push("--testNamePattern"); args.push(bolt.app.quoted(pattern(n))) }
+        args.push(bolt.app.quoted(path))
+        out.push(Task { label: if name is .Some(n) { "$tool test $n" } else { "$tool file test" }, command: k.runner.clone(), args: move args, cwd: dir.clone() })
+    }
+    out
+}
+
+/// The name of a test as a regular expression: what `each` puts in place of `%s` and `$name` can be anything.
+pub fn pattern(name: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < name.len() {
+        let b = name.byte(i)
+        let next: u8 = if i + 1 < name.len() { name.byte(i + 1) } else { ' ' }
+        if b == '%' && (next == 'p' || next == 's' || next == 'd' || next == 'i' || next == 'f' || next == 'j' || next == 'o' || next == '#' || next == '$' || next == '%') { out.push("(.+?)"); i += 2; continue }
+        if b == '$' && (part_of_name(next) || next == '#') {
+            i += 1
+            while i < name.len() && (part_of_name(name.byte(i)) || name.byte(i) == '.' || name.byte(i) == '#') { i += 1 }
+            out.push("(.+?)")
+            continue
+        }
+        let end = i + 1
+        while end < name.len() && !name.is_char_boundary(end) { end += 1 }
+        if "\\^$$.|?*+()[]{}".contains(name[i..end]) { out.push("\\") }
+        out.push(name[i..end])
+        i = end
+    }
+    out
+}

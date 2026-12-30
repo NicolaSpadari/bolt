@@ -1,0 +1,312 @@
+/// The problems of the open files, in a panel under the editor and one after the other with F8. The rules and the order are VS Code's.
+namespace bolt.app
+
+pub const PANEL_H: f32 = 320.0
+pub const PANEL_TOP: f32 = 30.0
+pub const FILTER_W: f32 = 220.0
+/// What follows the field: three levels and the button that closes.
+pub const LEVELS_W: f32 = 128.0
+const PANEL_MIN: f32 = 100.0
+
+/// Where the keyboard is, when no field has it.
+@derive(Copy, Eq)
+pub enum Seat { Text, Side, Git, Search, Panel, Terminal }
+
+/// What to do once at a place: nothing more, show what is wrong there, offer the fixes, go back to the panel, or select the match that was searched
+/// and stay there or not.
+@derive(Copy, Eq)
+pub enum Arrival { Go, Tell, Fix, Stay, Match(bool) }
+
+/// A line of the panel: a file, or with `text` one of its problems.
+@derive(Eq)
+pub struct Mark { pub path: str, pub at: bolt.lsp.Span = bolt.lsp.Span { line: 0, col: 0, end_line: 0, end_col: 0 }, pub text: str = "" }
+
+pub struct Line { pub mark: Mark, pub level: u64, pub source: str = "", pub count: u64 = 0, pub open: bool = false }
+
+pub struct Panel {
+    pub open: bool = false
+    pub h: f32 = PANEL_H
+    pub top: f32 = 0.0
+    pub pick: Option<Mark> = .None
+    pub hover: Option<u64> = .None
+    folded: Vec<str> = []
+    pub filter: ui.TextField = ui.TextField {}
+    /// The keyboard is in the filter.
+    pub typing: bool = false
+    /// Errors, warnings and infos.
+    pub shows: [bool; 3] = [true, true, true]
+    /// The pointer is on its upper edge.
+    pub on_edge: bool = false
+    /// The last place F8 went to.
+    last: Option<Mark> = .None
+}
+
+fn mark(path: str, p: bolt.lsp.Problem) -> Mark { Mark { path: path.clone(), at: p.at, text: p.text.clone() } }
+
+/// The worst first, then from the top.
+fn worse(a: bolt.lsp.Problem, b: bolt.lsp.Problem) -> Ordering {
+    if a.level != b.level { a.level.cmp(b.level) } else if a.at.line != b.at.line { a.at.line.cmp(b.at.line) } else { a.at.col.cmp(b.at.col) }
+}
+
+/// The problems of file `i` that are told, hints aside.
+fn App.told(a: App, i: u64) -> Vec<bolt.lsp.Problem> {
+    let out: Vec<bolt.lsp.Problem> = [p.clone() for p in a.files[i].problems if p.level <= 3]
+    out.sort_by { x, y => worse(x, y) }
+    out
+}
+
+/// How many errors, warnings and infos there are.
+pub fn App.tally(a: App) -> [u64; 3] {
+    let n: [u64; 3] = [0; 3]
+    for t in a.files { for p in t.problems { if p.level >= 1 && p.level <= 3 { n[p.level - 1] += 1 } } }
+    n
+}
+
+/// The lines of the panel, after the filter: with `!` first, what doesn't match.
+pub fn App.problem_lines(a: App) -> Vec<Line> {
+    let typed = a.panel.filter.value.trim().lower()
+    let not = typed.starts_with("!")
+    let want = if not { typed[1..typed.len()].trim().clone() } else { typed.clone() }
+    let groups: Vec<(u64, str, Vec<bolt.lsp.Problem>)> = []
+    for i in 0..a.files.len() {
+        let named = want.is_empty() || !not && a.files[i].name.lower().contains(want)
+        let list: Vec<bolt.lsp.Problem> = [p.clone() for p in a.told(i) if a.panel.shows[p.level - 1] && (named || (p.text.lower().contains(want) || p.source.lower().contains(want) || p.code.lower().contains(want)) != not)]
+        if !list.is_empty() { groups.push((list[0].level, a.files[i].path.clone(), move list)) }
+    }
+    groups.sort_by { x, y => if x.0 != y.0 { x.0.cmp(y.0) } else { x.1.cmp(y.1) } }
+    let out: Vec<Line> = []
+    for g in groups {
+        let open = !a.panel.folded.contains(g.1)
+        out.push(Line { mark: Mark { path: g.1.clone() }, level: g.0, count: g.2.len(), open })
+        if open { for p in g.2 { out.push(Line { mark: mark(g.1, p), level: p.level, source: if p.code.is_empty() { p.source.clone() } else { "${p.source}(${p.code})" } }) } }
+    }
+    out
+}
+
+/// The room the panel takes from the editor. Every pane keeps its least.
+pub fn App.panel_room(a: App) -> f32 {
+    if !a.panel.open || a.zoomed { return 0.0 }
+    let most = a.h - TITLE_H - STATUS_H - a.grid.least(true)
+    std.num.max(std.num.min(std.num.max(a.panel.h, PANEL_MIN), most), 0.0)
+}
+
+/// The whole panel, its header, the filter in it, and the lines.
+pub fn App.panel_rect(a: App) -> ui.Rect {
+    let area = a.area()
+    ui.Rect { x: area.x, y: area.y + area.h, w: area.w, h: a.panel_room() }
+}
+
+pub fn App.panel_list(a: App) -> ui.Rect {
+    let r = a.panel_rect()
+    ui.Rect { x: r.x, y: r.y + PANEL_TOP, w: r.w, h: std.num.max(r.h - PANEL_TOP, 0.0) }
+}
+
+/// Without room for it the field gives way.
+pub fn App.filter_w(a: App) -> f32 { std.num.clamp(a.panel_rect().w - LEVELS_W - 110.0, 0.0, FILTER_W) }
+
+fn App.scroll_panel(mut a: App, top: f32, n: u64) { a.panel.top = std.num.clamp(top, 0.0, std.num.max(n.to_f32() * bolt.tree.ROW_H - a.panel_list().h, 0.0)) }
+
+fn App.panel_pick(a: App, lines: Vec<Line>) -> Option<u64> { if a.panel.pick is .Some(m) { lines.view_of().find_index({ l => l.mark == m }) } else { .None } }
+
+/// Shows the panel; when it already has the keyboard, closes it.
+fn App.toggle_problems(mut a: App) {
+    if a.panel.open && a.seat is .Panel { a.close_panel(); return }
+    a.panel.open = true
+    a.terms.shown = false
+    a.panel.typing = false
+    a.seat = .Panel
+    a.want_files()
+    let lines = a.problem_lines()
+    if a.panel_pick(lines).is_none() && !lines.is_empty() { a.panel.pick = .Some(lines[0].mark.clone()) }
+}
+
+fn App.close_panel(mut a: App) {
+    a.panel.open = false
+    a.panel.typing = false
+    a.panel.on_edge = false
+    a.panel.hover = .None
+    if a.seat is .Panel | .Terminal { a.seat = .Text }
+    a.lit_at = a.now
+}
+
+fn App.go_to_line(mut a: App, i: u64, lines: Vec<Line>) {
+    if i >= lines.len() { return }
+    a.panel.pick = .Some(lines[i].mark.clone())
+    let y = i.to_f32() * bolt.tree.ROW_H
+    let h = a.panel_list().h
+    if y < a.panel.top { a.scroll_panel(y, lines.len()) } else if y + bolt.tree.ROW_H > a.panel.top + h { a.scroll_panel(y + bolt.tree.ROW_H - h, lines.len()) }
+}
+
+fn App.fold_problems(mut a: App, path: str, fold: bool) {
+    a.panel.folded.retain { p => p != path }
+    if fold { a.panel.folded.push(path.clone()) }
+}
+
+fn App.go_to_problem(mut a: App, m: Mark, then: Arrival) {
+    a.arrival = then
+    a.effects.push(.Goto { path: m.path.clone(), at: m.at })
+}
+
+/// The edge is dragged, twice clicked it goes back to its height. True when it keeps the event.
+fn App.on_panel_edge(mut a: App, ev: ui.InputEvent) -> bool {
+    if !a.panel.open { return false }
+    let r = a.panel_rect()
+    match ev.kind {
+        .Move => {
+            if a.drag is .Panel { a.panel.h = std.num.max(a.h - STATUS_H - ev.y, PANEL_MIN); return true }
+            a.panel.on_edge = a.drag is .Idle && ev.x >= r.x && std.f32.abs(ev.y - r.y) <= EDGE
+            false
+        }
+        .Leave => { a.panel.on_edge = false; false }
+        .Down { button, clicks } => {
+            if !a.panel.on_edge || !(button is .Left) { return false }
+            if clicks == 2 { a.panel.h = PANEL_H } else { a.drag = .Panel }
+            true
+        }
+        .Up { .. } | .Cancel => {
+            if !(a.drag is .Panel) { return false }
+            a.drag = .Idle
+            // What it could not take it does not remember.
+            a.panel.h = a.panel_room()
+            true
+        }
+        _ => false
+    }
+}
+
+/// The events of the panel, and its keys. False when they are for something else.
+fn App.on_panel(mut a: App, ev: ui.InputEvent) -> bool needs { bolt.syntax.Sitter } {
+    if a.on_terminal(ev) { return true }
+    if !a.panel.open || a.terms.shown { return a.on_count(ev) }
+    let r = a.panel_rect()
+    let list = a.panel_list()
+    let here = inside(r, ev.x, ev.y)
+    match ev.kind {
+        .Move => {
+            if !(a.drag is .Idle) { return false }
+            let i = (ev.y - list.y + a.panel.top) / bolt.tree.ROW_H
+            a.panel.hover = if inside(list, ev.x, ev.y) && !a.panel.on_edge { .Some(i.to_u64()) } else { .None }
+            false
+        }
+        .Leave => { a.panel.hover = .None; false }
+        .Wheel { dy, .. } => {
+            if !here { return false }
+            a.scroll_panel(a.panel.top + dy, a.problem_lines().len())
+            true
+        }
+        .Down { button, clicks } => {
+            a.panel.typing = false
+            if a.on_count(ev) { return true }
+            if !here { if a.seat is .Panel { a.seat = .Text }; return false }
+            a.seat = .Panel
+            a.menu.open = false
+            if ev.y < list.y { return true }
+            let lines = a.problem_lines()
+            let i = ((ev.y - list.y + a.panel.top) / bolt.tree.ROW_H).to_u64()
+            if i >= lines.len() { return true }
+            let m = lines[i].mark.clone()
+            a.panel.pick = .Some(m.clone())
+            if m.text.is_empty() { if button is .Left { a.fold_problems(m.path, lines[i].open) }; return true }
+            if button is .Right { a.open_context(ev.x, ev.y, [.Some(.QuickFix), .None, .Some(.CopyMessage)], ""); return true }
+            // A click leaves the keyboard here, the second takes it to the text.
+            if button is .Left { a.go_to_problem(m, if clicks > 1 { .Go } else { .Stay }) }
+            true
+        }
+        .Key { key, .. } => { if a.seat is .Panel { a.panel_key(key, ev.mods); true } else { false } }
+        .Text { .. } | .Composing { .. } => a.seat is .Panel
+        _ => false
+    }
+}
+
+fn App.panel_key(mut a: App, key: ui.KeyIn, mods: ui.Mods) {
+    let lines = a.problem_lines()
+    if mods.cmd { if key == (ui.KeyIn.Char { ch: 'c' }) { a.copy_problem() }; return }
+    if key is .Escape { a.seat = .Text; a.lit_at = a.now; return }
+    if lines.is_empty() { return }
+    let last = lines.len() - 1
+    let .Some(i) = a.panel_pick(lines) else { a.go_to_line(0, lines); return }
+    let page = std.num.max((a.panel_list().h / bolt.tree.ROW_H).to_u64(), 2) - 1
+    let m = lines[i].mark.clone()
+    let head = m.text.is_empty()
+    match key {
+        .Up => a.go_to_line(if i > 0 { i - 1 } else { 0 }, lines)
+        .Down => a.go_to_line(std.num.min(i + 1, last), lines)
+        .Home => a.go_to_line(0, lines)
+        .End => a.go_to_line(last, lines)
+        .PageUp => a.go_to_line(if i > page { i - page } else { 0 }, lines)
+        .PageDown => a.go_to_line(std.num.min(i + page, last), lines)
+        .Right => if head { if lines[i].open { a.go_to_line(i + 1, lines) } else { a.fold_problems(m.path, false) } }
+        .Left => if head { a.fold_problems(m.path, true) } else if lines.view_of().find_index({ l => l.mark.text.is_empty() && l.mark.path == m.path }) is .Some(k) { a.go_to_line(k, lines) }
+        .Enter => if head { a.fold_problems(m.path, lines[i].open) } else { a.go_to_problem(m, .Go) }
+        .Space => if head { a.fold_problems(m.path, lines[i].open) } else { a.go_to_problem(m, .Stay) }
+        _ => ()
+    }
+}
+
+fn App.copy_problem(mut a: App) { if a.panel.pick is .Some(m) { a.effects.push(.Copy(if m.text.is_empty() { m.path.clone() } else { m.text.clone() })) } }
+
+/// The fixes for the picked problem, next to it in the text.
+fn App.fix_problem(mut a: App) { if a.panel.pick is .Some(m) { if !m.text.is_empty() { a.go_to_problem(m.clone(), .Fix) } } }
+
+/// How wide the count of the status bar is: an icon and a number for errors and warnings, and for infos when there are. Without
+/// problems it isn't there.
+pub fn App.count_w(a: App) -> f32 {
+    let w: f32 = 0.0
+    for n in a.counts() { w += 24.0 + 7.0 * "${n.1}".len().to_f32() }
+    w
+}
+
+/// What the status bar counts, when the settings want it: the level and how many.
+pub fn App.counts(a: App) -> Vec<(u64, u64)> {
+    let n = a.tally()
+    if !a.settings.count || n[0] + n[1] + n[2] == 0 { return [] }
+    let out: Vec<(u64, u64)> = [(1, n[0]), (2, n[1])]
+    if n[2] > 0 { out.push((3, n[2])) }
+    out
+}
+
+/// A click on the count shows the panel, or closes it.
+fn App.on_count(mut a: App, ev: ui.InputEvent) -> bool {
+    let .Down { button, .. } = ev.kind else { return false }
+    if !(button is .Left) || ev.y < a.h - STATUS_H || ev.x < a.foot_end() || ev.x >= a.foot_end() + a.count_w() { return false }
+    if a.panel.open && !a.terms.shown { a.close_panel() } else { a.toggle_problems() }
+    true
+}
+
+/// Goes to the next problem of the open files, or to the one before, and tells it there. From the last it starts over.
+fn App.next_problem(mut a: App, forth: bool) {
+    let order: Vec<u64> = [i for i in 0..a.files.len()]
+    let files = a.files
+    order.sort_by { x, y => files[x].path.cmp(files[y].path) }
+    let all: Vec<Mark> = []
+    for i in order { for p in a.told(i) { all.push(mark(a.files[i].path, p)) } }
+    let n = all.len()
+    if n == 0 { a.note = "No problems"; return }
+    let here = a.files[a.here()]
+    let head = here.doc.main().head
+    let line = here.doc.text.line_of(head)
+    let col = here.doc.text.col16(head)
+    // Still where it went the last time: the one after that. Else the first that the caret is in, or before.
+    let was: Option<u64> = .None
+    if a.panel.last is .Some(m) { if m.path == here.path && m.at.line == line && m.at.col == col { was = all.view_of().find_index({ x => x == m }) } }
+    let to: u64 = 0
+    if was is .Some(i) { to = if forth { (i + 1) % n } else { (i + n - 1) % n } } else if all.view_of().find_index({ m => m.path == here.path }).is_none() {
+        let i = all.view_of().find_index({ m => m.path.cmp(here.path) is .Greater }) ?? n
+        to = if forth { i % n } else { (i + n - 1) % n }
+    } else if all.view_of().find_index({ m => m.path == here.path && (m.at.holds(line, col) || line < m.at.line || line == m.at.line && col <= m.at.col) }) is .Some(i) {
+        to = if forth || all[i].at.holds(line, col) { i } else { (i + n - 1) % n }
+    } else { to = if forth { 0 } else { n - 1 } }
+    a.panel.last = .Some(all[to].clone())
+    a.go_to_problem(all[to], .Tell)
+}
+
+/// What was to be done at the place the caret has come to.
+fn App.after_arrival(mut a: App) {
+    match std.mem.replace(mut a.arrival, .Go) {
+        .Go => ()
+        .Tell => a.show_hover()
+        .Fix => a.ask_actions()
+        .Stay => if a.panel.open { a.seat = .Panel }
+        .Match(stay) => a.land(stay)
+    }
+}

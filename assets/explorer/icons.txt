@@ -1,0 +1,8167 @@
+f	194
+o	198	561
+s	.ncurc.js	157
+s	.ncurc.json	157
+s	.ncurc.yml	157
+s	.wakatime-project	1225
+s	001	1251
+s	123dx	0
+s	3dm	0
+s	3ds	0
+s	3fr	843
+s	3mf	0
+s	4th	777
+s	60	1107
+s	7z	1251
+s	8svx	41
+s	a	888
+s	a51	37
+s	aa	41
+s	aac	41
+s	aax	41
+s	abap	1
+s	abc	2
+s	ac	0
+s	ac3	41
+s	accdb	151
+s	accde	151
+s	acds	1
+s	act	986
+s	ad	36
+s	ada	4
+s	adb	4
+s	adoc	36
+s	adp	151
+s	ads	4
+s	aea	37
+s	afphoto	843
+s	agc	37
+s	ags	37
+s	ahk	46
+s	ai	5
+s	aif	41
+s	aiff	41
+s	ait	5
+s	alac	41
+s	ali	4
+s	alloy	804
+s	ami	843
+s	amr	41
+s	amx	990
+s	ape	41
+s	apfs	1251
+s	apib	28
+s	apiblueprint	28
+s	apk	18
+s	applescript	30
+s	apx	843
+s	argus	37
+s	ari	843
+s	arj	1251
+s	arw	843
+s	as	3
+s	asc	868
+s	asciidoc	36
+s	ascx	1244
+s	asddls	1
+s	ase	843
+s	aseprite	843
+s	asm	37
+s	asp	834
+s	aspx	834
+s	ass	1133
+s	ast	1082
+s	astore	1082
+s	astro	38
+s	atom	1244
+s	au3	47
+s	aux	1162
+s	avi	1214
+s	avif	843
+s	awk	126
+s	axaml	1244
+s	axml	1244
+s	azcli	48
+s	azure-pipelines-main.yaml	49
+s	azure-pipelines-main.yml	49
+s	azure-pipelines.yaml	49
+s	azure-pipelines.yml	49
+s	b	75
+s	bak	151
+s	bal	51
+s	balx	51
+s	bas	1217
+s	bash	126
+s	bash_aliases	126
+s	bash_login	126
+s	bash_logout	126
+s	bash_profile	126
+s	bashrc	126
+s	bat	126
+s	bay	843
+s	bazel	58
+s	bbl	64
+s	bbx	59
+s	bcf	64
+s	bdb	151
+s	bean	60
+s	beancount	60
+s	bench.cjs	61
+s	bench.cts	63
+s	bench.js	61
+s	bench.jsx	62
+s	bench.mjs	61
+s	bench.mts	63
+s	bench.ts	63
+s	bench.tsx	62
+s	bf	75
+s	bib	64
+s	bicep	66
+s	bin	826
+s	binsource	37
+s	blade.php	877
+s	blend	70
+s	blend1	70
+s	blend2	70
+s	blg	64
+s	blink	71
+s	bmap	776
+s	bmp	843
+s	bpg	843
+s	bpmn	1244
+s	br	1251
+s	braw	843
+s	brk	843
+s	brotli	1251
+s	bru	78
+s	bst	65
+s	bubble	160
+s	bz2	1251
+s	bzip2	1251
+s	bzl	58
+s	c	84
+s	c++	134
+s	c++m	134
+s	c3	85
+s	cab	1251
+s	cabal	86
+s	caf	41
+s	cairo	89
+s	cake	90
+s	cap	843
+s	capnp	92
+s	catpart	0
+s	catproduct	0
+s	cbl	111
+s	cbx	93
+s	cc	134
+s	ccm	134
+s	cda	41
+s	cdc	88
+s	cdr	41
+s	cds	94
+s	cer	95
+s	cert	95
+s	cfc	119
+s	cff	1245
+s	cfg	1097
+s	cfm	119
+s	cfml	119
+s	cginc	1098
+s	ch	12
+s	cjs	852
+s	cjs.map	853
+s	cjs.snap	1159
+s	cl	894
+s	class	851
+s	clip	843
+s	clj	107
+s	cljc	107
+s	cljs	107
+s	cljx	107
+s	clo	1162
+s	clojure	107
+s	cls	1162
+s	cm	1110
+s	cmake	109
+s	cmd	126
+s	cmj	80
+s	cmx	971
+s	cnf	1097
+s	coafile	110
+s	coarc	110
+s	cob	111
+s	coco	112
+s	code-profile	1221
+s	code-search	1090
+s	code-snippets	1221
+s	code-workplace	1221
+s	code-workspace	1221
+s	coffee	118
+s	command	121
+s	comp	1098
+s	comp.glsl	1098
+s	comp.hlsl	1098
+s	component.js	20
+s	component.ts	20
+s	compose.yaml	164
+s	compose.yml	164
+s	compute	1098
+s	compute.glsl	1098
+s	compute.hlsl	1098
+s	computeshader	1098
+s	conf	1097
+s	config	1097
+s	containerfile	164
+s	containerignore	164
+s	controller.js	131
+s	controller.ts	131
+s	copilotmd	908
+s	cp	134
+s	cpio	1251
+s	cpn	120
+s	cpp	134
+s	cppm	134
+s	cpt	843
+s	cpy	1029
+s	cr	137
+s	cr2	843
+s	cr3	843
+s	crt	95
+s	crw	843
+s	crx	100
+s	cs	139
+s	csh	126
+s	csharp	139
+s	cshrc	126
+s	cshtml	1040
+s	csl	1244
+s	cson	118
+s	csproj	1217
+s	csproj.user	1244
+s	css	140
+s	css.cjs	1201
+s	css.js	1201
+s	css.jsx	1201
+s	css.map	141
+s	css.mjs	1201
+s	css.ts	1201
+s	css.tsx	1201
+s	csv	1148
+s	csx	139
+s	ctp	997
+s	cts	1187
+s	cts.snap	1161
+s	ctx	129
+s	cu	143
+s	cue	144
+s	cuh	143
+s	cur	843
+s	cxx	134
+s	cxxm	134
+s	cy.js	1159
+s	cy.jsx	1160
+s	cy.ts	1161
+s	cy.tsx	1160
+s	d	148
+s	d.cts	1188
+s	d.ets	1188
+s	d.mts	1188
+s	d.ts	1188
+s	dae	0
+s	dart	149
+s	dat	826
+s	data	843
+s	db	151
+s	db3	151
+s	dbf	151
+s	dblite	151
+s	dblite3	151
+s	dcr	843
+s	dcs	843
+s	dds	843
+s	deb	1251
+s	debugsymbols	151
+s	def	168
+s	dex	18
+s	dfxp	1133
+s	dhall	158
+s	dhallb	158
+s	diff	159
+s	dio	169
+s	directive.js	21
+s	directive.ts	21
+s	directory	1097
+s	dita	1244
+s	ditamap	1244
+s	djt	162
+s	dlc	1097
+s	dll	163
+s	dmg	161
+s	dmn	1244
+s	dng	843
+s	do	1154
+s	doc	1239
+s	docker-compose.yaml	164
+s	docker-compose.yml	164
+s	dockerfile	164
+s	dockerignore	164
+s	docx	1239
+s	dot	168
+s	drawio	169
+s	drf	843
+s	drone.yml	171
+s	dsc	153
+s	dsql	151
+s	dss	41
+s	dtd	1244
+s	dtml	1244
+s	dtx	173
+s	duc	174
+s	dwg	0
+s	dxf	0
+s	e2e-spec.cjs	1159
+s	e2e-spec.cts	1161
+s	e2e-spec.js	1159
+s	e2e-spec.mjs	1159
+s	e2e-spec.mts	1161
+s	e2e-spec.ts	1161
+s	ebuild	126
+s	ec3	41
+s	eclass	126
+s	ecr	137
+s	edb	181
+s	edge	176
+s	edn	107
+s	eex	179
+s	efs	41
+s	egg	1030
+s	eip	843
+s	ejs	178
+s	elm	180
+s	eml	181
+s	emlx	181
+s	enc	41
+s	ent	1244
+s	env	1181
+s	eot	776
+s	eps	843
+s	epub	183
+s	erb	1076
+s	erf	843
+s	erl	184
+s	es6	852
+s	esd	1251
+s	esx	852
+s	ex	179
+s	excalidraw	187
+s	excalidraw.json	187
+s	excalidraw.png	187
+s	excalidraw.svg	187
+s	exe	188
+s	exp	126
+s	exr	843
+s	exrc	1215
+s	exs	179
+s	eyaml	1245
+s	eyml	1245
+s	f	778
+s	f03	778
+s	f08	778
+s	f3d	0
+s	f77	778
+s	f90	778
+s	f95	778
+s	far	1251
+s	fast	894
+s	fat	1251
+s	fbx	0
+s	fdb	151
+s	feather	151
+s	feature	142
+s	features	142
+s	fen	97
+s	fff	843
+s	fhtml	1205
+s	fig	193
+s	filter.js	24
+s	fish	126
+s	flac	41
+s	flp	41
+s	flv	1214
+s	fnt	776
+s	font	776
+s	fonts	776
+s	fpx	843
+s	frag	1098
+s	frag.glsl	1098
+s	fragment.glsl	1098
+s	fragmentshader	1098
+s	freezed.dart	150
+s	frm	151
+s	frt	777
+s	fs	781
+s	fs.glsl	1098
+s	fsi	781
+s	fsproj	781
+s	fsscript	781
+s	fsx	781
+s	fth	777
+s	ftl	780
+s	fun	1110
+s	fx	1098
+s	fxh	1098
+s	fxml	1244
+s	fxp	779
+s	g.dart	150
+s	g4	27
+s	garden.yaml	784
+s	garden.yml	784
+s	gbr	843
+s	gd	800
+s	gdb	151
+s	gdextension	801
+s	gdnlib	801
+s	gdns	801
+s	gdshader	801
+s	gdshaderinc	801
+s	gemini	788
+s	gemspec	1076
+s	geojson	859
+s	geom	1098
+s	geom.glsl	1098
+s	geom.hlsl	1098
+s	geometry.glsl	1098
+s	geometry.hlsl	1098
+s	geometryshader	1098
+s	gif	843
+s	gifv	1214
+s	gitlab-ci.yml	793
+s	glb	0
+s	gleam	795
+s	glsl	1098
+s	gltf	0
+s	gmi	788
+s	gml	783
+s	gnu	796
+s	go	797
+s	godot	801
+s	gp	41
+s	gpg	868
+s	gpl	986
+s	gpr	843
+s	gql	807
+s	gr	805
+s	gradle	803
+s	graphcool	806
+s	graphql	807
+s	grm	1110
+s	groovy	809
+s	gs	31
+s	gs.glsl	1098
+s	gsm	41
+s	guard.js	22
+s	guard.ts	22
+s	gvimrc	1215
+s	gvy	809
+s	gyp	1029
+s	gypi	1029
+s	gz	1251
+s	gzip	1251
+s	h	812
+s	h++	833
+s	h.in	134
+s	haml	815
+s	handlebars	816
+s	har	859
+s	hbs	816
+s	hcl	822
+s	hdd	161
+s	heex	179
+s	heic	843
+s	heif	843
+s	hex	826
+s	hfs	1251
+s	hh	833
+s	hip	827
+s	hjs	816
+s	hjson	829
+s	hlsl	1098
+s	hlsli	1098
+s	horusec-config.json	830
+s	hp	833
+s	hpp	833
+s	hpp.in	134
+s	hs	820
+s	htm	834
+s	html	834
+s	html.bubble	160
+s	html_vm	834
+s	http	835
+s	huff	836
+s	hurl	838
+s	hx	821
+s	hxx	833
+s	i	84
+s	iam	0
+s	ibc	841
+s	ibd	151
+s	iced	118
+s	icns	843
+s	ico	843
+s	ics	181
+s	idr	841
+s	ige	0
+s	iges	0
+s	igs	0
+s	ii	134
+s	iiq	843
+s	ilk	163
+s	imba	844
+s	img	843
+s	iml	1244
+s	inc	37
+s	ini	1097
+s	inky.php	877
+s	inl	833
+s	ino	35
+s	ins	165
+s	instruction.md	846
+s	instructions.md	846
+s	interceptor.js	23
+s	interceptor.ts	23
+s	ipa	30
+s	ipp	134
+s	ipt	0
+s	ipy	1029
+s	ipynb	864
+s	isml	1244
+s	iso	161
+s	it	41
+s	iuml	1192
+s	ixx	134
+s	j2	856
+s	jade	1025
+s	jar	849
+s	jav	850
+s	java	850
+s	jb2	843
+s	jbig2	843
+s	jenkins	854
+s	jenkinsfile	854
+s	jfif	843
+s	jinja	856
+s	jinja-html	856
+s	jinja2	856
+s	jl	863
+s	jmx	1244
+s	jng	843
+s	jpeg	843
+s	jpg	843
+s	jrxml	1244
+s	js	852
+s	js.map	853
+s	js.snap	1159
+s	jsconfig.json	858
+s	jshtm	834
+s	json	859
+s	json5	859
+s	jsonc	859
+s	jsonl	859
+s	jsonld	859
+s	jsp	850
+s	jst	168
+s	jsx	1043
+s	jsx.snap	1160
+s	jt	0
+s	jxl	843
+s	jxr	843
+s	k	867
+s	k25	843
+s	kdbx	151
+s	kdc	843
+s	key	868
+s	kl	871
+s	kql	875
+s	kra	843
+s	ksh	126
+s	kt	873
+s	kts	873
+s	ktx	843
+s	ktx2	843
+s	kv	870
+s	lang	840
+s	latex	1162
+s	launch	1244
+s	lbx	882
+s	ldf	151
+s	lean	883
+s	leex	179
+s	less	886
+s	lex	1110
+s	lha	1251
+s	lhs	820
+s	lib	888
+s	liquid	893
+s	lisp	894
+s	litcoffee	908
+s	liz	1251
+s	lock	896
+s	log	897
+s	lol	898
+s	lottie	899
+s	lrc	903
+s	ls	895
+s	lsp	894
+s	ltx	1162
+s	lua	900
+s	luau	901
+s	lucee	119
+s	ly	891
+s	lz	1251
+s	lz4	1251
+s	lz5	1251
+s	lzh	1251
+s	lzma	1251
+s	lzma2	1251
+s	m	969
+s	m2	904
+s	m2v	1214
+s	m3u	41
+s	m3u8	41
+s	m4a	41
+s	m4b	41
+s	m4p	41
+s	m4r	41
+s	m4v	1214
+s	mak	1097
+s	manifest	1244
+s	markdn	908
+s	markdoc	906
+s	markdoc.md	906
+s	markdown	908
+s	marko	910
+s	mbox	181
+s	mca	921
+s	mcaddon	921
+s	mcfunction	921
+s	mcgame	921
+s	mclevel	921
+s	mcmeta	921
+s	mcpack	921
+s	mcproject	921
+s	mcr	921
+s	mcstructure	921
+s	mctemplate	921
+s	mcworld	921
+s	md	908
+s	mdb	151
+s	mdc	843
+s	mde	151
+s	mdf	151
+s	mdoc	906
+s	mdown	908
+s	mdp	843
+s	mdtext	908
+s	mdtxt	908
+s	mdwn	908
+s	mdx	915
+s	mef	843
+s	menu	1244
+s	merlin	917
+s	mermaid	918
+s	mesh	0
+s	mi	84
+s	mid	41
+s	mii	134
+s	mine	921
+s	mint	923
+s	mist.js	924
+s	mist.jsx	924
+s	mist.ts	924
+s	mist.tsx	924
+s	mitigus	37
+s	mjml	925
+s	mjs	852
+s	mjs.map	853
+s	mjs.snap	1159
+s	mk	905
+s	mka	41
+s	mkd	908
+s	mkdn	908
+s	mkv	1214
+s	ml	971
+s	mlb	1110
+s	mli	971
+s	mlton	1110
+s	mm	970
+s	mmd	918
+s	mmf	41
+s	mo	840
+s	mod	41
+s	module.js	19
+s	module.ts	19
+s	mojo	928
+s	moon	930
+s	mos	843
+s	mov	1214
+s	mp2	1214
+s	mp3	41
+s	mp4	1214
+s	mpc	41
+s	mpe	1214
+s	mpeg	1214
+s	mpg	1214
+s	mpv	1214
+s	mqo	0
+s	mrf	776
+s	mrpack	931
+s	mrw	843
+s	ms	37
+s	mscz	41
+s	msg	181
+s	msi	188
+s	mtm	41
+s	mts	1187
+s	mts.snap	1161
+s	mui	41
+s	mus	921
+s	mustache	816
+s	musx	41
+s	mxl	41
+s	mxml	932
+s	myd	151
+s	myi	151
+s	nasm	37
+s	nb	911
+s	ndf	151
+s	ndjson	859
+s	ndst.json	935
+s	ndst.yaml	935
+s	ndst.yml	935
+s	nef	843
+s	nf	809
+s	ng-template	19
+s	nginx	952
+s	nginxconf	952
+s	nginxconfig	952
+s	nim	959
+s	nimble	959
+s	nix	960
+s	njk	966
+s	npmrc	1097
+s	nrw	843
+s	nsa	41
+s	ntf	776
+s	ntfs	1251
+s	nu	126
+s	nunjucks	966
+s	nupkg	965
+s	nuspec	965
+s	o	0
+s	obj	0
+s	obm	843
+s	odb	151
+s	odin	972
+s	odp	1015
+s	ods	1148
+s	odt	1239
+s	odttf	776
+s	oft	181
+s	ogg	1214
+s	ogv	1214
+s	olm	181
+s	onnx	973
+s	opam	975
+s	openapi.json	976
+s	openapi.yaml	976
+s	openapi.yml	976
+s	opml	1244
+s	option	1097
+s	opus	41
+s	ora	843
+s	orc	151
+s	orf	843
+s	ost	181
+s	otf	776
+s	otne	982
+s	owl	1244
+s	p	1021
+s	p7s	181
+s	pac	852
+s	pal	986
+s	parquet	151
+s	pas	989
+s	passwd	868
+s	pbm	843
+s	pcss	1013
+s	pdb	151
+s	pde	1020
+s	pdf	993
+s	pdm.lock	994
+s	pdm.toml	994
+s	pdn	843
+s	pef	843
+s	pem	868
+s	pgf	843
+s	pgm	843
+s	pgn	97
+s	pgsql	151
+s	php	997
+s	php.bubble	160
+s	php4	997
+s	php5	997
+s	phtml	997
+s	pic	843
+s	pine	1003
+s	pipe.js	24
+s	pipe.ts	24
+s	pipeline	1004
+s	pixel.hlsl	1098
+s	pkb	151
+s	pkf	41
+s	pkl	1005
+s	pks	151
+s	pl	1021
+s	plantuml	1192
+s	plist	1244
+s	plpgsql	151
+s	ply	0
+s	pm	996
+s	pmd	0
+s	pmx	0
+s	png	843
+s	pnm	843
+s	pnml	120
+s	po	840
+s	pod	996
+s	podspec	1076
+s	postgres	151
+s	pot	840
+s	potm	1015
+s	potx	1015
+s	pp	1026
+s	ppa	1015
+s	ppam	1015
+s	ppm	843
+s	pps	1015
+s	ppsm	1015
+s	ppsx	1015
+s	ppt	1015
+s	pptm	1015
+s	pptx	1015
+s	prefs	1097
+s	prg	779
+s	prisma	1019
+s	pro	1021
+s	profile	126
+s	proj	1244
+s	project	1244
+s	prompt.md	1022
+s	prompts.md	1022
+s	prop	1097
+s	properties	1097
+s	props	1097
+s	proto	1023
+s	prt	0
+s	prw	11
+s	prx	11
+s	ps1	1016
+s	ps1xml	1016
+s	psb	7
+s	psc1	1016
+s	psd	7
+s	psd1	1016
+s	psdt	7
+s	psgi	996
+s	psh	1098
+s	psm1	1016
+s	psql	151
+s	psrc	1016
+s	pssc	1016
+s	pst	181
+s	psv	1148
+s	pt	1031
+s	pth	1031
+s	ptm	13
+s	ptx	843
+s	pu	1192
+s	pub	868
+s	publishsettings	1244
+s	pubxml	1244
+s	pubxml.user	1244
+s	pug	1025
+s	puml	1192
+s	pure	1028
+s	purs	1028
+s	pwf	1031
+s	pwn	990
+s	px.hlsl	1098
+s	pxn	843
+s	py	1029
+s	pyc	1030
+s	pyi	1029
+s	pyt	1029
+s	pyw	1029
+s	qcow	161
+s	qcow2	161
+s	qcp	41
+s	qed	161
+s	qmd	1033
+s	qs	1032
+s	qt	1214
+s	quokka.js	1035
+s	quokka.jsx	1035
+s	quokka.ts	1035
+s	quokka.tsx	1035
+s	r	1037
+s	r3d	843
+s	ra	41
+s	raf	843
+s	rahit	1098
+s	rahit.glsl	1098
+s	rake	1076
+s	raku	996
+s	raml	1039
+s	rar	1251
+s	raw	843
+s	razor	1040
+s	rb	1076
+s	rbi	1076
+s	rbs	1076
+s	rbx	1076
+s	rbxl	1063
+s	rbxlx	1063
+s	rbxm	1063
+s	rbxmk.lua	1041
+s	rbxmk.luau	1041
+s	rbxmx	1063
+s	rc	1042
+s	rcall	1098
+s	rcall.glsl	1098
+s	rchit	1098
+s	rchit.glsl	1098
+s	rdf	1244
+s	re	1046
+s	reb	843
+s	red	1047
+s	reg	1052
+s	rego	974
+s	rei	1046
+s	rej	159
+s	repo	1097
+s	res	1058
+s	resi	1059
+s	resolver.js	25
+s	resolver.ts	25
+s	rest	835
+s	restql	1060
+s	resx	1244
+s	rf64	41
+s	rgen	1098
+s	rgen.glsl	1098
+s	rhistory	1037
+s	rhtml	834
+s	rint	1098
+s	rint.glsl	1098
+s	riot	1061
+s	rip	41
+s	rjs	1076
+s	rkt	1038
+s	rm	1214
+s	rmd	1037
+s	rmiss	1098
+s	rmiss.glsl	1098
+s	rmvb	1214
+s	rng	1244
+s	robot	1064
+s	ron	1078
+s	ronn	908
+s	route.js	1071
+s	route.jsx	1071
+s	route.ts	1071
+s	route.tsx	1071
+s	routes.js	1071
+s	routes.jsx	1071
+s	routes.ts	1071
+s	routes.tsx	1071
+s	routing.js	1071
+s	routing.jsx	1071
+s	routing.ts	1071
+s	routing.tsx	1071
+s	rpm	1251
+s	rpmsg	181
+s	rprofile	1037
+s	rpy	1029
+s	rql	1060
+s	rs	1078
+s	rss	1244
+s	rst	908
+s	rt	1037
+s	rtf	1239
+s	ru	1076
+s	ruleset	1217
+s	rw2	843
+s	rwl	843
+s	rwz	843
+s	s	37
+s	sab	0
+s	sai	843
+s	san	1081
+s	sas	1082
+s	sas7bdat	1082
+s	sashdat	1082
+s	sass	1083
+s	sast	1082
+s	sat	0
+s	sbt	1084
+s	sbv	1133
+s	sc	1085
+s	scala	1085
+s	schema.json	860
+s	scm	1086
+s	scss	1083
+s	sdf	151
+s	sdt	41
+s	secret	868
+s	service.js	26
+s	service.ts	26
+s	sesx	41
+s	settings	1097
+s	sf2	41
+s	sh	126
+s	sha256	868
+s	sha256sum	868
+s	sha256sums	868
+s	shader	1098
+s	shasum	868
+s	shproj	1244
+s	shtml	834
+s	sig	1110
+s	sigstore.json	1209
+s	sketch	1104
+s	skill.md	1105
+s	skills.md	1105
+s	skp	0
+s	slang	1098
+s	sldasm	0
+s	slddrw	0
+s	sldprt	0
+s	slim	1106
+s	slint	1107
+s	sln	1217
+s	sln.dotsettings	1097
+s	sln.dotsettings.user	1097
+s	slnf	1217
+s	slnx	1217
+s	sls	1080
+s	slx	1102
+s	smali	18
+s	smb	0
+s	smk	1111
+s	sml	1110
+s	smt	0
+s	snakemake	1111
+s	so	163
+s	sol	1116
+s	spec-d.ts	1161
+s	spec-d.tsx	1160
+s	spec.cjs	1159
+s	spec.cts	1161
+s	spec.js	1159
+s	spec.jsx	1160
+s	spec.mjs	1159
+s	spec.mts	1161
+s	spec.ts	1161
+s	spec.tsx	1160
+s	spv	1098
+s	spwn	1118
+s	sql	151
+s	sqlite	151
+s	sqlite3	151
+s	squashfs	1251
+s	sr2	843
+s	srf	843
+s	srt	1133
+s	srw	843
+s	ss	1086
+s	ssa	1133
+s	sss	1013
+s	st.css	1128
+s	stan	1120
+s	stap	41
+s	ste	0
+s	steadybit.yaml	1121
+s	steadybit.yml	1121
+s	step	0
+s	stl	0
+s	stories.js	1125
+s	stories.jsx	1125
+s	stories.mdx	1125
+s	stories.svelte	1125
+s	stories.ts	1125
+s	stories.tsx	1125
+s	stories.vue	1125
+s	story.js	1125
+s	story.jsx	1125
+s	story.mdx	1125
+s	story.ts	1125
+s	story.tsx	1125
+s	storyboard	1244
+s	stp	0
+s	sty	1127
+s	styl	1131
+s	sub	1133
+s	sublime-project	1132
+s	sublime-workspace	1132
+s	sui	776
+s	suit	776
+s	suo	1217
+s	sv	1210
+s	svelte	1135
+s	svelte.js	1136
+s	svelte.ts	1137
+s	svg	1138
+s	svh	1210
+s	svx	914
+s	sw	1142
+s	swagger.json	1141
+s	swagger.yaml	1141
+s	swagger.yml	1141
+s	swc	9
+s	swcrc	1143
+s	swf	196
+s	swift	1144
+s	swiftdeps	1144
+s	swiftdoc	1144
+s	swiftmodule	1144
+s	swiftsourceinfo	1144
+s	swm	1251
+s	sy	1103
+s	synctex	1162
+s	synctex.gz	1162
+s	t	996
+s	tag	1061
+s	tape	1150
+s	tar	1251
+s	targets	1244
+s	taskfile.yaml	1151
+s	taskfile.yml	1151
+s	tauri	1152
+s	taz	1251
+s	tbz	1251
+s	tbz2	1251
+s	tcc	833
+s	tcl	1154
+s	tcsh	126
+s	tcshrc	126
+s	templ	1156
+s	terraformignore	1158
+s	tesc	1098
+s	tesc.glsl	1098
+s	tese	1098
+s	tese.glsl	1098
+s	tess.hlsl	1098
+s	tessellation.hlsl	1098
+s	test-d.ts	1161
+s	test-d.tsx	1160
+s	test.cjs	1159
+s	test.cts	1161
+s	test.js	1159
+s	test.jsx	1160
+s	test.mjs	1159
+s	test.mts	1161
+s	test.ts	1161
+s	test.tsx	1160
+s	tex	1162
+s	tf	1158
+s	tf.json	1158
+s	tfbackend	1158
+s	tfstate	1158
+s	tfvars	1158
+s	tg	41
+s	tga	843
+s	tgz	1251
+s	tif	843
+s	tiff	843
+s	tikz	1162
+s	tl	1155
+s	tld	1244
+s	tldr	1165
+s	tlpp	14
+s	tlz	1251
+s	tmlanguage	1244
+s	tmx	1244
+s	tnef	181
+s	tobi	1167
+s	toc	1169
+s	todo	1170
+s	tofu	980
+s	toml	1171
+s	tool-versions	1097
+s	toon	1173
+s	tpl	1109
+s	tpp	134
+s	tpz	1251
+s	tree	1175
+s	tres	801
+s	ts	1187
+s	ts.glsl	1098
+s	ts.map	859
+s	ts.snap	1161
+s	tsbuildinfo	859
+s	tscn	801
+s	tsconfig.json	1177
+s	tsv	1148
+s	tsx	1044
+s	tsx.snap	1160
+s	ttc	776
+s	ttf	776
+s	ttml	1133
+s	tw	1185
+s	twee	1185
+s	twig	1184
+s	txt	167
+s	txx	134
+s	txz	1251
+s	typ	1189
+s	tz	1251
+s	tzst	1251
+s	tzstd	1251
+s	ua	1190
+s	unity	1194
+s	unitypackage	1194
+s	url	1197
+s	usd	0
+s	usdz	0
+s	use	1110
+s	v	1220
+s	vac	0
+s	vagrantfile	1199
+s	vala	1200
+s	vb	1217
+s	vba	1217
+s	vbhtml	1040
+s	vbox	1216
+s	vbox-prev	1216
+s	vbproj	1244
+s	vbproj.user	1244
+s	vbs	1217
+s	vcl	1202
+s	vcxitems	1217
+s	vcxitems.filters	1217
+s	vcxproj	1217
+s	vcxproj.filters	1217
+s	vdi	1216
+s	vdp	0
+s	ved	1203
+s	veda	1203
+s	vedic	1203
+s	verse	1211
+s	vert	1098
+s	vert.glsl	1098
+s	vertex.glsl	1098
+s	vertexshader	1098
+s	vfl	1213
+s	vhd	1210
+s	vhdl	1210
+s	vhdx	1210
+s	vim	1215
+s	viminfo	1215
+s	vimrc	1215
+s	vm	1205
+s	vmdk	161
+s	vob	1214
+s	voc	41
+s	volt	834
+s	vox	0
+s	vqf	41
+s	vs.glsl	1098
+s	vscodeignore	1221
+s	vsh	1098
+s	vsix	1221
+s	vsixmanifest	1221
+s	vtl	1205
+s	vtt	1133
+s	vue	1222
+s	wasm	1232
+s	wat	1232
+s	wav	41
+s	weba	41
+s	webm	1214
+s	webmanifest	859
+s	webp	843
+s	wfp	41
+s	wgsl	1098
+s	whl	1030
+s	wim	1251
+s	windi	1237
+s	winget	1245
+s	wire	0
+s	wixproj	1217
+s	wl	1238
+s	wls	1238
+s	wma	41
+s	wmv	1214
+s	woff	776
+s	woff2	776
+s	workbook	908
+s	wpl	41
+s	wproj	41
+s	wpy	1235
+s	wrap	919
+s	wrl	0
+s	wsd	1192
+s	wsdl	1244
+s	wv	41
+s	wxi	1244
+s	wxl	1244
+s	wxs	1244
+s	x3f	843
+s	x_b	0
+s	x_t	0
+s	xaml	1242
+s	xar	1251
+s	xbl	1244
+s	xcf	843
+s	xcplayground	1144
+s	xht	834
+s	xhtml	834
+s	xib	1244
+s	xlf	840
+s	xliff	1244
+s	xls	1148
+s	xlsm	1148
+s	xlsx	1148
+s	xml	1244
+s	xml.dist	1244
+s	xml.dist.sample	1244
+s	xmp	1244
+s	xoml	1244
+s	xpdl	1244
+s	xprofile	126
+s	xquery	1244
+s	xsd	1244
+s	xsession	126
+s	xsessionrc	126
+s	xsh	126
+s	xsl	1244
+s	xslt	1244
+s	xul	1244
+s	xz	1251
+s	yaml	1245
+s	yaml-tmlanguage	1245
+s	yaml-tmpreferences	1245
+s	yaml-tmtheme	1245
+s	yaml.dist	1245
+s	yang	1246
+s	yash_profile	126
+s	yashrc	126
+s	yml	1245
+s	yml.dist	1245
+s	yuv	1214
+s	yy	783
+s	yyp	783
+s	yyz	783
+s	z	1251
+s	zeabur	1248
+s	zig	1250
+s	zip	1251
+s	zlogin	126
+s	zlogout	126
+s	zon	1250
+s	zprofile	126
+s	zsh	126
+s	zsh-theme	126
+s	zshenv	126
+s	zshrc	126
+s	zst	1251
+s	zstd	1251
+s	ц	1180
+s	🔥	928
+n	._sc_	801
+n	.adonisrc.json	10
+n	.aiexclude	789
+n	.angular-cli.json	19
+n	.appveyor.yml	32
+n	.astylerc	40
+n	.autorc	44
+n	.babel-plugin-macrosrc	50
+n	.babel-plugin-macrosrc.cjs	50
+n	.babel-plugin-macrosrc.cts	50
+n	.babel-plugin-macrosrc.js	50
+n	.babel-plugin-macrosrc.json	50
+n	.babel-plugin-macrosrc.json5	50
+n	.babel-plugin-macrosrc.jsonc	50
+n	.babel-plugin-macrosrc.mjs	50
+n	.babel-plugin-macrosrc.mts	50
+n	.babel-plugin-macrosrc.toml	50
+n	.babel-plugin-macrosrc.ts	50
+n	.babel-plugin-macrosrc.yaml	50
+n	.babel-plugin-macrosrc.yml	50
+n	.babelrc	50
+n	.babelrc.cjs	50
+n	.babelrc.cts	50
+n	.babelrc.js	50
+n	.babelrc.json	50
+n	.babelrc.json5	50
+n	.babelrc.jsonc	50
+n	.babelrc.mjs	50
+n	.babelrc.mts	50
+n	.babelrc.toml	50
+n	.babelrc.ts	50
+n	.babelrc.yaml	50
+n	.babelrc.yml	50
+n	.bazelignore	58
+n	.bazelrc	58
+n	.bazelversion	58
+n	.biome.json	67
+n	.biome.jsonc	67
+n	.bithoundrc	69
+n	.blitz.config.compiled.js	73
+n	.bowerrc	74
+n	.browserslistrc	76
+n	.buckconfig	79
+n	.buildignore	1097
+n	.bun-version	82
+n	.cfignore	108
+n	.clang-format	1097
+n	.clang-format-ignore	1097
+n	.clang-tidy	1097
+n	.clangd	104
+n	.clinerules	106
+n	.codeclimate.yml	113
+n	.codecov.yaml	115
+n	.codecov.yml	115
+n	.coderabbit.yaml	117
+n	.coderabbit.yml	117
+n	.commitlint.yaml	123
+n	.commitlint.yml	123
+n	.commitlintrc	123
+n	.commitlintrc.cjs	123
+n	.commitlintrc.cts	123
+n	.commitlintrc.js	123
+n	.commitlintrc.json	123
+n	.commitlintrc.json5	123
+n	.commitlintrc.jsonc	123
+n	.commitlintrc.mjs	123
+n	.commitlintrc.mts	123
+n	.commitlintrc.toml	123
+n	.commitlintrc.ts	123
+n	.commitlintrc.yaml	123
+n	.commitlintrc.yml	123
+n	.conf	1097
+n	.config/babel-plugin-macrosrc	50
+n	.config/babel-plugin-macrosrc.cjs	50
+n	.config/babel-plugin-macrosrc.cts	50
+n	.config/babel-plugin-macrosrc.js	50
+n	.config/babel-plugin-macrosrc.json	50
+n	.config/babel-plugin-macrosrc.json5	50
+n	.config/babel-plugin-macrosrc.jsonc	50
+n	.config/babel-plugin-macrosrc.mjs	50
+n	.config/babel-plugin-macrosrc.mts	50
+n	.config/babel-plugin-macrosrc.toml	50
+n	.config/babel-plugin-macrosrc.ts	50
+n	.config/babel-plugin-macrosrc.yaml	50
+n	.config/babel-plugin-macrosrc.yml	50
+n	.config/babelrc	50
+n	.config/babelrc.cjs	50
+n	.config/babelrc.cts	50
+n	.config/babelrc.js	50
+n	.config/babelrc.json	50
+n	.config/babelrc.json5	50
+n	.config/babelrc.jsonc	50
+n	.config/babelrc.mjs	50
+n	.config/babelrc.mts	50
+n	.config/babelrc.toml	50
+n	.config/babelrc.ts	50
+n	.config/babelrc.yaml	50
+n	.config/babelrc.yml	50
+n	.config/commitlintrc	123
+n	.config/commitlintrc.cjs	123
+n	.config/commitlintrc.cts	123
+n	.config/commitlintrc.js	123
+n	.config/commitlintrc.json	123
+n	.config/commitlintrc.json5	123
+n	.config/commitlintrc.jsonc	123
+n	.config/commitlintrc.mjs	123
+n	.config/commitlintrc.mts	123
+n	.config/commitlintrc.toml	123
+n	.config/commitlintrc.ts	123
+n	.config/commitlintrc.yaml	123
+n	.config/commitlintrc.yml	123
+n	.config/cracorc	135
+n	.config/cracorc.cjs	135
+n	.config/cracorc.cts	135
+n	.config/cracorc.js	135
+n	.config/cracorc.json	135
+n	.config/cracorc.json5	135
+n	.config/cracorc.jsonc	135
+n	.config/cracorc.mjs	135
+n	.config/cracorc.mts	135
+n	.config/cracorc.toml	135
+n	.config/cracorc.ts	135
+n	.config/cracorc.yaml	135
+n	.config/cracorc.yml	135
+n	.config/eslintrc	186
+n	.config/eslintrc.cjs	186
+n	.config/eslintrc.cts	186
+n	.config/eslintrc.js	186
+n	.config/eslintrc.json	186
+n	.config/eslintrc.json5	186
+n	.config/eslintrc.jsonc	186
+n	.config/eslintrc.mjs	186
+n	.config/eslintrc.mts	186
+n	.config/eslintrc.toml	186
+n	.config/eslintrc.ts	186
+n	.config/eslintrc.yaml	186
+n	.config/eslintrc.yml	186
+n	.config/graphqlrc	807
+n	.config/graphqlrc.cjs	807
+n	.config/graphqlrc.cts	807
+n	.config/graphqlrc.js	807
+n	.config/graphqlrc.json	807
+n	.config/graphqlrc.json5	807
+n	.config/graphqlrc.jsonc	807
+n	.config/graphqlrc.mjs	807
+n	.config/graphqlrc.mts	807
+n	.config/graphqlrc.toml	807
+n	.config/graphqlrc.ts	807
+n	.config/graphqlrc.yaml	807
+n	.config/graphqlrc.yml	807
+n	.config/huskyrc	839
+n	.config/huskyrc.cjs	839
+n	.config/huskyrc.cts	839
+n	.config/huskyrc.js	839
+n	.config/huskyrc.json	839
+n	.config/huskyrc.json5	839
+n	.config/huskyrc.jsonc	839
+n	.config/huskyrc.mjs	839
+n	.config/huskyrc.mts	839
+n	.config/huskyrc.toml	839
+n	.config/huskyrc.ts	839
+n	.config/huskyrc.yaml	839
+n	.config/huskyrc.yml	839
+n	.config/postcssrc	1013
+n	.config/postcssrc.cjs	1013
+n	.config/postcssrc.cts	1013
+n	.config/postcssrc.js	1013
+n	.config/postcssrc.json	1013
+n	.config/postcssrc.json5	1013
+n	.config/postcssrc.jsonc	1013
+n	.config/postcssrc.mjs	1013
+n	.config/postcssrc.mts	1013
+n	.config/postcssrc.toml	1013
+n	.config/postcssrc.ts	1013
+n	.config/postcssrc.yaml	1013
+n	.config/postcssrc.yml	1013
+n	.config/posthtmlrc	1014
+n	.config/posthtmlrc.cjs	1014
+n	.config/posthtmlrc.cts	1014
+n	.config/posthtmlrc.js	1014
+n	.config/posthtmlrc.json	1014
+n	.config/posthtmlrc.json5	1014
+n	.config/posthtmlrc.jsonc	1014
+n	.config/posthtmlrc.mjs	1014
+n	.config/posthtmlrc.mts	1014
+n	.config/posthtmlrc.toml	1014
+n	.config/posthtmlrc.ts	1014
+n	.config/posthtmlrc.yaml	1014
+n	.config/posthtmlrc.yml	1014
+n	.config/prettierrc	1018
+n	.config/prettierrc.cjs	1018
+n	.config/prettierrc.cts	1018
+n	.config/prettierrc.js	1018
+n	.config/prettierrc.json	1018
+n	.config/prettierrc.json5	1018
+n	.config/prettierrc.jsonc	1018
+n	.config/prettierrc.mjs	1018
+n	.config/prettierrc.mts	1018
+n	.config/prettierrc.toml	1018
+n	.config/prettierrc.ts	1018
+n	.config/prettierrc.yaml	1018
+n	.config/prettierrc.yml	1018
+n	.config/puppeteerrc	1027
+n	.config/puppeteerrc.cjs	1027
+n	.config/puppeteerrc.cts	1027
+n	.config/puppeteerrc.js	1027
+n	.config/puppeteerrc.json	1027
+n	.config/puppeteerrc.json5	1027
+n	.config/puppeteerrc.jsonc	1027
+n	.config/puppeteerrc.mjs	1027
+n	.config/puppeteerrc.mts	1027
+n	.config/puppeteerrc.toml	1027
+n	.config/puppeteerrc.ts	1027
+n	.config/puppeteerrc.yaml	1027
+n	.config/puppeteerrc.yml	1027
+n	.config/releaserc	1091
+n	.config/releaserc.cjs	1091
+n	.config/releaserc.cts	1091
+n	.config/releaserc.js	1091
+n	.config/releaserc.json	1091
+n	.config/releaserc.json5	1091
+n	.config/releaserc.jsonc	1091
+n	.config/releaserc.mjs	1091
+n	.config/releaserc.mts	1091
+n	.config/releaserc.toml	1091
+n	.config/releaserc.ts	1091
+n	.config/releaserc.yaml	1091
+n	.config/releaserc.yml	1091
+n	.config/stylelintrc	1129
+n	.config/stylelintrc.cjs	1129
+n	.config/stylelintrc.cts	1129
+n	.config/stylelintrc.js	1129
+n	.config/stylelintrc.json	1129
+n	.config/stylelintrc.json5	1129
+n	.config/stylelintrc.jsonc	1129
+n	.config/stylelintrc.mjs	1129
+n	.config/stylelintrc.mts	1129
+n	.config/stylelintrc.toml	1129
+n	.config/stylelintrc.ts	1129
+n	.config/stylelintrc.yaml	1129
+n	.config/stylelintrc.yml	1129
+n	.config/svgrrc	1140
+n	.config/svgrrc.cjs	1140
+n	.config/svgrrc.cts	1140
+n	.config/svgrrc.js	1140
+n	.config/svgrrc.json	1140
+n	.config/svgrrc.json5	1140
+n	.config/svgrrc.jsonc	1140
+n	.config/svgrrc.mjs	1140
+n	.config/svgrrc.mts	1140
+n	.config/svgrrc.toml	1140
+n	.config/svgrrc.ts	1140
+n	.config/svgrrc.yaml	1140
+n	.config/svgrrc.yml	1140
+n	.config/syncpackrc	1145
+n	.config/syncpackrc.cjs	1145
+n	.config/syncpackrc.cts	1145
+n	.config/syncpackrc.js	1145
+n	.config/syncpackrc.json	1145
+n	.config/syncpackrc.json5	1145
+n	.config/syncpackrc.jsonc	1145
+n	.config/syncpackrc.mjs	1145
+n	.config/syncpackrc.mts	1145
+n	.config/syncpackrc.toml	1145
+n	.config/syncpackrc.ts	1145
+n	.config/syncpackrc.yaml	1145
+n	.config/syncpackrc.yml	1145
+n	.copilotignore	132
+n	.coverage	1030
+n	.coveragerc	1030
+n	.cracorc	135
+n	.cracorc.cjs	135
+n	.cracorc.cts	135
+n	.cracorc.js	135
+n	.cracorc.json	135
+n	.cracorc.json5	135
+n	.cracorc.jsonc	135
+n	.cracorc.mjs	135
+n	.cracorc.mts	135
+n	.cracorc.toml	135
+n	.cracorc.ts	135
+n	.cracorc.yaml	135
+n	.cracorc.yml	135
+n	.cursor	145
+n	.cursor.json	145
+n	.cursorignore	145
+n	.cursorindexingignore	145
+n	.cursorrc	145
+n	.cursorrules	145
+n	.cz.json	122
+n	.cz.toml	122
+n	.cz.yaml	122
+n	.cz.yml	122
+n	.czrc	122
+n	.deepsource.toml	152
+n	.dev.vars	1181
+n	.devcontainer/devcontainer-lock.json	127
+n	.devcontainer/devcontainer.json	127
+n	.drone.yml	171
+n	.easignore	189
+n	.ecrc	177
+n	.editorconfig	177
+n	.editorconfig-checker.json	177
+n	.ember-cli	182
+n	.ember-cli.js	182
+n	.env.alpha	1181
+n	.env.defaults	1181
+n	.env.dev	1181
+n	.env.dev.local	1181
+n	.env.development	1181
+n	.env.development.local	1181
+n	.env.dist	1181
+n	.env.e2e	1181
+n	.env.example	1181
+n	.env.local	1181
+n	.env.preprod	1181
+n	.env.preview	1181
+n	.env.prod	1181
+n	.env.prod.example	1181
+n	.env.prod.local	1181
+n	.env.production	1181
+n	.env.production.example	1181
+n	.env.production.local	1181
+n	.env.qa	1181
+n	.env.qa.local	1181
+n	.env.sample	1181
+n	.env.schema	1181
+n	.env.sentry-build-plugin	1094
+n	.env.stage	1181
+n	.env.staging	1181
+n	.env.staging.local	1181
+n	.env.stg	1181
+n	.env.stg.local	1181
+n	.env.template	1181
+n	.env.test	1181
+n	.env.test.local	1181
+n	.env.testing	1181
+n	.env.uat	1181
+n	.envrc	126
+n	.esformatter	859
+n	.eslintcache	186
+n	.eslintignore	186
+n	.eslintrc	186
+n	.eslintrc-jsdoc.js	186
+n	.eslintrc-md.js	186
+n	.eslintrc.base.json	186
+n	.eslintrc.cjs	186
+n	.eslintrc.cts	186
+n	.eslintrc.js	186
+n	.eslintrc.json	186
+n	.eslintrc.json5	186
+n	.eslintrc.jsonc	186
+n	.eslintrc.mjs	186
+n	.eslintrc.mts	186
+n	.eslintrc.toml	186
+n	.eslintrc.ts	186
+n	.eslintrc.yaml	186
+n	.eslintrc.yml	186
+n	.esmrc	961
+n	.firebaserc	195
+n	.flowconfig	197
+n	.gardenignore	784
+n	.gcloudignore	786
+n	.gdignore	801
+n	.github/funding.yml	792
+n	.github/labeler.yaml	876
+n	.github/labeler.yml	876
+n	.gitpod.yml	794
+n	.graphqlconfig	807
+n	.graphqlrc	807
+n	.graphqlrc.cjs	807
+n	.graphqlrc.cts	807
+n	.graphqlrc.js	807
+n	.graphqlrc.json	807
+n	.graphqlrc.json5	807
+n	.graphqlrc.jsonc	807
+n	.graphqlrc.mjs	807
+n	.graphqlrc.mts	807
+n	.graphqlrc.toml	807
+n	.graphqlrc.ts	807
+n	.graphqlrc.yaml	807
+n	.graphqlrc.yml	807
+n	.hadolint.yaml	814
+n	.hadolint.yml	814
+n	.happo.cjs	817
+n	.happo.js	817
+n	.happo.mjs	817
+n	.helmignore	824
+n	.hg	916
+n	.hgflow	916
+n	.hgignore	916
+n	.hgrc	916
+n	.hgtags	916
+n	.hhconfig	813
+n	.hintrc	1233
+n	.histoire.cjs	828
+n	.histoire.cts	828
+n	.histoire.js	828
+n	.histoire.mjs	828
+n	.histoire.mts	828
+n	.histoire.ts	828
+n	.htaccess	1244
+n	.htpasswd	868
+n	.hushlogin	126
+n	.huskyrc	839
+n	.huskyrc.cjs	839
+n	.huskyrc.cts	839
+n	.huskyrc.js	839
+n	.huskyrc.json	839
+n	.huskyrc.json5	839
+n	.huskyrc.jsonc	839
+n	.huskyrc.mjs	839
+n	.huskyrc.mts	839
+n	.huskyrc.toml	839
+n	.huskyrc.ts	839
+n	.huskyrc.yaml	839
+n	.huskyrc.yml	839
+n	.io-config.json	847
+n	.istanbul.yml	848
+n	.jestrc	855
+n	.jestrc.js	855
+n	.jestrc.json	855
+n	.jsbeautifyrc	859
+n	.jscsrc	859
+n	.jshintignore	1097
+n	.jshintrc	859
+n	.justfile	865
+n	.k8s.yaml	874
+n	.k8s.yml	874
+n	.kl	871
+n	.knip.json	872
+n	.knip.jsonc	872
+n	.latexmkrc	881
+n	.lefthook-local.json	884
+n	.lefthook-local.toml	884
+n	.lefthook-local.yaml	884
+n	.lefthook-local.yml	884
+n	.lefthook.json	884
+n	.lefthook.toml	884
+n	.lefthook.yaml	884
+n	.lefthook.yml	884
+n	.lefthookrc	884
+n	.liaraignore	887
+n	.lighthouserc.cjs	890
+n	.lighthouserc.js	890
+n	.lighthouserc.json	890
+n	.lighthouserc.yaml	890
+n	.lighthouserc.yml	890
+n	.lintstagedrc	892
+n	.lintstagedrc.cjs	892
+n	.lintstagedrc.js	892
+n	.lintstagedrc.json	892
+n	.lintstagedrc.mjs	892
+n	.lintstagedrc.yaml	892
+n	.lintstagedrc.yml	892
+n	.luacheckrc	900
+n	.luaurc	901
+n	.mailmap	181
+n	.markdownlint-cli2.cjs	909
+n	.markdownlint-cli2.jsonc	909
+n	.markdownlint-cli2.mjs	909
+n	.markdownlint-cli2.yaml	909
+n	.markdownlint.json	909
+n	.markdownlint.jsonc	909
+n	.markdownlint.yaml	909
+n	.markdownlint.yml	909
+n	.markdownlintignore	909
+n	.mcattributes	921
+n	.mcdefinitions	921
+n	.mcignore	921
+n	.mincloudrc	842
+n	.mjmlconfig	925
+n	.mocharc.cjs	926
+n	.mocharc.js	926
+n	.mocharc.json	926
+n	.mocharc.jsonc	926
+n	.mocharc.yaml	926
+n	.mocharc.yml	926
+n	.modernizrrc	927
+n	.modernizrrc.js	927
+n	.modernizrrc.json	927
+n	.mrconfig	1097
+n	.nano-staged.cjs	933
+n	.nano-staged.js	933
+n	.nano-staged.json	933
+n	.nano-staged.mjs	933
+n	.nanostagedrc	933
+n	.nest-cli.json	936
+n	.nestconfig.json	936
+n	.node-version	961
+n	.nowignore	1206
+n	.npmignore	964
+n	.npmrc	964
+n	.nuspec	965
+n	.nuxtignore	967
+n	.nuxtrc	967
+n	.nvmrc	961
+n	.nxignore	968
+n	.nycrc	848
+n	.nycrc.json	848
+n	.nycrc.yaml	848
+n	.nycrc.yml	848
+n	.oxfmtrc.json	983
+n	.oxfmtrc.jsonc	983
+n	.oxlintrc.json	983
+n	.oxlintrc.jsonc	983
+n	.packshiprc	985
+n	.packshiprc.js	985
+n	.packshiprc.json	985
+n	.packshiprc.ts	985
+n	.parcelrc	988
+n	.pdm-python	994
+n	.percy.yml	995
+n	.php-cs-fixer.dist.php	998
+n	.php-cs-fixer.php	998
+n	.php_cs	998
+n	.php_cs.dist	998
+n	.php_cs.dist.php	998
+n	.php_cs.php	998
+n	.phpunit-watcher.yml	1002
+n	.phpunit.result.cache	1002
+n	.pnpmfile.cjs	1010
+n	.postcssrc	1013
+n	.postcssrc.cjs	1013
+n	.postcssrc.cts	1013
+n	.postcssrc.js	1013
+n	.postcssrc.json	1013
+n	.postcssrc.json5	1013
+n	.postcssrc.jsonc	1013
+n	.postcssrc.mjs	1013
+n	.postcssrc.mts	1013
+n	.postcssrc.toml	1013
+n	.postcssrc.ts	1013
+n	.postcssrc.yaml	1013
+n	.postcssrc.yml	1013
+n	.posthtmlrc	1014
+n	.posthtmlrc.cjs	1014
+n	.posthtmlrc.cts	1014
+n	.posthtmlrc.js	1014
+n	.posthtmlrc.json	1014
+n	.posthtmlrc.json5	1014
+n	.posthtmlrc.jsonc	1014
+n	.posthtmlrc.mjs	1014
+n	.posthtmlrc.mts	1014
+n	.posthtmlrc.toml	1014
+n	.posthtmlrc.ts	1014
+n	.posthtmlrc.yaml	1014
+n	.posthtmlrc.yml	1014
+n	.pre-commit-config.yaml	1017
+n	.pre-commit-hooks.yaml	1017
+n	.prettierignore	1018
+n	.prettierrc	1018
+n	.prettierrc.cjs	1018
+n	.prettierrc.cts	1018
+n	.prettierrc.js	1018
+n	.prettierrc.json	1018
+n	.prettierrc.json5	1018
+n	.prettierrc.jsonc	1018
+n	.prettierrc.mjs	1018
+n	.prettierrc.mts	1018
+n	.prettierrc.toml	1018
+n	.prettierrc.ts	1018
+n	.prettierrc.yaml	1018
+n	.prettierrc.yml	1018
+n	.pubignore	149
+n	.pug-lintrc	1025
+n	.pug-lintrc.js	1025
+n	.pug-lintrc.json	1025
+n	.puppeteerrc	1027
+n	.puppeteerrc.cjs	1027
+n	.puppeteerrc.cts	1027
+n	.puppeteerrc.js	1027
+n	.puppeteerrc.json	1027
+n	.puppeteerrc.json5	1027
+n	.puppeteerrc.jsonc	1027
+n	.puppeteerrc.mjs	1027
+n	.puppeteerrc.mts	1027
+n	.puppeteerrc.toml	1027
+n	.puppeteerrc.ts	1027
+n	.puppeteerrc.yaml	1027
+n	.puppeteerrc.yml	1027
+n	.pylintrc	1030
+n	.python-version	1030
+n	.qa-mincloudrc	842
+n	.release-it.cjs	1066
+n	.release-it.js	1066
+n	.release-it.json	1066
+n	.release-it.toml	1066
+n	.release-it.ts	1066
+n	.release-it.yaml	1066
+n	.release-it.yml	1066
+n	.release-plz.toml	1066
+n	.releaserc	1091
+n	.releaserc.cjs	1091
+n	.releaserc.cts	1091
+n	.releaserc.js	1091
+n	.releaserc.json	1091
+n	.releaserc.json5	1091
+n	.releaserc.jsonc	1091
+n	.releaserc.mjs	1091
+n	.releaserc.mts	1091
+n	.releaserc.toml	1091
+n	.releaserc.ts	1091
+n	.releaserc.yaml	1091
+n	.releaserc.yml	1091
+n	.remarkignore	1053
+n	.remarkrc	1053
+n	.remarkrc.cjs	1053
+n	.remarkrc.js	1053
+n	.remarkrc.json	1053
+n	.remarkrc.mjs	1053
+n	.remarkrc.yaml	1053
+n	.remarkrc.yml	1053
+n	.renovaterc	1056
+n	.renovaterc.json	1056
+n	.replit	1057
+n	.rhistory	1037
+n	.rspec	1072
+n	.rubocop-todo.yml	1074
+n	.rubocop.yml	1074
+n	.rubocop_todo.yml	1074
+n	.ruby-version	1076
+n	.ruff.toml	1077
+n	.scrapy	1030
+n	.secrets	868
+n	.semgrepignore	1093
+n	.sentryclirc	1094
+n	.sequelizerc	1095
+n	.shellcheckrc	1099
+n	.slugignore	1108
+n	.snyk	1115
+n	.sonarcloud.properties	1117
+n	.stackblitzrc	1119
+n	.steadybit.yaml	1121
+n	.steadybit.yml	1121
+n	.stryker.conf.cjs	1126
+n	.stryker.conf.js	1126
+n	.stryker.conf.json	1126
+n	.stryker.conf.mjs	1126
+n	.stryker.config.cjs	1126
+n	.stryker.config.js	1126
+n	.stryker.config.json	1126
+n	.stryker.config.mjs	1126
+n	.stylelintcache	1129
+n	.stylelintignore	1129
+n	.stylelintrc	1129
+n	.stylelintrc.cjs	1129
+n	.stylelintrc.cts	1129
+n	.stylelintrc.js	1129
+n	.stylelintrc.json	1129
+n	.stylelintrc.json5	1129
+n	.stylelintrc.jsonc	1129
+n	.stylelintrc.mjs	1129
+n	.stylelintrc.mts	1129
+n	.stylelintrc.toml	1129
+n	.stylelintrc.ts	1129
+n	.stylelintrc.yaml	1129
+n	.stylelintrc.yml	1129
+n	.svgrrc	1140
+n	.svgrrc.cjs	1140
+n	.svgrrc.cts	1140
+n	.svgrrc.js	1140
+n	.svgrrc.json	1140
+n	.svgrrc.json5	1140
+n	.svgrrc.jsonc	1140
+n	.svgrrc.mjs	1140
+n	.svgrrc.mts	1140
+n	.svgrrc.toml	1140
+n	.svgrrc.ts	1140
+n	.svgrrc.yaml	1140
+n	.svgrrc.yml	1140
+n	.swift-format	1144
+n	.swift-version	1144
+n	.swiftformat	1144
+n	.syncpackrc	1145
+n	.syncpackrc.cjs	1145
+n	.syncpackrc.cts	1145
+n	.syncpackrc.js	1145
+n	.syncpackrc.json	1145
+n	.syncpackrc.json5	1145
+n	.syncpackrc.jsonc	1145
+n	.syncpackrc.mjs	1145
+n	.syncpackrc.mts	1145
+n	.syncpackrc.toml	1145
+n	.syncpackrc.ts	1145
+n	.syncpackrc.yaml	1145
+n	.syncpackrc.yml	1145
+n	.taskrc.yaml	1151
+n	.taskrc.yml	1151
+n	.taurignore	1152
+n	.tazerc	1153
+n	.tazerc.json	1153
+n	.textlintignore	1163
+n	.textlintrc	1163
+n	.textlintrc.cjs	1163
+n	.textlintrc.js	1163
+n	.textlintrc.json	1163
+n	.textlintrc.yaml	1163
+n	.textlintrc.yml	1163
+n	.tobimake	1168
+n	.travis.yml	1174
+n	.umirc.cjs	1191
+n	.umirc.cts	1191
+n	.umirc.js	1191
+n	.umirc.mjs	1191
+n	.umirc.mts	1191
+n	.umirc.ts	1191
+n	.uv.toml	1198
+n	.vars	1181
+n	.vercelignore	1206
+n	.vfl	1213
+n	.vsconfig	1217
+n	.vuerc	1223
+n	.wakatime-project	1225
+n	.watchmanconfig	1231
+n	.whitesource	859
+n	.xcode-version	1144
+n	.yardopts	1097
+n	.yarn-integrity	1247
+n	.yarnclean	1247
+n	.yarnrc	1247
+n	.yarnrc.yaml	1247
+n	.yarnrc.yml	1247
+n	_sc_	801
+n	ace	10
+n	agents.md	15
+n	amplify.yml	17
+n	androidmanifest.xml	18
+n	angular-cli.json	19
+n	angular.json	19
+n	apkbuild	126
+n	apollo.config.js	29
+n	appfile	191
+n	appraisals	1076
+n	appveyor.yml	32
+n	appwrite.js	33
+n	appwrite.json	33
+n	appwrite.ts	33
+n	architecture	34
+n	architecture.md	34
+n	architecture.rst	34
+n	architecture.txt	34
+n	artisan	877
+n	astro.config.cjs	39
+n	astro.config.cts	39
+n	astro.config.js	39
+n	astro.config.mjs	39
+n	astro.config.mts	39
+n	astro.config.ts	39
+n	aurelia.json	42
+n	authors	43
+n	authors.md	43
+n	authors.rst	43
+n	authors.txt	43
+n	auto-config.js	44
+n	auto-config.json	44
+n	auto-config.ts	44
+n	auto-config.yaml	44
+n	auto-config.yml	44
+n	auto.config.js	44
+n	auto.config.ts	44
+n	azure-pipelines-main.yaml	49
+n	azure-pipelines-main.yml	49
+n	azure-pipelines.yaml	49
+n	azure-pipelines.yml	49
+n	babel-plugin-macros.config.cjs	50
+n	babel-plugin-macros.config.cts	50
+n	babel-plugin-macros.config.js	50
+n	babel-plugin-macros.config.json	50
+n	babel-plugin-macros.config.json5	50
+n	babel-plugin-macros.config.jsonc	50
+n	babel-plugin-macros.config.mjs	50
+n	babel-plugin-macros.config.mts	50
+n	babel-plugin-macros.config.toml	50
+n	babel-plugin-macros.config.ts	50
+n	babel-plugin-macros.config.yaml	50
+n	babel-plugin-macros.config.yml	50
+n	babel-transform.js	50
+n	babel.config.cjs	50
+n	babel.config.cts	50
+n	babel.config.js	50
+n	babel.config.json	50
+n	babel.config.json5	50
+n	babel.config.jsonc	50
+n	babel.config.mjs	50
+n	babel.config.mts	50
+n	babel.config.toml	50
+n	babel.config.ts	50
+n	babel.config.yaml	50
+n	babel.config.yml	50
+n	bashly-settings.yaml	54
+n	bashly-settings.yml	54
+n	bashrc_apple_terminal	126
+n	berksfile	1076
+n	berksfile.lock	1076
+n	biome.json	67
+n	biome.jsonc	67
+n	bitbucket-pipelines.yaml	68
+n	bitbucket-pipelines.yml	68
+n	blitz.config.js	73
+n	blitz.config.ts	73
+n	bower.json	74
+n	brewfile	1076
+n	browserslist	76
+n	buildkite.yaml	81
+n	buildkite.yml	81
+n	bun.lock	82
+n	bun.lockb	82
+n	bunfig.toml	82
+n	cabal.project	86
+n	cabal.project.freeze	86
+n	cabal.project.local	86
+n	caddyfile	87
+n	capacitor.config.json	91
+n	capacitor.config.ts	91
+n	capfile	1076
+n	cdp.pid	859
+n	celerybeat-schedule	1030
+n	celerybeat.pid	1030
+n	changelog	96
+n	changelog.md	96
+n	changelog.rst	96
+n	changelog.txt	96
+n	changes	96
+n	changes.md	96
+n	changes.rst	96
+n	changes.txt	96
+n	cheffile	1076
+n	chromatic.config.json	99
+n	circle.yml	101
+n	citation.cff	103
+n	claude.local.md	105
+n	claude.md	105
+n	cmakecache.txt	109
+n	cmakelists.txt	109
+n	cmakepresets.json	109
+n	cname	835
+n	code_of_conduct	125
+n	code_of_conduct.md	125
+n	code_of_conduct.txt	125
+n	codecov.yaml	115
+n	codecov.yml	115
+n	codeowners	116
+n	commit-msg	126
+n	commitlint.config.cjs	123
+n	commitlint.config.cts	123
+n	commitlint.config.js	123
+n	commitlint.config.json	123
+n	commitlint.config.json5	123
+n	commitlint.config.jsonc	123
+n	commitlint.config.mjs	123
+n	commitlint.config.mts	123
+n	commitlint.config.toml	123
+n	commitlint.config.ts	123
+n	commitlint.config.yaml	123
+n	commitlint.config.yml	123
+n	compile_flags.txt	1097
+n	compose.alpha.yaml	164
+n	compose.alpha.yml	164
+n	compose.beta.yaml	164
+n	compose.beta.yml	164
+n	compose.ci.yaml	164
+n	compose.ci.yml	164
+n	compose.dev.yaml	164
+n	compose.dev.yml	164
+n	compose.development.yaml	164
+n	compose.development.yml	164
+n	compose.local.yaml	164
+n	compose.local.yml	164
+n	compose.override.yaml	164
+n	compose.override.yml	164
+n	compose.prod.yaml	164
+n	compose.prod.yml	164
+n	compose.production.yaml	164
+n	compose.production.yml	164
+n	compose.stage.yaml	164
+n	compose.stage.yml	164
+n	compose.staging.yaml	164
+n	compose.staging.yml	164
+n	compose.test.yaml	164
+n	compose.test.yml	164
+n	compose.testing.yaml	164
+n	compose.testing.yml	164
+n	compose.web.yaml	164
+n	compose.web.yml	164
+n	compose.worker.yaml	164
+n	compose.worker.yml	164
+n	compose.yaml	164
+n	compose.yml	164
+n	composer.lock	859
+n	concourse.yml	124
+n	containerfile	164
+n	containerfile.alpha	164
+n	containerfile.beta	164
+n	containerfile.ci	164
+n	containerfile.dev	164
+n	containerfile.development	164
+n	containerfile.local	164
+n	containerfile.prod	164
+n	containerfile.production	164
+n	containerfile.stage	164
+n	containerfile.staging	164
+n	containerfile.test	164
+n	containerfile.testing	164
+n	containerfile.web	164
+n	containerfile.worker	164
+n	contentlayer.config.cjs	128
+n	contentlayer.config.cts	128
+n	contentlayer.config.js	128
+n	contentlayer.config.mjs	128
+n	contentlayer.config.mts	128
+n	contentlayer.config.ts	128
+n	contributing	130
+n	contributing.md	130
+n	contributing.rst	130
+n	contributing.txt	130
+n	contributors	43
+n	contributors.md	43
+n	contributors.rst	43
+n	contributors.txt	43
+n	copilot-instructions.md	132
+n	copying	889
+n	copying.md	889
+n	copying.rst	889
+n	copying.txt	889
+n	copyright	889
+n	copyright.md	889
+n	copyright.rst	889
+n	copyright.txt	889
+n	craco.config.cjs	135
+n	craco.config.cts	135
+n	craco.config.js	135
+n	craco.config.json	135
+n	craco.config.json5	135
+n	craco.config.jsonc	135
+n	craco.config.mjs	135
+n	craco.config.mts	135
+n	craco.config.toml	135
+n	craco.config.ts	135
+n	craco.config.yaml	135
+n	craco.config.yml	135
+n	credits	136
+n	credits.md	136
+n	credits.rst	136
+n	credits.txt	136
+n	cypress.config.cjs	147
+n	cypress.config.cts	147
+n	cypress.config.js	147
+n	cypress.config.mjs	147
+n	cypress.config.mts	147
+n	cypress.config.ts	147
+n	cypress.env.json	147
+n	cypress.json	147
+n	cz.json	122
+n	cz.toml	122
+n	cz.yaml	122
+n	cz.yml	122
+n	dangerfile	1076
+n	deliverfile	1076
+n	deno.json	154
+n	deno.jsonc	154
+n	deno.lock	154
+n	dependabot.yaml	156
+n	dependabot.yml	156
+n	docker-compose.alpha.yaml	164
+n	docker-compose.alpha.yml	164
+n	docker-compose.beta.yaml	164
+n	docker-compose.beta.yml	164
+n	docker-compose.ci.yaml	164
+n	docker-compose.ci.yml	164
+n	docker-compose.dev.yaml	164
+n	docker-compose.dev.yml	164
+n	docker-compose.development.yaml	164
+n	docker-compose.development.yml	164
+n	docker-compose.local.yaml	164
+n	docker-compose.local.yml	164
+n	docker-compose.override.yaml	164
+n	docker-compose.override.yml	164
+n	docker-compose.prod.yaml	164
+n	docker-compose.prod.yml	164
+n	docker-compose.production.yaml	164
+n	docker-compose.production.yml	164
+n	docker-compose.stage.yaml	164
+n	docker-compose.stage.yml	164
+n	docker-compose.staging.yaml	164
+n	docker-compose.staging.yml	164
+n	docker-compose.test.yaml	164
+n	docker-compose.test.yml	164
+n	docker-compose.testing.yaml	164
+n	docker-compose.testing.yml	164
+n	docker-compose.web.yaml	164
+n	docker-compose.web.yml	164
+n	docker-compose.worker.yaml	164
+n	docker-compose.worker.yml	164
+n	docker-compose.yaml	164
+n	docker-compose.yml	164
+n	dockerfile	164
+n	dockerfile.alpha	164
+n	dockerfile.beta	164
+n	dockerfile.ci	164
+n	dockerfile.dev	164
+n	dockerfile.development	164
+n	dockerfile.local	164
+n	dockerfile.prod	164
+n	dockerfile.production	164
+n	dockerfile.stage	164
+n	dockerfile.staging	164
+n	dockerfile.test	164
+n	dockerfile.testing	164
+n	dockerfile.web	164
+n	dockerfile.windows	164
+n	dockerfile.worker	164
+n	drizzle.config.dev.js	170
+n	drizzle.config.dev.json	170
+n	drizzle.config.dev.ts	170
+n	drizzle.config.js	170
+n	drizzle.config.json	170
+n	drizzle.config.prod.js	170
+n	drizzle.config.prod.json	170
+n	drizzle.config.prod.ts	170
+n	drizzle.config.ts	170
+n	duc.fbs	174
+n	dune	175
+n	dune-project	175
+n	dune-workspace	175
+n	dune-workspace.dev	175
+n	eas.json	189
+n	ecosystem.config.cjs	1009
+n	ecosystem.config.cts	1009
+n	ecosystem.config.js	1009
+n	ecosystem.config.mjs	1009
+n	ecosystem.config.mts	1009
+n	ecosystem.config.ts	1009
+n	ember-cli-builds.js	182
+n	esbuild.cjs	185
+n	esbuild.config.cjs	185
+n	esbuild.config.cts	185
+n	esbuild.config.js	185
+n	esbuild.config.mjs	185
+n	esbuild.config.mts	185
+n	esbuild.config.ts	185
+n	esbuild.cts	185
+n	esbuild.dev.cjs	185
+n	esbuild.dev.cts	185
+n	esbuild.dev.js	185
+n	esbuild.dev.mjs	185
+n	esbuild.dev.mts	185
+n	esbuild.dev.ts	185
+n	esbuild.js	185
+n	esbuild.mjs	185
+n	esbuild.mts	185
+n	esbuild.prod.cjs	185
+n	esbuild.prod.cts	185
+n	esbuild.prod.js	185
+n	esbuild.prod.mjs	185
+n	esbuild.prod.mts	185
+n	esbuild.prod.ts	185
+n	esbuild.stage.cjs	185
+n	esbuild.stage.cts	185
+n	esbuild.stage.js	185
+n	esbuild.stage.mjs	185
+n	esbuild.stage.mts	185
+n	esbuild.stage.ts	185
+n	esbuild.test.cjs	185
+n	esbuild.test.cts	185
+n	esbuild.test.js	185
+n	esbuild.test.mjs	185
+n	esbuild.test.mts	185
+n	esbuild.test.ts	185
+n	esbuild.ts	185
+n	eslint-options.js	186
+n	eslint.config.cjs	186
+n	eslint.config.cts	186
+n	eslint.config.js	186
+n	eslint.config.json	186
+n	eslint.config.json5	186
+n	eslint.config.jsonc	186
+n	eslint.config.mjs	186
+n	eslint.config.mts	186
+n	eslint.config.toml	186
+n	eslint.config.ts	186
+n	eslint.config.yaml	186
+n	eslint.config.yml	186
+n	excalidraw	187
+n	excalidraw.json	187
+n	excalidraw.png	187
+n	excalidraw.svg	187
+n	fabric.mod.json	922
+n	fastfile	191
+n	favicon.ico	192
+n	firebase.config.js	195
+n	firebase.json	195
+n	firestore.indexes.json	195
+n	firestore.rules	195
+n	fuse.js	782
+n	garden.yaml	784
+n	garden.yml	784
+n	gatsby-browser.js	785
+n	gatsby-browser.tsx	785
+n	gatsby-config.js	785
+n	gatsby-config.mjs	785
+n	gatsby-config.ts	785
+n	gatsby-node.js	785
+n	gatsby-node.mjs	785
+n	gatsby-node.ts	785
+n	gatsby-ssr.js	785
+n	gatsby-ssr.tsx	785
+n	gemfile	787
+n	gemini.md	789
+n	gleam.toml	795
+n	gnumakefile	905
+n	go.mod	798
+n	go.sum	798
+n	go.work	798
+n	go.work.sum	798
+n	google-services.json	802
+n	googleservice-info.plist	802
+n	gradle-wrapper.properties	803
+n	gradle.properties	803
+n	gradlew	803
+n	gradlew.bat	803
+n	graphql.config.cjs	807
+n	graphql.config.cts	807
+n	graphql.config.js	807
+n	graphql.config.json	807
+n	graphql.config.json5	807
+n	graphql.config.jsonc	807
+n	graphql.config.mjs	807
+n	graphql.config.mts	807
+n	graphql.config.toml	807
+n	graphql.config.ts	807
+n	graphql.config.yaml	807
+n	graphql.config.yml	807
+n	gridsome.config.js	808
+n	gridsome.server.js	808
+n	gruntfile.babel.coffee	810
+n	gruntfile.babel.js	810
+n	gruntfile.babel.ts	810
+n	gruntfile.cjs	810
+n	gruntfile.coffee	810
+n	gruntfile.cts	810
+n	gruntfile.js	810
+n	gruntfile.ts	810
+n	guardfile	1076
+n	gulpfile.babel.js	811
+n	gulpfile.cjs	811
+n	gulpfile.cts	811
+n	gulpfile.js	811
+n	gulpfile.mjs	811
+n	gulpfile.mts	811
+n	gulpfile.ts	811
+n	gymfile	1076
+n	hadolint.yaml	814
+n	hadolint.yml	814
+n	hardhat.config.js	818
+n	hardhat.config.ts	818
+n	harmonix.config.js	819
+n	harmonix.config.ts	819
+n	hgrc	916
+n	histoire.config.cjs	828
+n	histoire.config.cts	828
+n	histoire.config.js	828
+n	histoire.config.mjs	828
+n	histoire.config.mts	828
+n	histoire.config.ts	828
+n	hobofile	1076
+n	horusec-config.json	830
+n	hosts	831
+n	husky.config.cjs	839
+n	husky.config.cts	839
+n	husky.config.js	839
+n	husky.config.json	839
+n	husky.config.json5	839
+n	husky.config.jsonc	839
+n	husky.config.mjs	839
+n	husky.config.mts	839
+n	husky.config.toml	839
+n	husky.config.ts	839
+n	husky.config.yaml	839
+n	husky.config.yml	839
+n	install	845
+n	installation	845
+n	instruction.md	846
+n	instructions.md	846
+n	ionic.config.json	847
+n	jakefile	852
+n	jenkinsfile	854
+n	jest-e2e.config.cjs	855
+n	jest-e2e.config.cts	855
+n	jest-e2e.config.js	855
+n	jest-e2e.config.json	855
+n	jest-e2e.config.mjs	855
+n	jest-e2e.config.mts	855
+n	jest-e2e.config.ts	855
+n	jest-e2e.json	855
+n	jest-github-actions-reporter.js	855
+n	jest-preset.cjs	855
+n	jest-preset.js	855
+n	jest-preset.json	855
+n	jest-preset.mjs	855
+n	jest-unit.config.js	855
+n	jest.config.cjs	855
+n	jest.config.cts	855
+n	jest.config.js	855
+n	jest.config.json	855
+n	jest.config.mjs	855
+n	jest.config.mts	855
+n	jest.config.ts	855
+n	jest.e2e.config.cjs	855
+n	jest.e2e.config.cts	855
+n	jest.e2e.config.js	855
+n	jest.e2e.config.json	855
+n	jest.e2e.config.mjs	855
+n	jest.e2e.config.mts	855
+n	jest.e2e.config.ts	855
+n	jest.e2e.json	855
+n	jest.json	855
+n	jest.preset.cjs	855
+n	jest.preset.js	855
+n	jest.preset.json	855
+n	jest.preset.mjs	855
+n	jest.setup.js	855
+n	jest.setup.ts	855
+n	jest.teardown.js	855
+n	jsconfig.json	858
+n	jsr.json	861
+n	jsr.jsonc	861
+n	justfile	865
+n	jvm.config	913
+n	k8s.yaml	874
+n	k8s.yml	874
+n	karma-main.js	866
+n	karma-main.ts	866
+n	karma.conf.coffee	866
+n	karma.conf.js	866
+n	karma.conf.ts	866
+n	karma.config.js	866
+n	karma.config.ts	866
+n	kbuild	905
+n	kcl.mod	867
+n	kcl.yaml	867
+n	kcl.yml	867
+n	keystatic.config.js	869
+n	keystatic.config.jsx	869
+n	keystatic.config.ts	869
+n	keystatic.config.tsx	869
+n	knip.config.js	872
+n	knip.config.ts	872
+n	knip.js	872
+n	knip.json	872
+n	knip.jsonc	872
+n	knip.ts	872
+n	kubernetes.yaml	874
+n	kubernetes.yml	874
+n	latexmkrc	881
+n	lefthook-local.json	884
+n	lefthook-local.toml	884
+n	lefthook-local.yaml	884
+n	lefthook-local.yml	884
+n	lefthook.json	884
+n	lefthook.toml	884
+n	lefthook.yaml	884
+n	lefthook.yml	884
+n	lefthookrc	884
+n	lerna.json	885
+n	liara.json	887
+n	licence	889
+n	licence-agpl	889
+n	licence-apache	889
+n	licence-bsd	889
+n	licence-gpl	889
+n	licence-lgpl	889
+n	licence-mit	889
+n	licence.md	889
+n	licence.rst	889
+n	licence.txt	889
+n	license	889
+n	license-agpl	889
+n	license-apache	889
+n	license-bsd	889
+n	license-gpl	889
+n	license-lgpl	889
+n	license-mit	889
+n	license.md	889
+n	license.rst	889
+n	license.txt	889
+n	lighthouserc.cjs	890
+n	lighthouserc.js	890
+n	lighthouserc.json	890
+n	lighthouserc.yaml	890
+n	lighthouserc.yml	890
+n	lint-staged.config.cjs	892
+n	lint-staged.config.js	892
+n	lint-staged.config.mjs	892
+n	lint-staged.config.ts	892
+n	lynx.config.cjs	902
+n	lynx.config.cts	902
+n	lynx.config.js	902
+n	lynx.config.mjs	902
+n	lynx.config.mts	902
+n	lynx.config.ts	902
+n	makefile	905
+n	manifest.in	1030
+n	manifest.mf	1097
+n	markdoc.config.cjs	907
+n	markdoc.config.cts	907
+n	markdoc.config.js	907
+n	markdoc.config.mjs	907
+n	markdoc.config.mts	907
+n	markdoc.config.ts	907
+n	matchfile	1076
+n	maven.config	913
+n	mercurial.ini	916
+n	meson.build	919
+n	meson.options	919
+n	meson_options.txt	919
+n	metro.config.cjs	920
+n	metro.config.cts	920
+n	metro.config.js	920
+n	metro.config.json	920
+n	metro.config.mjs	920
+n	metro.config.mts	920
+n	metro.config.ts	920
+n	milestones.md	1062
+n	milestones.txt	1062
+n	mocha.opts	926
+n	moon.yml	929
+n	nano-staged.cjs	933
+n	nano-staged.js	933
+n	nano-staged.json	933
+n	nano-staged.mjs	933
+n	nest-cli.json	936
+n	nestconfig.json	936
+n	netlify.json	948
+n	netlify.toml	948
+n	netlify.yaml	948
+n	netlify.yml	948
+n	next.config.js	950
+n	next.config.mjs	950
+n	next.config.mts	950
+n	next.config.ts	950
+n	ng-package.json	19
+n	nginx.conf	952
+n	nodemon-debug.json	963
+n	nodemon.json	963
+n	now.json	1206
+n	nuget.config	965
+n	nuget.exe	965
+n	nuxt.config.js	967
+n	nuxt.config.ts	967
+n	nx.json	968
+n	nyc.config.cjs	848
+n	nyc.config.js	848
+n	openapi.json	976
+n	openapi.yaml	976
+n	openapi.yml	976
+n	opencode.json	978
+n	opencode.jsonc	978
+n	owners	116
+n	oxfmt.config.ts	983
+n	oxlint.config.ts	983
+n	package-lock.json	961
+n	package.json	961
+n	packship.config.js	985
+n	packship.config.json	985
+n	packship.config.mjs	985
+n	packship.config.mts	985
+n	packship.config.ts	985
+n	panda.config.cjs	987
+n	panda.config.cts	987
+n	panda.config.js	987
+n	panda.config.mjs	987
+n	panda.config.mts	987
+n	panda.config.ts	987
+n	payload.config.js	991
+n	payload.config.mjs	991
+n	payload.config.mts	991
+n	payload.config.ts	991
+n	pdm.lock	994
+n	pdm.toml	994
+n	phpstan.dist.neon	1001
+n	phpstan.neon	1001
+n	phpstan.neon.dist	1001
+n	phpunit-watcher.yml	1002
+n	phpunit-watcher.yml.dist	1002
+n	phpunit.xml	1002
+n	phpunit.xml.dist	1002
+n	pipfile	1030
+n	pkgbuild	126
+n	pklproject	1005
+n	pklproject.deps.json	1005
+n	plastic.branchexplorer	1006
+n	plastic.selector	1006
+n	plastic.wktree	1006
+n	plastic.workspace	1006
+n	plastic.workspaces	1006
+n	playwright-ct.config.cjs	1007
+n	playwright-ct.config.cts	1007
+n	playwright-ct.config.js	1007
+n	playwright-ct.config.mjs	1007
+n	playwright-ct.config.mts	1007
+n	playwright-ct.config.ts	1007
+n	playwright.config.base.cjs	1007
+n	playwright.config.base.cts	1007
+n	playwright.config.base.js	1007
+n	playwright.config.base.mjs	1007
+n	playwright.config.base.mts	1007
+n	playwright.config.base.ts	1007
+n	playwright.config.cjs	1007
+n	playwright.config.cts	1007
+n	playwright.config.js	1007
+n	playwright.config.mjs	1007
+n	playwright.config.mts	1007
+n	playwright.config.ts	1007
+n	plopfile.cjs	1008
+n	plopfile.js	1008
+n	plopfile.mjs	1008
+n	plopfile.ts	1008
+n	pnpm-lock.yaml	1010
+n	pnpm-workspace.yaml	1010
+n	podfile	1076
+n	poetry.lock	1012
+n	pom.xml	913
+n	post-merge	126
+n	postcss.config.cjs	1013
+n	postcss.config.cts	1013
+n	postcss.config.js	1013
+n	postcss.config.json	1013
+n	postcss.config.json5	1013
+n	postcss.config.jsonc	1013
+n	postcss.config.mjs	1013
+n	postcss.config.mts	1013
+n	postcss.config.toml	1013
+n	postcss.config.ts	1013
+n	postcss.config.yaml	1013
+n	postcss.config.yml	1013
+n	posthtml.config.cjs	1014
+n	posthtml.config.cts	1014
+n	posthtml.config.js	1014
+n	posthtml.config.json	1014
+n	posthtml.config.json5	1014
+n	posthtml.config.jsonc	1014
+n	posthtml.config.mjs	1014
+n	posthtml.config.mts	1014
+n	posthtml.config.toml	1014
+n	posthtml.config.ts	1014
+n	posthtml.config.yaml	1014
+n	posthtml.config.yml	1014
+n	pre-commit	126
+n	pre-push	126
+n	prettier.config.cjs	1018
+n	prettier.config.cts	1018
+n	prettier.config.js	1018
+n	prettier.config.json	1018
+n	prettier.config.json5	1018
+n	prettier.config.jsonc	1018
+n	prettier.config.mjs	1018
+n	prettier.config.mts	1018
+n	prettier.config.toml	1018
+n	prettier.config.ts	1018
+n	prettier.config.yaml	1018
+n	prettier.config.yml	1018
+n	prisma.config.cjs	1019
+n	prisma.config.cts	1019
+n	prisma.config.js	1019
+n	prisma.config.mjs	1019
+n	prisma.config.mts	1019
+n	prisma.config.ts	1019
+n	prisma.yml	1019
+n	procfile	825
+n	procfile.windows	825
+n	project.garden.yaml	784
+n	project.garden.yml	784
+n	project.graphcool	806
+n	protractor.conf.coffee	1024
+n	protractor.conf.js	1024
+n	protractor.conf.ts	1024
+n	protractor.config.js	1024
+n	protractor.config.ts	1024
+n	puppeteer.config.cjs	1027
+n	puppeteer.config.cts	1027
+n	puppeteer.config.js	1027
+n	puppeteer.config.json	1027
+n	puppeteer.config.json5	1027
+n	puppeteer.config.jsonc	1027
+n	puppeteer.config.mjs	1027
+n	puppeteer.config.mts	1027
+n	puppeteer.config.toml	1027
+n	puppeteer.config.ts	1027
+n	puppeteer.config.yaml	1027
+n	puppeteer.config.yml	1027
+n	puppetfile	1076
+n	py.typed	1030
+n	pylintrc	1030
+n	pyproject.toml	1030
+n	quasar.conf.js	1034
+n	quasar.conf.ts	1034
+n	quasar.config.cjs	1034
+n	quasar.config.js	1034
+n	quasar.config.ts	1034
+n	rakefile	1076
+n	rantfile	1076
+n	readme	1045
+n	readme.md	1045
+n	readme.rst	1045
+n	readme.txt	1045
+n	release-plz.toml	1066
+n	release.config.cjs	1091
+n	release.config.cts	1091
+n	release.config.js	1091
+n	release.config.json	1091
+n	release.config.json5	1091
+n	release.config.jsonc	1091
+n	release.config.mjs	1091
+n	release.config.mts	1091
+n	release.config.toml	1091
+n	release.config.ts	1091
+n	release.config.yaml	1091
+n	release.config.yml	1091
+n	release.toml	1066
+n	remix.config.js	1054
+n	remix.config.ts	1054
+n	renovate-config.json	1056
+n	renovate.json	1056
+n	renovate.json5	1056
+n	requirements.txt	1030
+n	roadmap.md	1062
+n	roadmap.txt	1062
+n	robots.txt	1065
+n	rolldown.config.cjs	1068
+n	rolldown.config.cts	1068
+n	rolldown.config.js	1068
+n	rolldown.config.mjs	1068
+n	rolldown.config.mts	1068
+n	rolldown.config.ts	1068
+n	rollup-config.js	1069
+n	rollup-config.mjs	1069
+n	rollup-config.ts	1069
+n	rollup.config.base.js	1069
+n	rollup.config.base.mjs	1069
+n	rollup.config.base.ts	1069
+n	rollup.config.common.js	1069
+n	rollup.config.common.mjs	1069
+n	rollup.config.common.ts	1069
+n	rollup.config.dev.js	1069
+n	rollup.config.dev.mjs	1069
+n	rollup.config.dev.ts	1069
+n	rollup.config.js	1069
+n	rollup.config.mjs	1069
+n	rollup.config.prod.js	1069
+n	rollup.config.prod.mjs	1069
+n	rollup.config.prod.ts	1069
+n	rollup.config.prod.vendor.js	1069
+n	rollup.config.prod.vendor.mjs	1069
+n	rollup.config.prod.vendor.ts	1069
+n	rollup.config.ts	1069
+n	rome.json	1070
+n	route.js	1071
+n	route.jsx	1071
+n	route.ts	1071
+n	route.tsx	1071
+n	router.js	1071
+n	router.jsx	1071
+n	router.ts	1071
+n	router.tsx	1071
+n	routes.js	1071
+n	routes.jsx	1071
+n	routes.ts	1071
+n	routes.tsx	1071
+n	rsbuild.config.cjs	1073
+n	rsbuild.config.cts	1073
+n	rsbuild.config.js	1073
+n	rsbuild.config.mjs	1073
+n	rsbuild.config.mts	1073
+n	rsbuild.config.ts	1073
+n	rslib.config.cjs	1073
+n	rslib.config.cts	1073
+n	rslib.config.js	1073
+n	rslib.config.mjs	1073
+n	rslib.config.mts	1073
+n	rslib.config.ts	1073
+n	rslint.config.cjs	1073
+n	rslint.config.cts	1073
+n	rslint.config.js	1073
+n	rslint.config.mjs	1073
+n	rslint.config.mts	1073
+n	rslint.config.ts	1073
+n	rslint.json	1073
+n	rslint.jsonc	1073
+n	rspack.config.cjs	1073
+n	rspack.config.cts	1073
+n	rspack.config.js	1073
+n	rspack.config.mjs	1073
+n	rspack.config.mts	1073
+n	rspack.config.ts	1073
+n	rspress.config.cjs	1073
+n	rspress.config.cts	1073
+n	rspress.config.js	1073
+n	rspress.config.mjs	1073
+n	rspress.config.mts	1073
+n	rspress.config.ts	1073
+n	rstack.config.cjs	1073
+n	rstack.config.cts	1073
+n	rstack.config.js	1073
+n	rstack.config.mjs	1073
+n	rstack.config.mts	1073
+n	rstack.config.ts	1073
+n	rstest.config.cjs	1073
+n	rstest.config.cts	1073
+n	rstest.config.js	1073
+n	rstest.config.mjs	1073
+n	rstest.config.mts	1073
+n	rstest.config.ts	1073
+n	ruff.toml	1077
+n	scanfile	1076
+n	sconscript	1087
+n	sconstruct	1087
+n	screwdriver.yaml	1089
+n	screwdriver.yml	1089
+n	scsub	1087
+n	security	896
+n	security.md	896
+n	security.txt	896
+n	semgrep.yml	1093
+n	sentry.client.config.cjs	1094
+n	sentry.client.config.cts	1094
+n	sentry.client.config.js	1094
+n	sentry.client.config.mjs	1094
+n	sentry.client.config.mts	1094
+n	sentry.client.config.ts	1094
+n	sentry.edge.config.cjs	1094
+n	sentry.edge.config.cts	1094
+n	sentry.edge.config.js	1094
+n	sentry.edge.config.mjs	1094
+n	sentry.edge.config.mts	1094
+n	sentry.edge.config.ts	1094
+n	sentry.server.config.cjs	1094
+n	sentry.server.config.cts	1094
+n	sentry.server.config.js	1094
+n	sentry.server.config.mjs	1094
+n	sentry.server.config.mts	1094
+n	sentry.server.config.ts	1094
+n	serverless.js	1096
+n	serverless.json	1096
+n	serverless.ts	1096
+n	serverless.yaml	1096
+n	serverless.yml	1096
+n	sha256sums	868
+n	shellcheckrc	1099
+n	skill.md	1105
+n	snakefile	1111
+n	snapcraft.yaml	1112
+n	snapcraft.yml	1112
+n	snapfile	1076
+n	snowpack.config.cjs	1113
+n	snowpack.config.cts	1113
+n	snowpack.config.js	1113
+n	snowpack.config.json	1113
+n	snowpack.config.mjs	1113
+n	snowpack.config.mts	1113
+n	snowpack.config.ts	1113
+n	snowpack.deps.json	1113
+n	sonar-project.properties	1117
+n	sonarcloud.yaml	1117
+n	sonarqube.analysis.xml	1117
+n	src/bashly-strings.yaml	56
+n	src/bashly-strings.yml	56
+n	src/bashly.yaml	52
+n	src/bashly.yml	52
+n	steadybit.yaml	1121
+n	steadybit.yml	1121
+n	stencil.config.js	1122
+n	stencil.config.ts	1122
+n	stitches.config.js	1123
+n	stitches.config.ts	1123
+n	stryker.conf.cjs	1126
+n	stryker.conf.js	1126
+n	stryker.conf.json	1126
+n	stryker.conf.mjs	1126
+n	stryker.config.cjs	1126
+n	stryker.config.js	1126
+n	stryker.config.json	1126
+n	stryker.config.mjs	1126
+n	stylelint.config.cjs	1129
+n	stylelint.config.cts	1129
+n	stylelint.config.js	1129
+n	stylelint.config.json	1129
+n	stylelint.config.json5	1129
+n	stylelint.config.jsonc	1129
+n	stylelint.config.mjs	1129
+n	stylelint.config.mts	1129
+n	stylelint.config.toml	1129
+n	stylelint.config.ts	1129
+n	stylelint.config.yaml	1129
+n	stylelint.config.yml	1129
+n	supabase.js	1134
+n	supabase.py	1134
+n	supabase.ts	1134
+n	svelte.config.cjs	1135
+n	svelte.config.cts	1135
+n	svelte.config.js	1135
+n	svelte.config.mjs	1135
+n	svelte.config.mts	1135
+n	svelte.config.ts	1135
+n	svgo.config.cjs	1139
+n	svgo.config.js	1139
+n	svgo.config.mjs	1139
+n	svgr.config.cjs	1140
+n	svgr.config.cts	1140
+n	svgr.config.js	1140
+n	svgr.config.json	1140
+n	svgr.config.json5	1140
+n	svgr.config.jsonc	1140
+n	svgr.config.mjs	1140
+n	svgr.config.mts	1140
+n	svgr.config.toml	1140
+n	svgr.config.ts	1140
+n	svgr.config.yaml	1140
+n	svgr.config.yml	1140
+n	swagger.json	1141
+n	swagger.yaml	1141
+n	swagger.yml	1141
+n	syncpack.config.cjs	1145
+n	syncpack.config.cts	1145
+n	syncpack.config.js	1145
+n	syncpack.config.json	1145
+n	syncpack.config.json5	1145
+n	syncpack.config.jsonc	1145
+n	syncpack.config.mjs	1145
+n	syncpack.config.mts	1145
+n	syncpack.config.toml	1145
+n	syncpack.config.ts	1145
+n	syncpack.config.yaml	1145
+n	syncpack.config.yml	1145
+n	tags	876
+n	tailwind.config.cjs	1149
+n	tailwind.config.cts	1149
+n	tailwind.config.js	1149
+n	tailwind.config.mjs	1149
+n	tailwind.config.mts	1149
+n	tailwind.config.ts	1149
+n	tailwind.js	1149
+n	tailwind.ts	1149
+n	taskfile.dist.yaml	1151
+n	taskfile.dist.yml	1151
+n	taskfile.yaml	1151
+n	taskfile.yml	1151
+n	tauri.conf.json	1152
+n	tauri.config.json	1152
+n	tauri.linux.conf.json	1152
+n	tauri.macos.conf.json	1152
+n	tauri.windows.conf.json	1152
+n	taze.config.cjs	1153
+n	taze.config.cts	1153
+n	taze.config.js	1153
+n	taze.config.mjs	1153
+n	taze.config.mts	1153
+n	taze.config.ts	1153
+n	thorfile	1076
+n	tiltfile	1164
+n	timeline.md	1062
+n	timeline.txt	1062
+n	todo.md	1170
+n	todos.md	1170
+n	trigger.config.cjs	1176
+n	trigger.config.cts	1176
+n	trigger.config.js	1176
+n	trigger.config.mjs	1176
+n	trigger.config.mts	1176
+n	trigger.config.ts	1176
+n	tsconfig.app.json	1177
+n	tsconfig.base.json	1177
+n	tsconfig.build.json	1177
+n	tsconfig.cjs.json	1177
+n	tsconfig.client.json	1177
+n	tsconfig.config.json	1177
+n	tsconfig.declaration.json	1177
+n	tsconfig.dev.json	1177
+n	tsconfig.doc.json	1177
+n	tsconfig.e2e.json	1177
+n	tsconfig.editor.json	1177
+n	tsconfig.eslint.json	1177
+n	tsconfig.esm.json	1177
+n	tsconfig.json	1177
+n	tsconfig.lib.json	1177
+n	tsconfig.lib.prod.json	1177
+n	tsconfig.main.json	1177
+n	tsconfig.mjs.json	1177
+n	tsconfig.node.json	1177
+n	tsconfig.paths.json	1177
+n	tsconfig.prod.json	1177
+n	tsconfig.renderer.json	1177
+n	tsconfig.server.json	1177
+n	tsconfig.spec.json	1177
+n	tsconfig.test.json	1177
+n	tsconfig.vitest.json	1177
+n	tsconfig.web.json	1177
+n	tsconfig.webworker.json	1177
+n	tsconfig.worker.json	1177
+n	tsdoc.json	1178
+n	tsdown.config	1179
+n	tsdown.config.cjs	1179
+n	tsdown.config.cts	1179
+n	tsdown.config.js	1179
+n	tsdown.config.json	1179
+n	tsdown.config.mjs	1179
+n	tsdown.config.mts	1179
+n	tsdown.config.ts	1179
+n	turbo.json	1182
+n	turbo.jsonc	1182
+n	typedoc.js	1186
+n	typedoc.json	1186
+n	typst.toml	1189
+n	unlicense	1195
+n	unlicense.txt	1195
+n	uno.config.js	1196
+n	uno.config.mjs	1196
+n	uno.config.mts	1196
+n	uno.config.ts	1196
+n	unocss.config.js	1196
+n	unocss.config.mjs	1196
+n	unocss.config.mts	1196
+n	unocss.config.ts	1196
+n	uv.lock	1198
+n	uv.toml	1198
+n	v.mod	1220
+n	vagrantfile	1199
+n	velite.config.cjs	1204
+n	velite.config.cts	1204
+n	velite.config.js	1204
+n	velite.config.mjs	1204
+n	velite.config.mts	1204
+n	velite.config.ts	1204
+n	vercel.json	1206
+n	vercel.ts	1206
+n	verdaccio.yml	1208
+n	vetur.config.js	1223
+n	vetur.config.ts	1223
+n	vite.config.cjs	1218
+n	vite.config.cts	1218
+n	vite.config.js	1218
+n	vite.config.mjs	1218
+n	vite.config.mts	1218
+n	vite.config.ts	1218
+n	vitest.config.cjs	1219
+n	vitest.config.cts	1219
+n	vitest.config.js	1219
+n	vitest.config.mjs	1219
+n	vitest.config.mts	1219
+n	vitest.config.ts	1219
+n	vitest.e2e.config.cjs	1219
+n	vitest.e2e.config.cts	1219
+n	vitest.e2e.config.js	1219
+n	vitest.e2e.config.mjs	1219
+n	vitest.e2e.config.mts	1219
+n	vitest.e2e.config.ts	1219
+n	vitest.unit.config.cjs	1219
+n	vitest.unit.config.cts	1219
+n	vitest.unit.config.js	1219
+n	vitest.unit.config.mjs	1219
+n	vitest.unit.config.mts	1219
+n	vitest.unit.config.ts	1219
+n	vitest.workspace.cjs	1219
+n	vitest.workspace.cts	1219
+n	vitest.workspace.js	1219
+n	vitest.workspace.mjs	1219
+n	vitest.workspace.mts	1219
+n	vitest.workspace.ts	1219
+n	volar.config.js	1223
+n	vpkg.json	1220
+n	vue.config.cjs	1223
+n	vue.config.js	1223
+n	vue.config.mjs	1223
+n	vue.config.ts	1223
+n	wallaby.conf.js	1227
+n	wallaby.js	1227
+n	wally.toml	1228
+n	warp.md	1229
+n	webpack.base.cjs	1234
+n	webpack.base.cts	1234
+n	webpack.base.js	1234
+n	webpack.base.mjs	1234
+n	webpack.base.mts	1234
+n	webpack.base.ts	1234
+n	webpack.cjs	1234
+n	webpack.client.cjs	1234
+n	webpack.client.cts	1234
+n	webpack.client.js	1234
+n	webpack.client.mjs	1234
+n	webpack.client.mts	1234
+n	webpack.client.ts	1234
+n	webpack.common.cjs	1234
+n	webpack.common.cts	1234
+n	webpack.common.js	1234
+n	webpack.common.mjs	1234
+n	webpack.common.mts	1234
+n	webpack.common.ts	1234
+n	webpack.config.babel.cjs	1234
+n	webpack.config.babel.cts	1234
+n	webpack.config.babel.js	1234
+n	webpack.config.babel.mjs	1234
+n	webpack.config.babel.mts	1234
+n	webpack.config.babel.ts	1234
+n	webpack.config.base.babel.cjs	1234
+n	webpack.config.base.babel.cts	1234
+n	webpack.config.base.babel.js	1234
+n	webpack.config.base.babel.mjs	1234
+n	webpack.config.base.babel.mts	1234
+n	webpack.config.base.babel.ts	1234
+n	webpack.config.base.cjs	1234
+n	webpack.config.base.cts	1234
+n	webpack.config.base.js	1234
+n	webpack.config.base.mjs	1234
+n	webpack.config.base.mts	1234
+n	webpack.config.base.ts	1234
+n	webpack.config.cjs	1234
+n	webpack.config.client.cjs	1234
+n	webpack.config.client.cts	1234
+n	webpack.config.client.js	1234
+n	webpack.config.client.mjs	1234
+n	webpack.config.client.mts	1234
+n	webpack.config.client.ts	1234
+n	webpack.config.coffee	1234
+n	webpack.config.common.babel.cjs	1234
+n	webpack.config.common.babel.cts	1234
+n	webpack.config.common.babel.js	1234
+n	webpack.config.common.babel.mjs	1234
+n	webpack.config.common.babel.mts	1234
+n	webpack.config.common.babel.ts	1234
+n	webpack.config.common.cjs	1234
+n	webpack.config.common.cts	1234
+n	webpack.config.common.js	1234
+n	webpack.config.common.mjs	1234
+n	webpack.config.common.mts	1234
+n	webpack.config.common.ts	1234
+n	webpack.config.cts	1234
+n	webpack.config.dev.babel.cjs	1234
+n	webpack.config.dev.babel.cts	1234
+n	webpack.config.dev.babel.js	1234
+n	webpack.config.dev.babel.mjs	1234
+n	webpack.config.dev.babel.mts	1234
+n	webpack.config.dev.babel.ts	1234
+n	webpack.config.dev.cjs	1234
+n	webpack.config.dev.cts	1234
+n	webpack.config.dev.js	1234
+n	webpack.config.dev.mjs	1234
+n	webpack.config.dev.mts	1234
+n	webpack.config.dev.ts	1234
+n	webpack.config.js	1234
+n	webpack.config.main.cjs	1234
+n	webpack.config.main.cts	1234
+n	webpack.config.main.js	1234
+n	webpack.config.main.mjs	1234
+n	webpack.config.main.mts	1234
+n	webpack.config.main.ts	1234
+n	webpack.config.mjs	1234
+n	webpack.config.mts	1234
+n	webpack.config.prod.babel.cjs	1234
+n	webpack.config.prod.babel.cts	1234
+n	webpack.config.prod.babel.js	1234
+n	webpack.config.prod.babel.mjs	1234
+n	webpack.config.prod.babel.mts	1234
+n	webpack.config.prod.babel.ts	1234
+n	webpack.config.prod.cjs	1234
+n	webpack.config.prod.cts	1234
+n	webpack.config.prod.js	1234
+n	webpack.config.prod.mjs	1234
+n	webpack.config.prod.mts	1234
+n	webpack.config.prod.ts	1234
+n	webpack.config.production.babel.cjs	1234
+n	webpack.config.production.babel.cts	1234
+n	webpack.config.production.babel.js	1234
+n	webpack.config.production.babel.mjs	1234
+n	webpack.config.production.babel.mts	1234
+n	webpack.config.production.babel.ts	1234
+n	webpack.config.production.cjs	1234
+n	webpack.config.production.cts	1234
+n	webpack.config.production.js	1234
+n	webpack.config.production.mjs	1234
+n	webpack.config.production.mts	1234
+n	webpack.config.production.ts	1234
+n	webpack.config.renderer.cjs	1234
+n	webpack.config.renderer.cts	1234
+n	webpack.config.renderer.js	1234
+n	webpack.config.renderer.mjs	1234
+n	webpack.config.renderer.mts	1234
+n	webpack.config.renderer.ts	1234
+n	webpack.config.server.cjs	1234
+n	webpack.config.server.cts	1234
+n	webpack.config.server.js	1234
+n	webpack.config.server.mjs	1234
+n	webpack.config.server.mts	1234
+n	webpack.config.server.ts	1234
+n	webpack.config.staging.babel.cjs	1234
+n	webpack.config.staging.babel.cts	1234
+n	webpack.config.staging.babel.js	1234
+n	webpack.config.staging.babel.mjs	1234
+n	webpack.config.staging.babel.mts	1234
+n	webpack.config.staging.babel.ts	1234
+n	webpack.config.staging.cjs	1234
+n	webpack.config.staging.cts	1234
+n	webpack.config.staging.js	1234
+n	webpack.config.staging.mjs	1234
+n	webpack.config.staging.mts	1234
+n	webpack.config.staging.ts	1234
+n	webpack.config.test.cjs	1234
+n	webpack.config.test.cts	1234
+n	webpack.config.test.js	1234
+n	webpack.config.test.mjs	1234
+n	webpack.config.test.mts	1234
+n	webpack.config.test.ts	1234
+n	webpack.config.ts	1234
+n	webpack.config.vendor.cjs	1234
+n	webpack.config.vendor.cts	1234
+n	webpack.config.vendor.js	1234
+n	webpack.config.vendor.mjs	1234
+n	webpack.config.vendor.mts	1234
+n	webpack.config.vendor.production.cjs	1234
+n	webpack.config.vendor.production.cts	1234
+n	webpack.config.vendor.production.js	1234
+n	webpack.config.vendor.production.mjs	1234
+n	webpack.config.vendor.production.mts	1234
+n	webpack.config.vendor.production.ts	1234
+n	webpack.config.vendor.ts	1234
+n	webpack.cts	1234
+n	webpack.dev.cjs	1234
+n	webpack.dev.cts	1234
+n	webpack.dev.js	1234
+n	webpack.dev.mjs	1234
+n	webpack.dev.mts	1234
+n	webpack.dev.ts	1234
+n	webpack.development.cjs	1234
+n	webpack.development.cts	1234
+n	webpack.development.js	1234
+n	webpack.development.mjs	1234
+n	webpack.development.mts	1234
+n	webpack.development.ts	1234
+n	webpack.dist.cjs	1234
+n	webpack.dist.cts	1234
+n	webpack.dist.js	1234
+n	webpack.dist.mjs	1234
+n	webpack.dist.mts	1234
+n	webpack.dist.ts	1234
+n	webpack.js	1234
+n	webpack.mix.cjs	1234
+n	webpack.mix.cts	1234
+n	webpack.mix.js	1234
+n	webpack.mix.mjs	1234
+n	webpack.mix.mts	1234
+n	webpack.mix.ts	1234
+n	webpack.mjs	1234
+n	webpack.mts	1234
+n	webpack.prod.cjs	1234
+n	webpack.prod.config.cjs	1234
+n	webpack.prod.config.cts	1234
+n	webpack.prod.config.js	1234
+n	webpack.prod.config.mjs	1234
+n	webpack.prod.config.mts	1234
+n	webpack.prod.config.ts	1234
+n	webpack.prod.cts	1234
+n	webpack.prod.js	1234
+n	webpack.prod.mjs	1234
+n	webpack.prod.mts	1234
+n	webpack.prod.ts	1234
+n	webpack.production.cjs	1234
+n	webpack.production.cts	1234
+n	webpack.production.js	1234
+n	webpack.production.mjs	1234
+n	webpack.production.mts	1234
+n	webpack.production.ts	1234
+n	webpack.server.cjs	1234
+n	webpack.server.cts	1234
+n	webpack.server.js	1234
+n	webpack.server.mjs	1234
+n	webpack.server.mts	1234
+n	webpack.server.ts	1234
+n	webpack.test.cjs	1234
+n	webpack.test.cts	1234
+n	webpack.test.js	1234
+n	webpack.test.mjs	1234
+n	webpack.test.mts	1234
+n	webpack.test.ts	1234
+n	webpack.ts	1234
+n	webpackfile.cjs	1234
+n	webpackfile.cts	1234
+n	webpackfile.js	1234
+n	webpackfile.mjs	1234
+n	webpackfile.mts	1234
+n	webpackfile.ts	1234
+n	werf-giterminism.yaml	1236
+n	werf-giterminism.yml	1236
+n	werf-includes.lock	1236
+n	werf-includes.yaml	1236
+n	werf-includes.yml	1236
+n	werf.yaml	1236
+n	werf.yml	1236
+n	windi.config.cjs	1237
+n	windi.config.cts	1237
+n	windi.config.js	1237
+n	windi.config.json	1237
+n	windi.config.ts	1237
+n	wrangler.json	1240
+n	wrangler.jsonc	1240
+n	wrangler.toml	1240
+n	wxt.config.cjs	1241
+n	wxt.config.cts	1241
+n	wxt.config.js	1241
+n	wxt.config.mjs	1241
+n	wxt.config.mts	1241
+n	wxt.config.ts	1241
+n	xamlstyler.json	1242
+n	xmake	1243
+n	xmake.lua	1243
+n	yarn-error.log	1247
+n	yarn.lock	1247
+n	zeabur.json	1248
+n	zeabur.json5	1248
+n	zeabur.jsonc	1248
+n	zeabur.toml	1248
+n	zeabur.yaml	1248
+n	zeabur.yml	1248
+n	zlogin	126
+n	zlogout	126
+n	zprofile	126
+n	zshenv	126
+n	zshrc	126
+n	zshrc_apple_terminal	126
+d	-@types	730	731
+d	-addin	582	583
+d	-addins	582	583
+d	-addon	582	583
+d	-addons	582	583
+d	-admin	199	200
+d	-admins	199	200
+d	-agent	634	635
+d	-agents	634	635
+d	-android	201	202
+d	-angular	203	204
+d	-anim	205	206
+d	-animated	205	206
+d	-animation	205	206
+d	-animations	205	206
+d	-anims	205	206
+d	-ansible	207	208
+d	-api	209	210
+d	-apis	209	210
+d	-apollo	211	212
+d	-apollo-cache	211	212
+d	-apollo-client	211	212
+d	-apollo-config	211	212
+d	-app	213	214
+d	-apple	503	504
+d	-application	213	214
+d	-applications	213	214
+d	-apps	213	214
+d	-appwrite	215	216
+d	-arc	217	218
+d	-archival	217	218
+d	-archive	217	218
+d	-archives	217	218
+d	-arcs	217	218
+d	-article	341	342
+d	-articles	341	342
+d	-asm	219	220
+d	-assembly	219	220
+d	-asset	630	631
+d	-assets	630	631
+d	-astro	221	222
+d	-atom	223	224
+d	-atoms	223	224
+d	-attachment	225	226
+d	-attachments	225	226
+d	-aud	227	228
+d	-audio	227	228
+d	-audios	227	228
+d	-auds	227	228
+d	-aurelia_project	229	230
+d	-auth	658	659
+d	-authentication	658	659
+d	-auto	397	398
+d	-aws	231	232
+d	-azure	231	232
+d	-azure-pipelines	233	234
+d	-azure-pipelines-ci	233	234
+d	-back-up	235	236
+d	-back-ups	235	236
+d	-backend	662	663
+d	-backends	662	663
+d	-backup	235	236
+d	-backups	235	236
+d	-bak	235	236
+d	-baks	235	236
+d	-base	237	238
+d	-bases	237	238
+d	-batch	239	240
+d	-batches	239	240
+d	-batchs	239	240
+d	-bench	241	242
+d	-benches	241	242
+d	-benchmark	241	242
+d	-benchmarks	241	242
+d	-bibliographies	243	244
+d	-bibliography	243	244
+d	-bicep	245	246
+d	-bin	337	338
+d	-bkp	235	236
+d	-bkps	235	236
+d	-blender	247	248
+d	-blender-assets	247	248
+d	-blender-files	247	248
+d	-blender-models	247	248
+d	-blender-project	247	248
+d	-bloc	249	250
+d	-blocs	249	250
+d	-blog	341	342
+d	-book	243	244
+d	-books	243	244
+d	-bot	634	635
+d	-bots	634	635
+d	-bower_components	251	252
+d	-browser	600	601
+d	-browsers	600	601
+d	-build	337	338
+d	-buildkite	253	254
+d	-builds	337	338
+d	-built	337	338
+d	-bull	608	609
+d	-cache	710	711
+d	-cached	710	711
+d	-calc	391	392
+d	-calcs	391	392
+d	-calculation	391	392
+d	-calculations	391	392
+d	-cargo	642	643
+d	-cart	255	256
+d	-centos	491	492
+d	-cert	658	659
+d	-certificate	658	659
+d	-certificates	658	659
+d	-certs	658	659
+d	-cfg	283	284
+d	-cfgs	283	284
+d	-cfn-gen	397	398
+d	-changes	327	328
+d	-changeset	257	258
+d	-changesets	257	258
+d	-chat	513	514
+d	-chats	513	514
+d	-ci	259	260
+d	-cipher	658	659
+d	-circleci	261	262
+d	-cjs	459	460
+d	-class	263	264
+d	-classes	263	264
+d	-claude	265	266
+d	-cli	279	280
+d	-client	267	268
+d	-clients	267	268
+d	-cline_docs	269	270
+d	-clis	279	280
+d	-cloud-firestore	379	380
+d	-cloud-functions	271	272
+d	-cloudflare	273	274
+d	-cloudfunctions	271	272
+d	-cluster	275	276
+d	-clusters	275	276
+d	-cmd	279	280
+d	-cobol	277	278
+d	-code	678	679
+d	-color	718	719
+d	-colors	718	719
+d	-colour	718	719
+d	-colours	718	719
+d	-command	279	280
+d	-commandline	279	280
+d	-commands	279	280
+d	-common	668	669
+d	-compiled	337	338
+d	-components	281	282
+d	-composable	391	392
+d	-composables	391	392
+d	-concept	527	528
+d	-concepts	527	528
+d	-conf	283	284
+d	-config	283	284
+d	-configs	283	284
+d	-configuration	283	284
+d	-configurations	283	284
+d	-confs	283	284
+d	-connection	285	286
+d	-connections	285	286
+d	-console	287	288
+d	-const	289	290
+d	-constant	289	290
+d	-constants	289	290
+d	-consts	289	290
+d	-container	291	292
+d	-containers	291	292
+d	-content	293	294
+d	-contents	293	294
+d	-context	295	296
+d	-contexts	295	296
+d	-contract	297	298
+d	-contract-test	297	298
+d	-contract-testing	297	298
+d	-contract-tests	297	298
+d	-contracts	297	298
+d	-controller	299	300
+d	-controllers	299	300
+d	-controls	299	300
+d	-conversation	513	514
+d	-conversations	513	514
+d	-core	301	302
+d	-coverage	303	304
+d	-crash	357	358
+d	-crashes	357	358
+d	-crates	485	486
+d	-css	305	306
+d	-cts	730	731
+d	-cubit	249	250
+d	-cubits	249	250
+d	-cue	307	308
+d	-cues	307	308
+d	-cursor	309	310
+d	-custom	313	314
+d	-customs	313	314
+d	-cypher	658	659
+d	-cypress	315	316
+d	-dal	317	318
+d	-dart	319	320
+d	-dart_tool	319	320
+d	-dart_tools	319	320
+d	-data	321	322
+d	-data-access	317	318
+d	-data-access-layer	317	318
+d	-database	321	322
+d	-databases	321	322
+d	-db	321	322
+d	-deb	491	492
+d	-debian	491	492
+d	-debug	323	324
+d	-debugger	323	324
+d	-debugging	323	324
+d	-decorator	325	326
+d	-decorators	325	326
+d	-deepin	491	492
+d	-delta	327	328
+d	-deltas	327	328
+d	-demo	363	364
+d	-demos	363	364
+d	-dependencies	568	569
+d	-deprecated	330	329
+d	-design	718	719
+d	-designs	718	719
+d	-desktop	331	332
+d	-dev	334	333
+d	-devcontainer	291	292
+d	-development	334	333
+d	-devpackages	568	569
+d	-devtools	722	723
+d	-dialog	513	514
+d	-dialogs	513	514
+d	-diary	341	342
+d	-directive	335	336
+d	-directives	335	336
+d	-display	331	332
+d	-dist	337	338
+d	-distribution	337	338
+d	-doc	341	342
+d	-docker	339	340
+d	-dockerfiles	339	340
+d	-dockerhub	339	340
+d	-docs	341	342
+d	-document	341	342
+d	-documentation	341	342
+d	-documents	341	342
+d	-download	343	344
+d	-downloader	343	344
+d	-downloaders	343	344
+d	-downloads	343	344
+d	-draft	527	528
+d	-drafts	527	528
+d	-drizzle	345	346
+d	-ds_store	503	504
+d	-dump	347	348
+d	-dumps	347	348
+d	-e2e	303	304
+d	-eas	350	349
+d	-easing	205	206
+d	-easings	205	206
+d	-element	351	352
+d	-elements	351	352
+d	-email	505	506
+d	-emails	505	506
+d	-enum	353	354
+d	-enums	353	354
+d	-env	355	356
+d	-environment	355	356
+d	-environments	355	356
+d	-envs	355	356
+d	-err	357	358
+d	-error	357	358
+d	-errors	357	358
+d	-errs	357	358
+d	-eslint	359	360
+d	-eslint-config	359	360
+d	-eslint-configs	359	360
+d	-eslint-plugin	359	360
+d	-eslint-plugins	359	360
+d	-etc	566	567
+d	-event	361	362
+d	-events	361	362
+d	-example	363	364
+d	-examples	363	364
+d	-expo	365	366
+d	-expo-shared	365	366
+d	-export	367	368
+d	-exported	367	368
+d	-exports	367	368
+d	-extension	582	583
+d	-extensions	582	583
+d	-external	485	486
+d	-externals	485	486
+d	-extra	566	567
+d	-extras	566	567
+d	-fastlane	369	370
+d	-favicon	371	372
+d	-favicons	371	372
+d	-feat	373	374
+d	-feats	373	374
+d	-feature	373	374
+d	-features	373	374
+d	-fig	437	438
+d	-figs	437	438
+d	-figure	437	438
+d	-figures	437	438
+d	-filter	375	376
+d	-filters	375	376
+d	-firebase	377	378
+d	-firebase-cloud-functions	271	272
+d	-firebase-cloudfunctions	271	272
+d	-firebase-firestore	379	380
+d	-firestore	379	380
+d	-fixture	527	528
+d	-fixtures	527	528
+d	-flow-typed	381	382
+d	-flutter	383	384
+d	-font	385	386
+d	-fonts	385	386
+d	-forgejo	387	388
+d	-form	389	390
+d	-forms	389	390
+d	-forum	513	514
+d	-fragments	281	282
+d	-frontend	267	268
+d	-frontends	267	268
+d	-func	391	392
+d	-funcs	391	392
+d	-function	391	392
+d	-functions	391	392
+d	-game	287	288
+d	-gamemaker	393	394
+d	-gamemaker2	393	394
+d	-games	287	288
+d	-gcp	231	232
+d	-gemini	395	396
+d	-gemini-ai	395	396
+d	-geminiai	395	396
+d	-gen	397	398
+d	-generated	397	398
+d	-generator	397	398
+d	-generators	397	398
+d	-gens	397	398
+d	-git	401	402
+d	-gitea	403	404
+d	-gitea/workflows	406	405
+d	-githooks	401	402
+d	-github	407	408
+d	-github/issue_template	712	713
+d	-github/pull_request_template	712	713
+d	-github/workflows	399	400
+d	-gitlab	409	410
+d	-global	411	412
+d	-glsl	666	667
+d	-go	413	414
+d	-godot	415	416
+d	-godot-cpp	415	416
+d	-golang	413	414
+d	-gql	419	420
+d	-gradle	417	418
+d	-graphql	419	420
+d	-guard	421	422
+d	-guards	421	422
+d	-gui	732	733
+d	-gulp	423	424
+d	-gulp-tasks	423	424
+d	-gulpfile.babel.js	423	424
+d	-gulpfile.js	423	424
+d	-gulpfile.mjs	423	424
+d	-gulpfile.ts	423	424
+d	-gulpfiles	423	424
+d	-handler	299	300
+d	-handlers	299	300
+d	-helm	425	426
+d	-helmchart	425	426
+d	-helmcharts	425	426
+d	-helper	427	428
+d	-helpers	427	428
+d	-hg	511	512
+d	-hgext	511	512
+d	-hghooks	511	512
+d	-histories	235	236
+d	-history	235	236
+d	-hlsl	666	667
+d	-home	429	430
+d	-hook	431	432
+d	-hooks	431	432
+d	-html	748	749
+d	-husky	433	434
+d	-i18n	435	436
+d	-ico	437	438
+d	-icon	437	438
+d	-icons	437	438
+d	-icos	437	438
+d	-idea	447	448
+d	-image	437	438
+d	-images	437	438
+d	-img	437	438
+d	-imgs	437	438
+d	-import	439	440
+d	-imported	439	440
+d	-imports	439	440
+d	-in	443	444
+d	-inc	441	442
+d	-inc64	441	442
+d	-include	441	442
+d	-includes	441	442
+d	-infra	662	663
+d	-infrastructure	662	663
+d	-input	443	444
+d	-inputs	443	444
+d	-instruction	446	445
+d	-instructions	446	445
+d	-integration	285	286
+d	-integration-test	303	304
+d	-integration-tests	303	304
+d	-integrations	285	286
+d	-interceptor	451	452
+d	-interceptors	451	452
+d	-interface	453	454
+d	-interfaces	453	454
+d	-internationalization	435	436
+d	-inventories	662	663
+d	-inventory	662	663
+d	-io	443	444
+d	-ios	455	456
+d	-ipad	503	504
+d	-iphone	503	504
+d	-ipod	503	504
+d	-ipynb	469	470
+d	-it	303	304
+d	-j2	461	462
+d	-java	457	458
+d	-javascript	459	460
+d	-javascripts	459	460
+d	-jinja	461	462
+d	-jinja2	461	462
+d	-job	465	466
+d	-jobs	465	466
+d	-js	459	460
+d	-json	467	468
+d	-jsonc	467	468
+d	-jsonl	467	468
+d	-jsons	467	468
+d	-jupyter	469	470
+d	-jwt	471	472
+d	-k8s	475	476
+d	-key	471	472
+d	-keys	471	472
+d	-kit	722	723
+d	-kits	722	723
+d	-knowledge	341	342
+d	-kotlin	473	474
+d	-kql	477	478
+d	-kubernetes	475	476
+d	-kusto	477	478
+d	-l10n	435	436
+d	-lambda	391	392
+d	-lambdas	391	392
+d	-landing	429	430
+d	-lang	435	436
+d	-langs	435	436
+d	-language	435	436
+d	-languages	435	436
+d	-layout	479	480
+d	-layouts	479	480
+d	-lefthook	481	482
+d	-lefthook-local	481	482
+d	-less	483	484
+d	-lib	485	486
+d	-lib64	485	486
+d	-libraries	485	486
+d	-library	485	486
+d	-libs	485	486
+d	-license	487	488
+d	-licenses	487	488
+d	-link	489	490
+d	-links	489	490
+d	-linux	491	492
+d	-linuxbsd	491	492
+d	-liquibase	493	494
+d	-locale	435	436
+d	-locales	435	436
+d	-localization	435	436
+d	-log	495	496
+d	-logging	495	496
+d	-logic	391	392
+d	-logs	495	496
+d	-lottie	497	498
+d	-lottiefiles	497	498
+d	-lotties	497	498
+d	-lua	499	500
+d	-luau	501	502
+d	-mac	503	504
+d	-macbook	503	504
+d	-macbook-air	503	504
+d	-macos	503	504
+d	-macosx	503	504
+d	-mail	505	506
+d	-mailers	505	506
+d	-mails	505	506
+d	-main	429	430
+d	-manager	199	200
+d	-managers	199	200
+d	-mapping	507	508
+d	-mappings	507	508
+d	-markdown	509	510
+d	-math	391	392
+d	-maths	391	392
+d	-md	509	510
+d	-measure	241	242
+d	-measurement	241	242
+d	-measures	241	242
+d	-media	746	747
+d	-message	513	514
+d	-messages	513	514
+d	-messaging	513	514
+d	-meta	515	516
+d	-meta-inf	283	284
+d	-metadata	515	516
+d	-metro	517	518
+d	-middleware	519	520
+d	-middlewares	519	520
+d	-migration	521	522
+d	-migrations	521	522
+d	-mint	491	492
+d	-misc	566	567
+d	-miscellaneous	566	567
+d	-mjml	523	524
+d	-mjs	459	460
+d	-mobile	525	526
+d	-mobiles	525	526
+d	-mock	527	528
+d	-mocks	527	528
+d	-mod	582	583
+d	-modding	582	583
+d	-model	263	264
+d	-models	263	264
+d	-moderator	199	200
+d	-moderators	199	200
+d	-mods	582	583
+d	-module	582	583
+d	-modules	582	583
+d	-mojo	529	530
+d	-molecule	531	532
+d	-molecules	531	532
+d	-moon	533	534
+d	-motion	205	206
+d	-motions	205	206
+d	-movie	746	747
+d	-movies	746	747
+d	-mq	608	609
+d	-mts	730	731
+d	-music	227	228
+d	-navigation	638	639
+d	-navigations	638	639
+d	-netlify	535	536
+d	-news	341	342
+d	-next	537	538
+d	-nginx	539	540
+d	-node	555	556
+d	-node_modules	555	556
+d	-nodejs	555	556
+d	-note	341	342
+d	-notebook	469	470
+d	-notebooks	469	470
+d	-notes	341	342
+d	-now	742	743
+d	-nuxt	557	558
+d	-nyc-output	303	304
+d	-nyc_output	303	304
+d	-obsidian	559	560
+d	-opencode	562	563
+d	-option	283	284
+d	-options	283	284
+d	-organism	564	565
+d	-organisms	564	565
+d	-osx	503	504
+d	-other	566	567
+d	-others	566	567
+d	-out	337	338
+d	-output	337	338
+d	-outputs	337	338
+d	-package	568	569
+d	-packages	568	569
+d	-pact	297	298
+d	-pacts	297	298
+d	-page	748	749
+d	-pages	748	749
+d	-palette	718	719
+d	-palettes	718	719
+d	-partial	441	442
+d	-partials	441	442
+d	-patches	401	402
+d	-pdf	570	571
+d	-pdfs	570	571
+d	-pdm-build	572	573
+d	-pdm-plugins	572	573
+d	-perf	241	242
+d	-performance	241	242
+d	-phone	525	526
+d	-phones	525	526
+d	-photo	437	438
+d	-photograph	437	438
+d	-photographs	437	438
+d	-photos	437	438
+d	-php	574	575
+d	-phpmailer	576	577
+d	-pic	437	438
+d	-pics	437	438
+d	-picture	437	438
+d	-pictures	437	438
+d	-pipe	578	579
+d	-pipeline	578	579
+d	-pipelines	578	579
+d	-pipes	578	579
+d	-pkg	568	569
+d	-pkgs	568	569
+d	-plastic	580	581
+d	-playground	646	647
+d	-playgrounds	646	647
+d	-playlist	227	228
+d	-playlists	227	228
+d	-plugin	582	583
+d	-plugins	582	583
+d	-policies	584	585
+d	-policy	584	585
+d	-popos	491	492
+d	-portability	525	526
+d	-portable	525	526
+d	-post	341	342
+d	-postman	586	587
+d	-posts	341	342
+d	-powershell	588	589
+d	-pref	283	284
+d	-preference	283	284
+d	-preferences	283	284
+d	-prefs	283	284
+d	-presentation	732	733
+d	-preview	632	633
+d	-previews	632	633
+d	-prisma	590	591
+d	-prisma/schema	590	591
+d	-private	592	593
+d	-profiling	241	242
+d	-proj	594	595
+d	-project	594	595
+d	-projects	594	595
+d	-projs	594	595
+d	-prompt	596	597
+d	-prompts	596	597
+d	-properties	283	284
+d	-props	283	284
+d	-proto	598	599
+d	-protobuf	598	599
+d	-protobufs	598	599
+d	-protos	598	599
+d	-provider	299	300
+d	-providers	299	300
+d	-proxy	600	601
+d	-ps	588	589
+d	-ps1	588	589
+d	-ps4	287	288
+d	-ps5	287	288
+d	-public	600	601
+d	-public_html	748	749
+d	-pwa	267	268
+d	-pycache	602	603
+d	-pytest_cache	602	603
+d	-python	602	603
+d	-pytorch	604	605
+d	-quasar	606	607
+d	-queue	608	609
+d	-queues	608	609
+d	-r	610	611
+d	-recordings	227	228
+d	-redis	615	614
+d	-redis-db	615	614
+d	-redislabs	615	614
+d	-release	337	338
+d	-remote	285	286
+d	-remotes	285	286
+d	-repo	626	627
+d	-report	630	631
+d	-reports	630	631
+d	-repos	626	627
+d	-repositories	626	627
+d	-repository	626	627
+d	-res	630	631
+d	-resolver	628	629
+d	-resolvers	628	629
+d	-resource	630	631
+d	-resources	630	631
+d	-restapi	209	210
+d	-review	632	633
+d	-reviewed	632	633
+d	-reviews	632	633
+d	-revisal	632	633
+d	-revisals	632	633
+d	-robot	634	635
+d	-robots	634	635
+d	-router	638	639
+d	-routers	638	639
+d	-routes	638	639
+d	-routing	638	639
+d	-rule	640	641
+d	-rules	640	641
+d	-rust	642	643
+d	-salt	644	645
+d	-saltstack	644	645
+d	-sample	363	364
+d	-sample-data	363	364
+d	-samples	363	364
+d	-sandbox	646	647
+d	-sandboxes	646	647
+d	-sass	648	649
+d	-scala	650	651
+d	-schema	263	264
+d	-schemas	263	264
+d	-sconf_temp	652	653
+d	-scons	652	653
+d	-scons_cache	652	653
+d	-scrap	655	654
+d	-screen	748	749
+d	-screengrab	437	438
+d	-screengrabs	437	438
+d	-screens	748	749
+d	-screenshot	437	438
+d	-screenshots	437	438
+d	-script	656	657
+d	-scripting	656	657
+d	-scripts	656	657
+d	-scss	648	649
+d	-secret	471	472
+d	-secrets	471	472
+d	-secure	658	659
+d	-security	658	659
+d	-seed	660	661
+d	-seeders	660	661
+d	-seeding	660	661
+d	-seeds	660	661
+d	-server	662	663
+d	-serverless	664	665
+d	-serverpackages	568	569
+d	-servers	662	663
+d	-service	299	300
+d	-services	299	300
+d	-setting	283	284
+d	-settings	283	284
+d	-shader	666	667
+d	-shaders	666	667
+d	-shared	668	669
+d	-shop	255	256
+d	-shopping	255	256
+d	-shopping-cart	255	256
+d	-sim	670	671
+d	-sims	670	671
+d	-simulation	670	671
+d	-simulations	670	671
+d	-site	600	601
+d	-sketch	527	528
+d	-sketches	527	528
+d	-skill	672	673
+d	-skills	672	673
+d	-smtp	505	506
+d	-snap	674	675
+d	-snapcraft	674	675
+d	-snapshots	716	717
+d	-snippet	676	677
+d	-snippets	676	677
+d	-song	227	228
+d	-songs	227	228
+d	-sound	227	228
+d	-sounds	227	228
+d	-source	678	679
+d	-sources	678	679
+d	-spa	267	268
+d	-spec	716	717
+d	-specs	716	717
+d	-spellcheck	700	701
+d	-spellcheckers	700	701
+d	-sql	321	322
+d	-src	678	679
+d	-src-tauri	680	681
+d	-srcs	678	679
+d	-ssl	658	659
+d	-stack	682	683
+d	-stacks	682	683
+d	-start	429	430
+d	-static	630	631
+d	-stencil	684	685
+d	-store	686	687
+d	-stores	686	687
+d	-stories	688	689
+d	-storybook	688	689
+d	-style	305	306
+d	-styles	305	306
+d	-stylesheet	305	306
+d	-stylesheets	305	306
+d	-stylus	690	691
+d	-sublime	692	693
+d	-submodules	401	402
+d	-supabase	694	695
+d	-svelte	696	697
+d	-svelte-kit	696	697
+d	-svg	698	699
+d	-svgs	698	699
+d	-switch	287	288
+d	-syntax	700	701
+d	-syntaxes	700	701
+d	-table-of-contents	720	721
+d	-target	702	703
+d	-taskfile	704	705
+d	-taskfiles	704	705
+d	-tasks	706	707
+d	-television	708	709
+d	-temp	710	711
+d	-template	712	713
+d	-templates	712	713
+d	-terraform	714	715
+d	-test	716	717
+d	-testfiles	716	717
+d	-testing	716	717
+d	-tests	716	717
+d	-texture	437	438
+d	-textures	437	438
+d	-theme	718	719
+d	-themes	718	719
+d	-third-party	485	486
+d	-thirdparty	485	486
+d	-tickets	706	707
+d	-tls	658	659
+d	-tmp	710	711
+d	-toc	720	721
+d	-token	471	472
+d	-tokens	471	472
+d	-toolbox	722	723
+d	-toolboxes	722	723
+d	-tooling	722	723
+d	-toolkit	722	723
+d	-toolkits	722	723
+d	-tools	722	723
+d	-torch	604	605
+d	-transition	205	206
+d	-transitions	205	206
+d	-translate	435	436
+d	-translation	435	436
+d	-translations	435	436
+d	-trash	724	725
+d	-trigger	726	727
+d	-triggers	726	727
+d	-ts	730	731
+d	-turbo	728	729
+d	-tv	708	709
+d	-tx	435	436
+d	-typeface	385	386
+d	-typefaces	385	386
+d	-types	730	731
+d	-typescript	730	731
+d	-typings	730	731
+d	-ubuntu	491	492
+d	-ui	732	733
+d	-unity	734	735
+d	-unix	491	492
+d	-update	736	737
+d	-updates	736	737
+d	-upgrade	736	737
+d	-upgrades	736	737
+d	-upload	738	739
+d	-uploads	738	739
+d	-util	740	741
+d	-utilities	740	741
+d	-utility	740	741
+d	-utils	740	741
+d	-ux	732	733
+d	-validation	640	641
+d	-validations	640	641
+d	-validator	640	641
+d	-validators	640	641
+d	-vector	698	699
+d	-vectors	698	699
+d	-vendor	485	486
+d	-vendors	485	486
+d	-venv	355	356
+d	-vercel	742	743
+d	-verdaccio	744	745
+d	-vid	746	747
+d	-video	746	747
+d	-videos	746	747
+d	-vids	746	747
+d	-view	748	749
+d	-views	748	749
+d	-vm	750	751
+d	-vms	750	751
+d	-voice	227	228
+d	-voices	227	228
+d	-vscode	752	753
+d	-vscode-test	752	753
+d	-vue	754	757
+d	-vuepress	758	759
+d	-wakatime	762	763
+d	-web	600	601
+d	-webpack	764	765
+d	-website	600	601
+d	-websites	600	601
+d	-widget	281	282
+d	-widgets	281	282
+d	-wiki	341	342
+d	-win	766	767
+d	-win10	766	767
+d	-win11	766	767
+d	-win32	766	767
+d	-windows	766	767
+d	-windows10	766	767
+d	-windows11	766	767
+d	-windowsnt	766	767
+d	-windowsxp	766	767
+d	-winnt	766	767
+d	-winxp	766	767
+d	-wordpress-org	768	769
+d	-wp-content	768	769
+d	-wsl	491	492
+d	-www	600	601
+d	-wwwroot	600	601
+d	-xbox	287	288
+d	-xtask	656	657
+d	-yarn	770	771
+d	-zeabur	772	773
+d	-zed	774	775
+d	.@types	730	731
+d	.addin	582	583
+d	.addins	582	583
+d	.addon	582	583
+d	.addons	582	583
+d	.admin	199	200
+d	.admins	199	200
+d	.agent	634	635
+d	.agents	634	635
+d	.android	201	202
+d	.angular	203	204
+d	.anim	205	206
+d	.animated	205	206
+d	.animation	205	206
+d	.animations	205	206
+d	.anims	205	206
+d	.ansible	207	208
+d	.api	209	210
+d	.apis	209	210
+d	.apollo	211	212
+d	.apollo-cache	211	212
+d	.apollo-client	211	212
+d	.apollo-config	211	212
+d	.app	213	214
+d	.apple	503	504
+d	.application	213	214
+d	.applications	213	214
+d	.apps	213	214
+d	.appwrite	215	216
+d	.arc	217	218
+d	.archival	217	218
+d	.archive	217	218
+d	.archives	217	218
+d	.arcs	217	218
+d	.article	341	342
+d	.articles	341	342
+d	.asm	219	220
+d	.assembly	219	220
+d	.asset	630	631
+d	.assets	630	631
+d	.astro	221	222
+d	.atom	223	224
+d	.atoms	223	224
+d	.attachment	225	226
+d	.attachments	225	226
+d	.aud	227	228
+d	.audio	227	228
+d	.audios	227	228
+d	.auds	227	228
+d	.aurelia_project	229	230
+d	.auth	658	659
+d	.authentication	658	659
+d	.auto	397	398
+d	.aws	231	232
+d	.azure	231	232
+d	.azure-pipelines	233	234
+d	.azure-pipelines-ci	233	234
+d	.back-up	235	236
+d	.back-ups	235	236
+d	.backend	662	663
+d	.backends	662	663
+d	.backup	235	236
+d	.backups	235	236
+d	.bak	235	236
+d	.baks	235	236
+d	.base	237	238
+d	.bases	237	238
+d	.batch	239	240
+d	.batches	239	240
+d	.batchs	239	240
+d	.bench	241	242
+d	.benches	241	242
+d	.benchmark	241	242
+d	.benchmarks	241	242
+d	.bibliographies	243	244
+d	.bibliography	243	244
+d	.bicep	245	246
+d	.bin	337	338
+d	.bkp	235	236
+d	.bkps	235	236
+d	.blender	247	248
+d	.blender-assets	247	248
+d	.blender-files	247	248
+d	.blender-models	247	248
+d	.blender-project	247	248
+d	.bloc	249	250
+d	.blocs	249	250
+d	.blog	341	342
+d	.book	243	244
+d	.books	243	244
+d	.bot	634	635
+d	.bots	634	635
+d	.bower_components	251	252
+d	.browser	600	601
+d	.browsers	600	601
+d	.build	337	338
+d	.buildkite	253	254
+d	.builds	337	338
+d	.built	337	338
+d	.bull	608	609
+d	.cache	710	711
+d	.cached	710	711
+d	.calc	391	392
+d	.calcs	391	392
+d	.calculation	391	392
+d	.calculations	391	392
+d	.cargo	642	643
+d	.cart	255	256
+d	.centos	491	492
+d	.cert	658	659
+d	.certificate	658	659
+d	.certificates	658	659
+d	.certs	658	659
+d	.cfg	283	284
+d	.cfgs	283	284
+d	.cfn-gen	397	398
+d	.changes	327	328
+d	.changeset	257	258
+d	.changesets	257	258
+d	.chat	513	514
+d	.chats	513	514
+d	.ci	259	260
+d	.cipher	658	659
+d	.circleci	261	262
+d	.cjs	459	460
+d	.class	263	264
+d	.classes	263	264
+d	.claude	265	266
+d	.cli	279	280
+d	.client	267	268
+d	.clients	267	268
+d	.cline_docs	269	270
+d	.clis	279	280
+d	.cloud-firestore	379	380
+d	.cloud-functions	271	272
+d	.cloudflare	273	274
+d	.cloudfunctions	271	272
+d	.cluster	275	276
+d	.clusters	275	276
+d	.cmd	279	280
+d	.cobol	277	278
+d	.code	678	679
+d	.color	718	719
+d	.colors	718	719
+d	.colour	718	719
+d	.colours	718	719
+d	.command	279	280
+d	.commandline	279	280
+d	.commands	279	280
+d	.common	668	669
+d	.compiled	337	338
+d	.components	281	282
+d	.composable	391	392
+d	.composables	391	392
+d	.concept	527	528
+d	.concepts	527	528
+d	.conf	283	284
+d	.config	283	284
+d	.configs	283	284
+d	.configuration	283	284
+d	.configurations	283	284
+d	.confs	283	284
+d	.connection	285	286
+d	.connections	285	286
+d	.console	287	288
+d	.const	289	290
+d	.constant	289	290
+d	.constants	289	290
+d	.consts	289	290
+d	.container	291	292
+d	.containers	291	292
+d	.content	293	294
+d	.contents	293	294
+d	.context	295	296
+d	.contexts	295	296
+d	.contract	297	298
+d	.contract-test	297	298
+d	.contract-testing	297	298
+d	.contract-tests	297	298
+d	.contracts	297	298
+d	.controller	299	300
+d	.controllers	299	300
+d	.controls	299	300
+d	.conversation	513	514
+d	.conversations	513	514
+d	.core	301	302
+d	.coverage	303	304
+d	.crash	357	358
+d	.crashes	357	358
+d	.crates	485	486
+d	.css	305	306
+d	.cts	730	731
+d	.cubit	249	250
+d	.cubits	249	250
+d	.cue	307	308
+d	.cues	307	308
+d	.cursor	309	310
+d	.custom	313	314
+d	.customs	313	314
+d	.cypher	658	659
+d	.cypress	315	316
+d	.dal	317	318
+d	.dart	319	320
+d	.dart_tool	319	320
+d	.dart_tools	319	320
+d	.data	321	322
+d	.data-access	317	318
+d	.data-access-layer	317	318
+d	.database	321	322
+d	.databases	321	322
+d	.db	321	322
+d	.deb	491	492
+d	.debian	491	492
+d	.debug	323	324
+d	.debugger	323	324
+d	.debugging	323	324
+d	.decorator	325	326
+d	.decorators	325	326
+d	.deepin	491	492
+d	.delta	327	328
+d	.deltas	327	328
+d	.demo	363	364
+d	.demos	363	364
+d	.dependencies	568	569
+d	.deprecated	330	329
+d	.design	718	719
+d	.designs	718	719
+d	.desktop	331	332
+d	.dev	334	333
+d	.devcontainer	291	292
+d	.development	334	333
+d	.devpackages	568	569
+d	.devtools	722	723
+d	.dialog	513	514
+d	.dialogs	513	514
+d	.diary	341	342
+d	.directive	335	336
+d	.directives	335	336
+d	.display	331	332
+d	.dist	337	338
+d	.distribution	337	338
+d	.doc	341	342
+d	.docker	339	340
+d	.dockerfiles	339	340
+d	.dockerhub	339	340
+d	.docs	341	342
+d	.document	341	342
+d	.documentation	341	342
+d	.documents	341	342
+d	.download	343	344
+d	.downloader	343	344
+d	.downloaders	343	344
+d	.downloads	343	344
+d	.draft	527	528
+d	.drafts	527	528
+d	.drizzle	345	346
+d	.ds_store	503	504
+d	.dump	347	348
+d	.dumps	347	348
+d	.e2e	303	304
+d	.eas	350	349
+d	.easing	205	206
+d	.easings	205	206
+d	.element	351	352
+d	.elements	351	352
+d	.email	505	506
+d	.emails	505	506
+d	.enum	353	354
+d	.enums	353	354
+d	.env	355	356
+d	.environment	355	356
+d	.environments	355	356
+d	.envs	355	356
+d	.err	357	358
+d	.error	357	358
+d	.errors	357	358
+d	.errs	357	358
+d	.eslint	359	360
+d	.eslint-config	359	360
+d	.eslint-configs	359	360
+d	.eslint-plugin	359	360
+d	.eslint-plugins	359	360
+d	.etc	566	567
+d	.event	361	362
+d	.events	361	362
+d	.example	363	364
+d	.examples	363	364
+d	.expo	365	366
+d	.expo-shared	365	366
+d	.export	367	368
+d	.exported	367	368
+d	.exports	367	368
+d	.extension	582	583
+d	.extensions	582	583
+d	.external	485	486
+d	.externals	485	486
+d	.extra	566	567
+d	.extras	566	567
+d	.fastlane	369	370
+d	.favicon	371	372
+d	.favicons	371	372
+d	.feat	373	374
+d	.feats	373	374
+d	.feature	373	374
+d	.features	373	374
+d	.fig	437	438
+d	.figs	437	438
+d	.figure	437	438
+d	.figures	437	438
+d	.filter	375	376
+d	.filters	375	376
+d	.firebase	377	378
+d	.firebase-cloud-functions	271	272
+d	.firebase-cloudfunctions	271	272
+d	.firebase-firestore	379	380
+d	.firestore	379	380
+d	.fixture	527	528
+d	.fixtures	527	528
+d	.flow-typed	381	382
+d	.flutter	383	384
+d	.font	385	386
+d	.fonts	385	386
+d	.forgejo	387	388
+d	.form	389	390
+d	.forms	389	390
+d	.forum	513	514
+d	.fragments	281	282
+d	.frontend	267	268
+d	.frontends	267	268
+d	.func	391	392
+d	.funcs	391	392
+d	.function	391	392
+d	.functions	391	392
+d	.game	287	288
+d	.gamemaker	393	394
+d	.gamemaker2	393	394
+d	.games	287	288
+d	.gcp	231	232
+d	.gemini	395	396
+d	.gemini-ai	395	396
+d	.geminiai	395	396
+d	.gen	397	398
+d	.generated	397	398
+d	.generator	397	398
+d	.generators	397	398
+d	.gens	397	398
+d	.git	401	402
+d	.gitea	403	404
+d	.gitea/workflows	406	405
+d	.githooks	401	402
+d	.github	407	408
+d	.github/issue_template	712	713
+d	.github/pull_request_template	712	713
+d	.github/workflows	399	400
+d	.gitlab	409	410
+d	.global	411	412
+d	.glsl	666	667
+d	.go	413	414
+d	.godot	415	416
+d	.godot-cpp	415	416
+d	.golang	413	414
+d	.gql	419	420
+d	.gradle	417	418
+d	.graphql	419	420
+d	.guard	421	422
+d	.guards	421	422
+d	.gui	732	733
+d	.gulp	423	424
+d	.gulp-tasks	423	424
+d	.gulpfile.babel.js	423	424
+d	.gulpfile.js	423	424
+d	.gulpfile.mjs	423	424
+d	.gulpfile.ts	423	424
+d	.gulpfiles	423	424
+d	.handler	299	300
+d	.handlers	299	300
+d	.helm	425	426
+d	.helmchart	425	426
+d	.helmcharts	425	426
+d	.helper	427	428
+d	.helpers	427	428
+d	.hg	511	512
+d	.hgext	511	512
+d	.hghooks	511	512
+d	.histories	235	236
+d	.history	235	236
+d	.hlsl	666	667
+d	.home	429	430
+d	.hook	431	432
+d	.hooks	431	432
+d	.html	748	749
+d	.husky	433	434
+d	.i18n	435	436
+d	.ico	437	438
+d	.icon	437	438
+d	.icons	437	438
+d	.icos	437	438
+d	.idea	447	448
+d	.image	437	438
+d	.images	437	438
+d	.img	437	438
+d	.imgs	437	438
+d	.import	439	440
+d	.imported	439	440
+d	.imports	439	440
+d	.in	443	444
+d	.inc	441	442
+d	.inc64	441	442
+d	.include	441	442
+d	.includes	441	442
+d	.infra	662	663
+d	.infrastructure	662	663
+d	.input	443	444
+d	.inputs	443	444
+d	.instruction	446	445
+d	.instructions	446	445
+d	.integration	285	286
+d	.integration-test	303	304
+d	.integration-tests	303	304
+d	.integrations	285	286
+d	.interceptor	451	452
+d	.interceptors	451	452
+d	.interface	453	454
+d	.interfaces	453	454
+d	.internationalization	435	436
+d	.inventories	662	663
+d	.inventory	662	663
+d	.io	443	444
+d	.ios	455	456
+d	.ipad	503	504
+d	.iphone	503	504
+d	.ipod	503	504
+d	.ipynb	469	470
+d	.it	303	304
+d	.j2	461	462
+d	.java	457	458
+d	.javascript	459	460
+d	.javascripts	459	460
+d	.jinja	461	462
+d	.jinja2	461	462
+d	.job	465	466
+d	.jobs	465	466
+d	.js	459	460
+d	.json	467	468
+d	.jsonc	467	468
+d	.jsonl	467	468
+d	.jsons	467	468
+d	.jupyter	469	470
+d	.jwt	471	472
+d	.k8s	475	476
+d	.key	471	472
+d	.keys	471	472
+d	.kit	722	723
+d	.kits	722	723
+d	.knowledge	341	342
+d	.kotlin	473	474
+d	.kql	477	478
+d	.kubernetes	475	476
+d	.kusto	477	478
+d	.l10n	435	436
+d	.lambda	391	392
+d	.lambdas	391	392
+d	.landing	429	430
+d	.lang	435	436
+d	.langs	435	436
+d	.language	435	436
+d	.languages	435	436
+d	.layout	479	480
+d	.layouts	479	480
+d	.lefthook	481	482
+d	.lefthook-local	481	482
+d	.less	483	484
+d	.lib	485	486
+d	.lib64	485	486
+d	.libraries	485	486
+d	.library	485	486
+d	.libs	485	486
+d	.license	487	488
+d	.licenses	487	488
+d	.link	489	490
+d	.links	489	490
+d	.linux	491	492
+d	.linuxbsd	491	492
+d	.liquibase	493	494
+d	.locale	435	436
+d	.locales	435	436
+d	.localization	435	436
+d	.log	495	496
+d	.logging	495	496
+d	.logic	391	392
+d	.logs	495	496
+d	.lottie	497	498
+d	.lottiefiles	497	498
+d	.lotties	497	498
+d	.lua	499	500
+d	.luau	501	502
+d	.mac	503	504
+d	.macbook	503	504
+d	.macbook-air	503	504
+d	.macos	503	504
+d	.macosx	503	504
+d	.mail	505	506
+d	.mailers	505	506
+d	.mails	505	506
+d	.main	429	430
+d	.manager	199	200
+d	.managers	199	200
+d	.mapping	507	508
+d	.mappings	507	508
+d	.markdown	509	510
+d	.math	391	392
+d	.maths	391	392
+d	.md	509	510
+d	.measure	241	242
+d	.measurement	241	242
+d	.measures	241	242
+d	.media	746	747
+d	.message	513	514
+d	.messages	513	514
+d	.messaging	513	514
+d	.meta	515	516
+d	.meta-inf	283	284
+d	.metadata	515	516
+d	.metro	517	518
+d	.middleware	519	520
+d	.middlewares	519	520
+d	.migration	521	522
+d	.migrations	521	522
+d	.mint	491	492
+d	.misc	566	567
+d	.miscellaneous	566	567
+d	.mjml	523	524
+d	.mjs	459	460
+d	.mobile	525	526
+d	.mobiles	525	526
+d	.mock	527	528
+d	.mocks	527	528
+d	.mod	582	583
+d	.modding	582	583
+d	.model	263	264
+d	.models	263	264
+d	.moderator	199	200
+d	.moderators	199	200
+d	.mods	582	583
+d	.module	582	583
+d	.modules	582	583
+d	.mojo	529	530
+d	.molecule	531	532
+d	.molecules	531	532
+d	.moon	533	534
+d	.motion	205	206
+d	.motions	205	206
+d	.movie	746	747
+d	.movies	746	747
+d	.mq	608	609
+d	.mts	730	731
+d	.music	227	228
+d	.navigation	638	639
+d	.navigations	638	639
+d	.netlify	535	536
+d	.news	341	342
+d	.next	537	538
+d	.nginx	539	540
+d	.node	555	556
+d	.node_modules	555	556
+d	.nodejs	555	556
+d	.note	341	342
+d	.notebook	469	470
+d	.notebooks	469	470
+d	.notes	341	342
+d	.now	742	743
+d	.nuxt	557	558
+d	.nyc-output	303	304
+d	.nyc_output	303	304
+d	.obsidian	559	560
+d	.opencode	562	563
+d	.option	283	284
+d	.options	283	284
+d	.organism	564	565
+d	.organisms	564	565
+d	.osx	503	504
+d	.other	566	567
+d	.others	566	567
+d	.out	337	338
+d	.output	337	338
+d	.outputs	337	338
+d	.package	568	569
+d	.packages	568	569
+d	.pact	297	298
+d	.pacts	297	298
+d	.page	748	749
+d	.pages	748	749
+d	.palette	718	719
+d	.palettes	718	719
+d	.partial	441	442
+d	.partials	441	442
+d	.patches	401	402
+d	.pdf	570	571
+d	.pdfs	570	571
+d	.pdm-build	572	573
+d	.pdm-plugins	572	573
+d	.perf	241	242
+d	.performance	241	242
+d	.phone	525	526
+d	.phones	525	526
+d	.photo	437	438
+d	.photograph	437	438
+d	.photographs	437	438
+d	.photos	437	438
+d	.php	574	575
+d	.phpmailer	576	577
+d	.pic	437	438
+d	.pics	437	438
+d	.picture	437	438
+d	.pictures	437	438
+d	.pipe	578	579
+d	.pipeline	578	579
+d	.pipelines	578	579
+d	.pipes	578	579
+d	.pkg	568	569
+d	.pkgs	568	569
+d	.plastic	580	581
+d	.playground	646	647
+d	.playgrounds	646	647
+d	.playlist	227	228
+d	.playlists	227	228
+d	.plugin	582	583
+d	.plugins	582	583
+d	.policies	584	585
+d	.policy	584	585
+d	.popos	491	492
+d	.portability	525	526
+d	.portable	525	526
+d	.post	341	342
+d	.postman	586	587
+d	.posts	341	342
+d	.powershell	588	589
+d	.pref	283	284
+d	.preference	283	284
+d	.preferences	283	284
+d	.prefs	283	284
+d	.presentation	732	733
+d	.preview	632	633
+d	.previews	632	633
+d	.prisma	590	591
+d	.prisma/schema	590	591
+d	.private	592	593
+d	.profiling	241	242
+d	.proj	594	595
+d	.project	594	595
+d	.projects	594	595
+d	.projs	594	595
+d	.prompt	596	597
+d	.prompts	596	597
+d	.properties	283	284
+d	.props	283	284
+d	.proto	598	599
+d	.protobuf	598	599
+d	.protobufs	598	599
+d	.protos	598	599
+d	.provider	299	300
+d	.providers	299	300
+d	.proxy	600	601
+d	.ps	588	589
+d	.ps1	588	589
+d	.ps4	287	288
+d	.ps5	287	288
+d	.public	600	601
+d	.public_html	748	749
+d	.pwa	267	268
+d	.pycache	602	603
+d	.pytest_cache	602	603
+d	.python	602	603
+d	.pytorch	604	605
+d	.quasar	606	607
+d	.queue	608	609
+d	.queues	608	609
+d	.r	610	611
+d	.recordings	227	228
+d	.redis	615	614
+d	.redis-db	615	614
+d	.redislabs	615	614
+d	.release	337	338
+d	.remote	285	286
+d	.remotes	285	286
+d	.repo	626	627
+d	.report	630	631
+d	.reports	630	631
+d	.repos	626	627
+d	.repositories	626	627
+d	.repository	626	627
+d	.res	630	631
+d	.resolver	628	629
+d	.resolvers	628	629
+d	.resource	630	631
+d	.resources	630	631
+d	.restapi	209	210
+d	.review	632	633
+d	.reviewed	632	633
+d	.reviews	632	633
+d	.revisal	632	633
+d	.revisals	632	633
+d	.robot	634	635
+d	.robots	634	635
+d	.router	638	639
+d	.routers	638	639
+d	.routes	638	639
+d	.routing	638	639
+d	.rule	640	641
+d	.rules	640	641
+d	.rust	642	643
+d	.salt	644	645
+d	.saltstack	644	645
+d	.sample	363	364
+d	.sample-data	363	364
+d	.samples	363	364
+d	.sandbox	646	647
+d	.sandboxes	646	647
+d	.sass	648	649
+d	.scala	650	651
+d	.schema	263	264
+d	.schemas	263	264
+d	.sconf_temp	652	653
+d	.scons	652	653
+d	.scons_cache	652	653
+d	.scrap	655	654
+d	.screen	748	749
+d	.screengrab	437	438
+d	.screengrabs	437	438
+d	.screens	748	749
+d	.screenshot	437	438
+d	.screenshots	437	438
+d	.script	656	657
+d	.scripting	656	657
+d	.scripts	656	657
+d	.scss	648	649
+d	.secret	471	472
+d	.secrets	471	472
+d	.secure	658	659
+d	.security	658	659
+d	.seed	660	661
+d	.seeders	660	661
+d	.seeding	660	661
+d	.seeds	660	661
+d	.server	662	663
+d	.serverless	664	665
+d	.serverpackages	568	569
+d	.servers	662	663
+d	.service	299	300
+d	.services	299	300
+d	.setting	283	284
+d	.settings	283	284
+d	.shader	666	667
+d	.shaders	666	667
+d	.shared	668	669
+d	.shop	255	256
+d	.shopping	255	256
+d	.shopping-cart	255	256
+d	.sim	670	671
+d	.sims	670	671
+d	.simulation	670	671
+d	.simulations	670	671
+d	.site	600	601
+d	.sketch	527	528
+d	.sketches	527	528
+d	.skill	672	673
+d	.skills	672	673
+d	.smtp	505	506
+d	.snap	674	675
+d	.snapcraft	674	675
+d	.snapshots	716	717
+d	.snippet	676	677
+d	.snippets	676	677
+d	.song	227	228
+d	.songs	227	228
+d	.sound	227	228
+d	.sounds	227	228
+d	.source	678	679
+d	.sources	678	679
+d	.spa	267	268
+d	.spec	716	717
+d	.specs	716	717
+d	.spellcheck	700	701
+d	.spellcheckers	700	701
+d	.sql	321	322
+d	.src	678	679
+d	.src-tauri	680	681
+d	.srcs	678	679
+d	.ssl	658	659
+d	.stack	682	683
+d	.stacks	682	683
+d	.start	429	430
+d	.static	630	631
+d	.stencil	684	685
+d	.store	686	687
+d	.stores	686	687
+d	.stories	688	689
+d	.storybook	688	689
+d	.style	305	306
+d	.styles	305	306
+d	.stylesheet	305	306
+d	.stylesheets	305	306
+d	.stylus	690	691
+d	.sublime	692	693
+d	.submodules	401	402
+d	.supabase	694	695
+d	.svelte	696	697
+d	.svelte-kit	696	697
+d	.svg	698	699
+d	.svgs	698	699
+d	.switch	287	288
+d	.syntax	700	701
+d	.syntaxes	700	701
+d	.table-of-contents	720	721
+d	.target	702	703
+d	.taskfile	704	705
+d	.taskfiles	704	705
+d	.tasks	706	707
+d	.television	708	709
+d	.temp	710	711
+d	.template	712	713
+d	.templates	712	713
+d	.terraform	714	715
+d	.test	716	717
+d	.testfiles	716	717
+d	.testing	716	717
+d	.tests	716	717
+d	.texture	437	438
+d	.textures	437	438
+d	.theme	718	719
+d	.themes	718	719
+d	.third-party	485	486
+d	.thirdparty	485	486
+d	.tickets	706	707
+d	.tls	658	659
+d	.tmp	710	711
+d	.toc	720	721
+d	.token	471	472
+d	.tokens	471	472
+d	.toolbox	722	723
+d	.toolboxes	722	723
+d	.tooling	722	723
+d	.toolkit	722	723
+d	.toolkits	722	723
+d	.tools	722	723
+d	.torch	604	605
+d	.transition	205	206
+d	.transitions	205	206
+d	.translate	435	436
+d	.translation	435	436
+d	.translations	435	436
+d	.trash	724	725
+d	.trigger	726	727
+d	.triggers	726	727
+d	.ts	730	731
+d	.turbo	728	729
+d	.tv	708	709
+d	.tx	435	436
+d	.typeface	385	386
+d	.typefaces	385	386
+d	.types	730	731
+d	.typescript	730	731
+d	.typings	730	731
+d	.ubuntu	491	492
+d	.ui	732	733
+d	.unity	734	735
+d	.unix	491	492
+d	.update	736	737
+d	.updates	736	737
+d	.upgrade	736	737
+d	.upgrades	736	737
+d	.upload	738	739
+d	.uploads	738	739
+d	.util	740	741
+d	.utilities	740	741
+d	.utility	740	741
+d	.utils	740	741
+d	.ux	732	733
+d	.validation	640	641
+d	.validations	640	641
+d	.validator	640	641
+d	.validators	640	641
+d	.vector	698	699
+d	.vectors	698	699
+d	.vendor	485	486
+d	.vendors	485	486
+d	.venv	355	356
+d	.vercel	742	743
+d	.verdaccio	744	745
+d	.vid	746	747
+d	.video	746	747
+d	.videos	746	747
+d	.vids	746	747
+d	.view	748	749
+d	.views	748	749
+d	.vm	750	751
+d	.vms	750	751
+d	.voice	227	228
+d	.voices	227	228
+d	.vscode	752	753
+d	.vscode-test	752	753
+d	.vue	754	757
+d	.vuepress	758	759
+d	.wakatime	762	763
+d	.web	600	601
+d	.webpack	764	765
+d	.website	600	601
+d	.websites	600	601
+d	.widget	281	282
+d	.widgets	281	282
+d	.wiki	341	342
+d	.win	766	767
+d	.win10	766	767
+d	.win11	766	767
+d	.win32	766	767
+d	.windows	766	767
+d	.windows10	766	767
+d	.windows11	766	767
+d	.windowsnt	766	767
+d	.windowsxp	766	767
+d	.winnt	766	767
+d	.winxp	766	767
+d	.wordpress-org	768	769
+d	.wp-content	768	769
+d	.wsl	491	492
+d	.www	600	601
+d	.wwwroot	600	601
+d	.xbox	287	288
+d	.xtask	656	657
+d	.yarn	770	771
+d	.zeabur	772	773
+d	.zed	774	775
+d	@types	730	731
+d	_@types	730	731
+d	__@types__	730	731
+d	__addin__	582	583
+d	__addins__	582	583
+d	__addon__	582	583
+d	__addons__	582	583
+d	__admin__	199	200
+d	__admins__	199	200
+d	__agent__	634	635
+d	__agents__	634	635
+d	__android__	201	202
+d	__angular__	203	204
+d	__anim__	205	206
+d	__animated__	205	206
+d	__animation__	205	206
+d	__animations__	205	206
+d	__anims__	205	206
+d	__ansible__	207	208
+d	__api__	209	210
+d	__apis__	209	210
+d	__apollo-cache__	211	212
+d	__apollo-client__	211	212
+d	__apollo-config__	211	212
+d	__apollo__	211	212
+d	__app__	213	214
+d	__apple__	503	504
+d	__application__	213	214
+d	__applications__	213	214
+d	__apps__	213	214
+d	__appwrite__	215	216
+d	__arc__	217	218
+d	__archival__	217	218
+d	__archive__	217	218
+d	__archives__	217	218
+d	__arcs__	217	218
+d	__article__	341	342
+d	__articles__	341	342
+d	__asm__	219	220
+d	__assembly__	219	220
+d	__asset__	630	631
+d	__assets__	630	631
+d	__astro__	221	222
+d	__atom__	223	224
+d	__atoms__	223	224
+d	__attachment__	225	226
+d	__attachments__	225	226
+d	__aud__	227	228
+d	__audio__	227	228
+d	__audios__	227	228
+d	__auds__	227	228
+d	__aurelia_project__	229	230
+d	__auth__	658	659
+d	__authentication__	658	659
+d	__auto__	397	398
+d	__aws__	231	232
+d	__azure-pipelines-ci__	233	234
+d	__azure-pipelines__	233	234
+d	__azure__	231	232
+d	__back-up__	235	236
+d	__back-ups__	235	236
+d	__backend__	662	663
+d	__backends__	662	663
+d	__backup__	235	236
+d	__backups__	235	236
+d	__bak__	235	236
+d	__baks__	235	236
+d	__base__	237	238
+d	__bases__	237	238
+d	__batch__	239	240
+d	__batches__	239	240
+d	__batchs__	239	240
+d	__bench__	241	242
+d	__benches__	241	242
+d	__benchmark__	241	242
+d	__benchmarks__	241	242
+d	__bibliographies__	243	244
+d	__bibliography__	243	244
+d	__bicep__	245	246
+d	__bin__	337	338
+d	__bkp__	235	236
+d	__bkps__	235	236
+d	__blender-assets__	247	248
+d	__blender-files__	247	248
+d	__blender-models__	247	248
+d	__blender-project__	247	248
+d	__blender__	247	248
+d	__bloc__	249	250
+d	__blocs__	249	250
+d	__blog__	341	342
+d	__book__	243	244
+d	__books__	243	244
+d	__bot__	634	635
+d	__bots__	634	635
+d	__bower_components__	251	252
+d	__browser__	600	601
+d	__browsers__	600	601
+d	__build__	337	338
+d	__buildkite__	253	254
+d	__builds__	337	338
+d	__built__	337	338
+d	__bull__	608	609
+d	__cache__	710	711
+d	__cached__	710	711
+d	__calc__	391	392
+d	__calcs__	391	392
+d	__calculation__	391	392
+d	__calculations__	391	392
+d	__cargo__	642	643
+d	__cart__	255	256
+d	__centos__	491	492
+d	__cert__	658	659
+d	__certificate__	658	659
+d	__certificates__	658	659
+d	__certs__	658	659
+d	__cfg__	283	284
+d	__cfgs__	283	284
+d	__cfn-gen__	397	398
+d	__changes__	327	328
+d	__changeset__	257	258
+d	__changesets__	257	258
+d	__chat__	513	514
+d	__chats__	513	514
+d	__ci__	259	260
+d	__cipher__	658	659
+d	__circleci__	261	262
+d	__cjs__	459	460
+d	__class__	263	264
+d	__classes__	263	264
+d	__claude__	265	266
+d	__cli__	279	280
+d	__client__	267	268
+d	__clients__	267	268
+d	__cline_docs__	269	270
+d	__clis__	279	280
+d	__cloud-firestore__	379	380
+d	__cloud-functions__	271	272
+d	__cloudflare__	273	274
+d	__cloudfunctions__	271	272
+d	__cluster__	275	276
+d	__clusters__	275	276
+d	__cmd__	279	280
+d	__cobol__	277	278
+d	__code__	678	679
+d	__color__	718	719
+d	__colors__	718	719
+d	__colour__	718	719
+d	__colours__	718	719
+d	__command__	279	280
+d	__commandline__	279	280
+d	__commands__	279	280
+d	__common__	668	669
+d	__compiled__	337	338
+d	__components__	281	282
+d	__composable__	391	392
+d	__composables__	391	392
+d	__concept__	527	528
+d	__concepts__	527	528
+d	__conf__	283	284
+d	__config__	283	284
+d	__configs__	283	284
+d	__configuration__	283	284
+d	__configurations__	283	284
+d	__confs__	283	284
+d	__connection__	285	286
+d	__connections__	285	286
+d	__console__	287	288
+d	__const__	289	290
+d	__constant__	289	290
+d	__constants__	289	290
+d	__consts__	289	290
+d	__container__	291	292
+d	__containers__	291	292
+d	__content__	293	294
+d	__contents__	293	294
+d	__context__	295	296
+d	__contexts__	295	296
+d	__contract-test__	297	298
+d	__contract-testing__	297	298
+d	__contract-tests__	297	298
+d	__contract__	297	298
+d	__contracts__	297	298
+d	__controller__	299	300
+d	__controllers__	299	300
+d	__controls__	299	300
+d	__conversation__	513	514
+d	__conversations__	513	514
+d	__core__	301	302
+d	__coverage__	303	304
+d	__crash__	357	358
+d	__crashes__	357	358
+d	__crates__	485	486
+d	__css__	305	306
+d	__cts__	730	731
+d	__cubit__	249	250
+d	__cubits__	249	250
+d	__cue__	307	308
+d	__cues__	307	308
+d	__cursor__	309	310
+d	__custom__	313	314
+d	__customs__	313	314
+d	__cypher__	658	659
+d	__cypress__	315	316
+d	__dal__	317	318
+d	__dart__	319	320
+d	__dart_tool__	319	320
+d	__dart_tools__	319	320
+d	__data-access-layer__	317	318
+d	__data-access__	317	318
+d	__data__	321	322
+d	__database__	321	322
+d	__databases__	321	322
+d	__db__	321	322
+d	__deb__	491	492
+d	__debian__	491	492
+d	__debug__	323	324
+d	__debugger__	323	324
+d	__debugging__	323	324
+d	__decorator__	325	326
+d	__decorators__	325	326
+d	__deepin__	491	492
+d	__delta__	327	328
+d	__deltas__	327	328
+d	__demo__	363	364
+d	__demos__	363	364
+d	__dependencies__	568	569
+d	__deprecated__	330	329
+d	__design__	718	719
+d	__designs__	718	719
+d	__desktop__	331	332
+d	__dev__	334	333
+d	__devcontainer__	291	292
+d	__development__	334	333
+d	__devpackages__	568	569
+d	__devtools__	722	723
+d	__dialog__	513	514
+d	__dialogs__	513	514
+d	__diary__	341	342
+d	__directive__	335	336
+d	__directives__	335	336
+d	__display__	331	332
+d	__dist__	337	338
+d	__distribution__	337	338
+d	__doc__	341	342
+d	__docker__	339	340
+d	__dockerfiles__	339	340
+d	__dockerhub__	339	340
+d	__docs__	341	342
+d	__document__	341	342
+d	__documentation__	341	342
+d	__documents__	341	342
+d	__download__	343	344
+d	__downloader__	343	344
+d	__downloaders__	343	344
+d	__downloads__	343	344
+d	__draft__	527	528
+d	__drafts__	527	528
+d	__drizzle__	345	346
+d	__ds_store__	503	504
+d	__dump__	347	348
+d	__dumps__	347	348
+d	__e2e__	303	304
+d	__eas__	350	349
+d	__easing__	205	206
+d	__easings__	205	206
+d	__element__	351	352
+d	__elements__	351	352
+d	__email__	505	506
+d	__emails__	505	506
+d	__enum__	353	354
+d	__enums__	353	354
+d	__env__	355	356
+d	__environment__	355	356
+d	__environments__	355	356
+d	__envs__	355	356
+d	__err__	357	358
+d	__error__	357	358
+d	__errors__	357	358
+d	__errs__	357	358
+d	__eslint-config__	359	360
+d	__eslint-configs__	359	360
+d	__eslint-plugin__	359	360
+d	__eslint-plugins__	359	360
+d	__eslint__	359	360
+d	__etc__	566	567
+d	__event__	361	362
+d	__events__	361	362
+d	__example__	363	364
+d	__examples__	363	364
+d	__expo-shared__	365	366
+d	__expo__	365	366
+d	__export__	367	368
+d	__exported__	367	368
+d	__exports__	367	368
+d	__extension__	582	583
+d	__extensions__	582	583
+d	__external__	485	486
+d	__externals__	485	486
+d	__extra__	566	567
+d	__extras__	566	567
+d	__fastlane__	369	370
+d	__favicon__	371	372
+d	__favicons__	371	372
+d	__feat__	373	374
+d	__feats__	373	374
+d	__feature__	373	374
+d	__features__	373	374
+d	__fig__	437	438
+d	__figs__	437	438
+d	__figure__	437	438
+d	__figures__	437	438
+d	__filter__	375	376
+d	__filters__	375	376
+d	__firebase-cloud-functions__	271	272
+d	__firebase-cloudfunctions__	271	272
+d	__firebase-firestore__	379	380
+d	__firebase__	377	378
+d	__firestore__	379	380
+d	__fixture__	527	528
+d	__fixtures__	527	528
+d	__flow-typed__	381	382
+d	__flutter__	383	384
+d	__font__	385	386
+d	__fonts__	385	386
+d	__forgejo__	387	388
+d	__form__	389	390
+d	__forms__	389	390
+d	__forum__	513	514
+d	__fragments__	281	282
+d	__frontend__	267	268
+d	__frontends__	267	268
+d	__func__	391	392
+d	__funcs__	391	392
+d	__function__	391	392
+d	__functions__	391	392
+d	__game__	287	288
+d	__gamemaker2__	393	394
+d	__gamemaker__	393	394
+d	__games__	287	288
+d	__gcp__	231	232
+d	__gemini-ai__	395	396
+d	__gemini__	395	396
+d	__geminiai__	395	396
+d	__gen__	397	398
+d	__generated__	397	398
+d	__generator__	397	398
+d	__generators__	397	398
+d	__gens__	397	398
+d	__git__	401	402
+d	__gitea/workflows__	406	405
+d	__gitea__	403	404
+d	__githooks__	401	402
+d	__github/issue_template__	712	713
+d	__github/pull_request_template__	712	713
+d	__github/workflows__	399	400
+d	__github__	407	408
+d	__gitlab__	409	410
+d	__global__	411	412
+d	__glsl__	666	667
+d	__go__	413	414
+d	__godot-cpp__	415	416
+d	__godot__	415	416
+d	__golang__	413	414
+d	__gql__	419	420
+d	__gradle__	417	418
+d	__graphql__	419	420
+d	__guard__	421	422
+d	__guards__	421	422
+d	__gui__	732	733
+d	__gulp-tasks__	423	424
+d	__gulp__	423	424
+d	__gulpfile.babel.js__	423	424
+d	__gulpfile.js__	423	424
+d	__gulpfile.mjs__	423	424
+d	__gulpfile.ts__	423	424
+d	__gulpfiles__	423	424
+d	__handler__	299	300
+d	__handlers__	299	300
+d	__helm__	425	426
+d	__helmchart__	425	426
+d	__helmcharts__	425	426
+d	__helper__	427	428
+d	__helpers__	427	428
+d	__hg__	511	512
+d	__hgext__	511	512
+d	__hghooks__	511	512
+d	__histories__	235	236
+d	__history__	235	236
+d	__hlsl__	666	667
+d	__home__	429	430
+d	__hook__	431	432
+d	__hooks__	431	432
+d	__html__	748	749
+d	__husky__	433	434
+d	__i18n__	435	436
+d	__ico__	437	438
+d	__icon__	437	438
+d	__icons__	437	438
+d	__icos__	437	438
+d	__idea__	447	448
+d	__image__	437	438
+d	__images__	437	438
+d	__img__	437	438
+d	__imgs__	437	438
+d	__import__	439	440
+d	__imported__	439	440
+d	__imports__	439	440
+d	__in__	443	444
+d	__inc64__	441	442
+d	__inc__	441	442
+d	__include__	441	442
+d	__includes__	441	442
+d	__infra__	662	663
+d	__infrastructure__	662	663
+d	__input__	443	444
+d	__inputs__	443	444
+d	__instruction__	446	445
+d	__instructions__	446	445
+d	__integration-test__	303	304
+d	__integration-tests__	303	304
+d	__integration__	285	286
+d	__integrations__	285	286
+d	__interceptor__	451	452
+d	__interceptors__	451	452
+d	__interface__	453	454
+d	__interfaces__	453	454
+d	__internationalization__	435	436
+d	__inventories__	662	663
+d	__inventory__	662	663
+d	__io__	443	444
+d	__ios__	455	456
+d	__ipad__	503	504
+d	__iphone__	503	504
+d	__ipod__	503	504
+d	__ipynb__	469	470
+d	__it__	303	304
+d	__j2__	461	462
+d	__java__	457	458
+d	__javascript__	459	460
+d	__javascripts__	459	460
+d	__jinja2__	461	462
+d	__jinja__	461	462
+d	__job__	465	466
+d	__jobs__	465	466
+d	__js__	459	460
+d	__json__	467	468
+d	__jsonc__	467	468
+d	__jsonl__	467	468
+d	__jsons__	467	468
+d	__jupyter__	469	470
+d	__jwt__	471	472
+d	__k8s__	475	476
+d	__key__	471	472
+d	__keys__	471	472
+d	__kit__	722	723
+d	__kits__	722	723
+d	__knowledge__	341	342
+d	__kotlin__	473	474
+d	__kql__	477	478
+d	__kubernetes__	475	476
+d	__kusto__	477	478
+d	__l10n__	435	436
+d	__lambda__	391	392
+d	__lambdas__	391	392
+d	__landing__	429	430
+d	__lang__	435	436
+d	__langs__	435	436
+d	__language__	435	436
+d	__languages__	435	436
+d	__layout__	479	480
+d	__layouts__	479	480
+d	__lefthook-local__	481	482
+d	__lefthook__	481	482
+d	__less__	483	484
+d	__lib64__	485	486
+d	__lib__	485	486
+d	__libraries__	485	486
+d	__library__	485	486
+d	__libs__	485	486
+d	__license__	487	488
+d	__licenses__	487	488
+d	__link__	489	490
+d	__links__	489	490
+d	__linux__	491	492
+d	__linuxbsd__	491	492
+d	__liquibase__	493	494
+d	__locale__	435	436
+d	__locales__	435	436
+d	__localization__	435	436
+d	__log__	495	496
+d	__logging__	495	496
+d	__logic__	391	392
+d	__logs__	495	496
+d	__lottie__	497	498
+d	__lottiefiles__	497	498
+d	__lotties__	497	498
+d	__lua__	499	500
+d	__luau__	501	502
+d	__mac__	503	504
+d	__macbook-air__	503	504
+d	__macbook__	503	504
+d	__macos__	503	504
+d	__macosx__	503	504
+d	__mail__	505	506
+d	__mailers__	505	506
+d	__mails__	505	506
+d	__main__	429	430
+d	__manager__	199	200
+d	__managers__	199	200
+d	__mapping__	507	508
+d	__mappings__	507	508
+d	__markdown__	509	510
+d	__math__	391	392
+d	__maths__	391	392
+d	__md__	509	510
+d	__measure__	241	242
+d	__measurement__	241	242
+d	__measures__	241	242
+d	__media__	746	747
+d	__message__	513	514
+d	__messages__	513	514
+d	__messaging__	513	514
+d	__meta-inf__	283	284
+d	__meta__	515	516
+d	__metadata__	515	516
+d	__metro__	517	518
+d	__middleware__	519	520
+d	__middlewares__	519	520
+d	__migration__	521	522
+d	__migrations__	521	522
+d	__mint__	491	492
+d	__misc__	566	567
+d	__miscellaneous__	566	567
+d	__mjml__	523	524
+d	__mjs__	459	460
+d	__mobile__	525	526
+d	__mobiles__	525	526
+d	__mock__	527	528
+d	__mocks__	527	528
+d	__mod__	582	583
+d	__modding__	582	583
+d	__model__	263	264
+d	__models__	263	264
+d	__moderator__	199	200
+d	__moderators__	199	200
+d	__mods__	582	583
+d	__module__	582	583
+d	__modules__	582	583
+d	__mojo__	529	530
+d	__molecule__	531	532
+d	__molecules__	531	532
+d	__moon__	533	534
+d	__motion__	205	206
+d	__motions__	205	206
+d	__movie__	746	747
+d	__movies__	746	747
+d	__mq__	608	609
+d	__mts__	730	731
+d	__music__	227	228
+d	__navigation__	638	639
+d	__navigations__	638	639
+d	__netlify__	535	536
+d	__news__	341	342
+d	__next__	537	538
+d	__nginx__	539	540
+d	__node__	555	556
+d	__node_modules__	555	556
+d	__nodejs__	555	556
+d	__note__	341	342
+d	__notebook__	469	470
+d	__notebooks__	469	470
+d	__notes__	341	342
+d	__now__	742	743
+d	__nuxt__	557	558
+d	__nyc-output__	303	304
+d	__nyc_output__	303	304
+d	__obsidian__	559	560
+d	__opencode__	562	563
+d	__option__	283	284
+d	__options__	283	284
+d	__organism__	564	565
+d	__organisms__	564	565
+d	__osx__	503	504
+d	__other__	566	567
+d	__others__	566	567
+d	__out__	337	338
+d	__output__	337	338
+d	__outputs__	337	338
+d	__package__	568	569
+d	__packages__	568	569
+d	__pact__	297	298
+d	__pacts__	297	298
+d	__page__	748	749
+d	__pages__	748	749
+d	__palette__	718	719
+d	__palettes__	718	719
+d	__partial__	441	442
+d	__partials__	441	442
+d	__patches__	401	402
+d	__pdf__	570	571
+d	__pdfs__	570	571
+d	__pdm-build__	572	573
+d	__pdm-plugins__	572	573
+d	__perf__	241	242
+d	__performance__	241	242
+d	__phone__	525	526
+d	__phones__	525	526
+d	__photo__	437	438
+d	__photograph__	437	438
+d	__photographs__	437	438
+d	__photos__	437	438
+d	__php__	574	575
+d	__phpmailer__	576	577
+d	__pic__	437	438
+d	__pics__	437	438
+d	__picture__	437	438
+d	__pictures__	437	438
+d	__pipe__	578	579
+d	__pipeline__	578	579
+d	__pipelines__	578	579
+d	__pipes__	578	579
+d	__pkg__	568	569
+d	__pkgs__	568	569
+d	__plastic__	580	581
+d	__playground__	646	647
+d	__playgrounds__	646	647
+d	__playlist__	227	228
+d	__playlists__	227	228
+d	__plugin__	582	583
+d	__plugins__	582	583
+d	__policies__	584	585
+d	__policy__	584	585
+d	__popos__	491	492
+d	__portability__	525	526
+d	__portable__	525	526
+d	__post__	341	342
+d	__postman__	586	587
+d	__posts__	341	342
+d	__powershell__	588	589
+d	__pref__	283	284
+d	__preference__	283	284
+d	__preferences__	283	284
+d	__prefs__	283	284
+d	__presentation__	732	733
+d	__preview__	632	633
+d	__previews__	632	633
+d	__prisma/schema__	590	591
+d	__prisma__	590	591
+d	__private__	592	593
+d	__profiling__	241	242
+d	__proj__	594	595
+d	__project__	594	595
+d	__projects__	594	595
+d	__projs__	594	595
+d	__prompt__	596	597
+d	__prompts__	596	597
+d	__properties__	283	284
+d	__props__	283	284
+d	__protobuf__	598	599
+d	__protobufs__	598	599
+d	__protos__	598	599
+d	__provider__	299	300
+d	__providers__	299	300
+d	__proxy__	600	601
+d	__ps1__	588	589
+d	__ps4__	287	288
+d	__ps5__	287	288
+d	__ps__	588	589
+d	__public__	600	601
+d	__public_html__	748	749
+d	__pwa__	267	268
+d	__pycache__	602	603
+d	__pytest_cache__	602	603
+d	__python__	602	603
+d	__pytorch__	604	605
+d	__quasar__	606	607
+d	__queue__	608	609
+d	__queues__	608	609
+d	__r__	610	611
+d	__recordings__	227	228
+d	__redis-db__	615	614
+d	__redis__	615	614
+d	__redislabs__	615	614
+d	__release__	337	338
+d	__remote__	285	286
+d	__remotes__	285	286
+d	__repo__	626	627
+d	__report__	630	631
+d	__reports__	630	631
+d	__repos__	626	627
+d	__repositories__	626	627
+d	__repository__	626	627
+d	__res__	630	631
+d	__resolver__	628	629
+d	__resolvers__	628	629
+d	__resource__	630	631
+d	__resources__	630	631
+d	__restapi__	209	210
+d	__review__	632	633
+d	__reviewed__	632	633
+d	__reviews__	632	633
+d	__revisal__	632	633
+d	__revisals__	632	633
+d	__robot__	634	635
+d	__robots__	634	635
+d	__router__	638	639
+d	__routers__	638	639
+d	__routes__	638	639
+d	__routing__	638	639
+d	__rule__	640	641
+d	__rules__	640	641
+d	__rust__	642	643
+d	__salt__	644	645
+d	__saltstack__	644	645
+d	__sample-data__	363	364
+d	__sample__	363	364
+d	__samples__	363	364
+d	__sandbox__	646	647
+d	__sandboxes__	646	647
+d	__sass__	648	649
+d	__scala__	650	651
+d	__schema__	263	264
+d	__schemas__	263	264
+d	__sconf_temp__	652	653
+d	__scons__	652	653
+d	__scons_cache__	652	653
+d	__scrap__	655	654
+d	__screen__	748	749
+d	__screengrab__	437	438
+d	__screengrabs__	437	438
+d	__screens__	748	749
+d	__screenshot__	437	438
+d	__screenshots__	437	438
+d	__script__	656	657
+d	__scripting__	656	657
+d	__scripts__	656	657
+d	__scss__	648	649
+d	__secret__	471	472
+d	__secrets__	471	472
+d	__secure__	658	659
+d	__security__	658	659
+d	__seed__	660	661
+d	__seeders__	660	661
+d	__seeding__	660	661
+d	__seeds__	660	661
+d	__server__	662	663
+d	__serverless__	664	665
+d	__serverpackages__	568	569
+d	__servers__	662	663
+d	__service__	299	300
+d	__services__	299	300
+d	__setting__	283	284
+d	__settings__	283	284
+d	__shader__	666	667
+d	__shaders__	666	667
+d	__shared__	668	669
+d	__shop__	255	256
+d	__shopping-cart__	255	256
+d	__shopping__	255	256
+d	__sim__	670	671
+d	__sims__	670	671
+d	__simulation__	670	671
+d	__simulations__	670	671
+d	__site__	600	601
+d	__sketch__	527	528
+d	__sketches__	527	528
+d	__skill__	672	673
+d	__skills__	672	673
+d	__smtp__	505	506
+d	__snap__	674	675
+d	__snapcraft__	674	675
+d	__snapshots__	716	717
+d	__snippet__	676	677
+d	__snippets__	676	677
+d	__song__	227	228
+d	__songs__	227	228
+d	__sound__	227	228
+d	__sounds__	227	228
+d	__source__	678	679
+d	__sources__	678	679
+d	__spa__	267	268
+d	__spec__	716	717
+d	__specs__	716	717
+d	__spellcheck__	700	701
+d	__spellcheckers__	700	701
+d	__sql__	321	322
+d	__src-tauri__	680	681
+d	__src__	678	679
+d	__srcs__	678	679
+d	__ssl__	658	659
+d	__stack__	682	683
+d	__stacks__	682	683
+d	__start__	429	430
+d	__static__	630	631
+d	__stencil__	684	685
+d	__store__	686	687
+d	__stores__	686	687
+d	__stories__	688	689
+d	__storybook__	688	689
+d	__style__	305	306
+d	__styles__	305	306
+d	__stylesheet__	305	306
+d	__stylesheets__	305	306
+d	__stylus__	690	691
+d	__sublime__	692	693
+d	__submodules__	401	402
+d	__supabase__	694	695
+d	__svelte-kit__	696	697
+d	__svelte__	696	697
+d	__svg__	698	699
+d	__svgs__	698	699
+d	__switch__	287	288
+d	__syntax__	700	701
+d	__syntaxes__	700	701
+d	__table-of-contents__	720	721
+d	__target__	702	703
+d	__taskfile__	704	705
+d	__taskfiles__	704	705
+d	__tasks__	706	707
+d	__television__	708	709
+d	__temp__	710	711
+d	__template__	712	713
+d	__templates__	712	713
+d	__terraform__	714	715
+d	__test__	716	717
+d	__testfiles__	716	717
+d	__testing__	716	717
+d	__tests__	716	717
+d	__texture__	437	438
+d	__textures__	437	438
+d	__theme__	718	719
+d	__themes__	718	719
+d	__third-party__	485	486
+d	__thirdparty__	485	486
+d	__tickets__	706	707
+d	__tls__	658	659
+d	__tmp__	710	711
+d	__toc__	720	721
+d	__token__	471	472
+d	__tokens__	471	472
+d	__toolbox__	722	723
+d	__toolboxes__	722	723
+d	__tooling__	722	723
+d	__toolkit__	722	723
+d	__toolkits__	722	723
+d	__tools__	722	723
+d	__torch__	604	605
+d	__transition__	205	206
+d	__transitions__	205	206
+d	__translate__	435	436
+d	__translation__	435	436
+d	__translations__	435	436
+d	__trash__	724	725
+d	__trigger__	726	727
+d	__triggers__	726	727
+d	__ts__	730	731
+d	__turbo__	728	729
+d	__tv__	708	709
+d	__tx__	435	436
+d	__typeface__	385	386
+d	__typefaces__	385	386
+d	__types__	730	731
+d	__typescript__	730	731
+d	__typings__	730	731
+d	__ubuntu__	491	492
+d	__ui__	732	733
+d	__unity__	734	735
+d	__unix__	491	492
+d	__update__	736	737
+d	__updates__	736	737
+d	__upgrade__	736	737
+d	__upgrades__	736	737
+d	__upload__	738	739
+d	__uploads__	738	739
+d	__util__	740	741
+d	__utilities__	740	741
+d	__utility__	740	741
+d	__utils__	740	741
+d	__ux__	732	733
+d	__validation__	640	641
+d	__validations__	640	641
+d	__validator__	640	641
+d	__validators__	640	641
+d	__vector__	698	699
+d	__vectors__	698	699
+d	__vendor__	485	486
+d	__vendors__	485	486
+d	__venv__	355	356
+d	__vercel__	742	743
+d	__verdaccio__	744	745
+d	__vid__	746	747
+d	__video__	746	747
+d	__videos__	746	747
+d	__vids__	746	747
+d	__view__	748	749
+d	__views__	748	749
+d	__vm__	750	751
+d	__vms__	750	751
+d	__voice__	227	228
+d	__voices__	227	228
+d	__vscode-test__	752	753
+d	__vscode__	752	753
+d	__vue__	754	757
+d	__vuepress__	758	759
+d	__wakatime__	762	763
+d	__web__	600	601
+d	__webpack__	764	765
+d	__website__	600	601
+d	__websites__	600	601
+d	__widget__	281	282
+d	__widgets__	281	282
+d	__wiki__	341	342
+d	__win10__	766	767
+d	__win11__	766	767
+d	__win32__	766	767
+d	__win__	766	767
+d	__windows10__	766	767
+d	__windows11__	766	767
+d	__windows__	766	767
+d	__windowsnt__	766	767
+d	__windowsxp__	766	767
+d	__winnt__	766	767
+d	__winxp__	766	767
+d	__wordpress-org__	768	769
+d	__wp-content__	768	769
+d	__wsl__	491	492
+d	__www__	600	601
+d	__wwwroot__	600	601
+d	__xbox__	287	288
+d	__xtask__	656	657
+d	__yarn__	770	771
+d	__zeabur__	772	773
+d	__zed__	774	775
+d	_addin	582	583
+d	_addins	582	583
+d	_addon	582	583
+d	_addons	582	583
+d	_admin	199	200
+d	_admins	199	200
+d	_agent	634	635
+d	_agents	634	635
+d	_android	201	202
+d	_angular	203	204
+d	_anim	205	206
+d	_animated	205	206
+d	_animation	205	206
+d	_animations	205	206
+d	_anims	205	206
+d	_ansible	207	208
+d	_api	209	210
+d	_apis	209	210
+d	_apollo	211	212
+d	_apollo-cache	211	212
+d	_apollo-client	211	212
+d	_apollo-config	211	212
+d	_app	213	214
+d	_apple	503	504
+d	_application	213	214
+d	_applications	213	214
+d	_apps	213	214
+d	_appwrite	215	216
+d	_arc	217	218
+d	_archival	217	218
+d	_archive	217	218
+d	_archives	217	218
+d	_arcs	217	218
+d	_article	341	342
+d	_articles	341	342
+d	_asm	219	220
+d	_assembly	219	220
+d	_asset	630	631
+d	_assets	630	631
+d	_astro	221	222
+d	_atom	223	224
+d	_atoms	223	224
+d	_attachment	225	226
+d	_attachments	225	226
+d	_aud	227	228
+d	_audio	227	228
+d	_audios	227	228
+d	_auds	227	228
+d	_aurelia_project	229	230
+d	_auth	658	659
+d	_authentication	658	659
+d	_auto	397	398
+d	_aws	231	232
+d	_azure	231	232
+d	_azure-pipelines	233	234
+d	_azure-pipelines-ci	233	234
+d	_back-up	235	236
+d	_back-ups	235	236
+d	_backend	662	663
+d	_backends	662	663
+d	_backup	235	236
+d	_backups	235	236
+d	_bak	235	236
+d	_baks	235	236
+d	_base	237	238
+d	_bases	237	238
+d	_batch	239	240
+d	_batches	239	240
+d	_batchs	239	240
+d	_bench	241	242
+d	_benches	241	242
+d	_benchmark	241	242
+d	_benchmarks	241	242
+d	_bibliographies	243	244
+d	_bibliography	243	244
+d	_bicep	245	246
+d	_bin	337	338
+d	_bkp	235	236
+d	_bkps	235	236
+d	_blender	247	248
+d	_blender-assets	247	248
+d	_blender-files	247	248
+d	_blender-models	247	248
+d	_blender-project	247	248
+d	_bloc	249	250
+d	_blocs	249	250
+d	_blog	341	342
+d	_book	243	244
+d	_books	243	244
+d	_bot	634	635
+d	_bots	634	635
+d	_bower_components	251	252
+d	_browser	600	601
+d	_browsers	600	601
+d	_build	337	338
+d	_buildkite	253	254
+d	_builds	337	338
+d	_built	337	338
+d	_bull	608	609
+d	_cache	710	711
+d	_cached	710	711
+d	_calc	391	392
+d	_calcs	391	392
+d	_calculation	391	392
+d	_calculations	391	392
+d	_cargo	642	643
+d	_cart	255	256
+d	_centos	491	492
+d	_cert	658	659
+d	_certificate	658	659
+d	_certificates	658	659
+d	_certs	658	659
+d	_cfg	283	284
+d	_cfgs	283	284
+d	_cfn-gen	397	398
+d	_changes	327	328
+d	_changeset	257	258
+d	_changesets	257	258
+d	_chat	513	514
+d	_chats	513	514
+d	_ci	259	260
+d	_cipher	658	659
+d	_circleci	261	262
+d	_cjs	459	460
+d	_class	263	264
+d	_classes	263	264
+d	_claude	265	266
+d	_cli	279	280
+d	_client	267	268
+d	_clients	267	268
+d	_cline_docs	269	270
+d	_clis	279	280
+d	_cloud-firestore	379	380
+d	_cloud-functions	271	272
+d	_cloudflare	273	274
+d	_cloudfunctions	271	272
+d	_cluster	275	276
+d	_clusters	275	276
+d	_cmd	279	280
+d	_cobol	277	278
+d	_code	678	679
+d	_color	718	719
+d	_colors	718	719
+d	_colour	718	719
+d	_colours	718	719
+d	_command	279	280
+d	_commandline	279	280
+d	_commands	279	280
+d	_common	668	669
+d	_compiled	337	338
+d	_components	281	282
+d	_composable	391	392
+d	_composables	391	392
+d	_concept	527	528
+d	_concepts	527	528
+d	_conf	283	284
+d	_config	283	284
+d	_configs	283	284
+d	_configuration	283	284
+d	_configurations	283	284
+d	_confs	283	284
+d	_connection	285	286
+d	_connections	285	286
+d	_console	287	288
+d	_const	289	290
+d	_constant	289	290
+d	_constants	289	290
+d	_consts	289	290
+d	_container	291	292
+d	_containers	291	292
+d	_content	293	294
+d	_contents	293	294
+d	_context	295	296
+d	_contexts	295	296
+d	_contract	297	298
+d	_contract-test	297	298
+d	_contract-testing	297	298
+d	_contract-tests	297	298
+d	_contracts	297	298
+d	_controller	299	300
+d	_controllers	299	300
+d	_controls	299	300
+d	_conversation	513	514
+d	_conversations	513	514
+d	_core	301	302
+d	_coverage	303	304
+d	_crash	357	358
+d	_crashes	357	358
+d	_crates	485	486
+d	_css	305	306
+d	_cts	730	731
+d	_cubit	249	250
+d	_cubits	249	250
+d	_cue	307	308
+d	_cues	307	308
+d	_cursor	309	310
+d	_custom	313	314
+d	_customs	313	314
+d	_cypher	658	659
+d	_cypress	315	316
+d	_dal	317	318
+d	_dart	319	320
+d	_dart_tool	319	320
+d	_dart_tools	319	320
+d	_data	321	322
+d	_data-access	317	318
+d	_data-access-layer	317	318
+d	_database	321	322
+d	_databases	321	322
+d	_db	321	322
+d	_deb	491	492
+d	_debian	491	492
+d	_debug	323	324
+d	_debugger	323	324
+d	_debugging	323	324
+d	_decorator	325	326
+d	_decorators	325	326
+d	_deepin	491	492
+d	_delta	327	328
+d	_deltas	327	328
+d	_demo	363	364
+d	_demos	363	364
+d	_dependencies	568	569
+d	_deprecated	330	329
+d	_design	718	719
+d	_designs	718	719
+d	_desktop	331	332
+d	_dev	334	333
+d	_devcontainer	291	292
+d	_development	334	333
+d	_devpackages	568	569
+d	_devtools	722	723
+d	_dialog	513	514
+d	_dialogs	513	514
+d	_diary	341	342
+d	_directive	335	336
+d	_directives	335	336
+d	_display	331	332
+d	_dist	337	338
+d	_distribution	337	338
+d	_doc	341	342
+d	_docker	339	340
+d	_dockerfiles	339	340
+d	_dockerhub	339	340
+d	_docs	341	342
+d	_document	341	342
+d	_documentation	341	342
+d	_documents	341	342
+d	_download	343	344
+d	_downloader	343	344
+d	_downloaders	343	344
+d	_downloads	343	344
+d	_draft	527	528
+d	_drafts	527	528
+d	_drizzle	345	346
+d	_ds_store	503	504
+d	_dump	347	348
+d	_dumps	347	348
+d	_e2e	303	304
+d	_eas	350	349
+d	_easing	205	206
+d	_easings	205	206
+d	_element	351	352
+d	_elements	351	352
+d	_email	505	506
+d	_emails	505	506
+d	_enum	353	354
+d	_enums	353	354
+d	_env	355	356
+d	_environment	355	356
+d	_environments	355	356
+d	_envs	355	356
+d	_err	357	358
+d	_error	357	358
+d	_errors	357	358
+d	_errs	357	358
+d	_eslint	359	360
+d	_eslint-config	359	360
+d	_eslint-configs	359	360
+d	_eslint-plugin	359	360
+d	_eslint-plugins	359	360
+d	_etc	566	567
+d	_event	361	362
+d	_events	361	362
+d	_example	363	364
+d	_examples	363	364
+d	_expo	365	366
+d	_expo-shared	365	366
+d	_export	367	368
+d	_exported	367	368
+d	_exports	367	368
+d	_extension	582	583
+d	_extensions	582	583
+d	_external	485	486
+d	_externals	485	486
+d	_extra	566	567
+d	_extras	566	567
+d	_fastlane	369	370
+d	_favicon	371	372
+d	_favicons	371	372
+d	_feat	373	374
+d	_feats	373	374
+d	_feature	373	374
+d	_features	373	374
+d	_fig	437	438
+d	_figs	437	438
+d	_figure	437	438
+d	_figures	437	438
+d	_filter	375	376
+d	_filters	375	376
+d	_firebase	377	378
+d	_firebase-cloud-functions	271	272
+d	_firebase-cloudfunctions	271	272
+d	_firebase-firestore	379	380
+d	_firestore	379	380
+d	_fixture	527	528
+d	_fixtures	527	528
+d	_flow-typed	381	382
+d	_flutter	383	384
+d	_font	385	386
+d	_fonts	385	386
+d	_forgejo	387	388
+d	_form	389	390
+d	_forms	389	390
+d	_forum	513	514
+d	_fragments	281	282
+d	_frontend	267	268
+d	_frontends	267	268
+d	_func	391	392
+d	_funcs	391	392
+d	_function	391	392
+d	_functions	391	392
+d	_game	287	288
+d	_gamemaker	393	394
+d	_gamemaker2	393	394
+d	_games	287	288
+d	_gcp	231	232
+d	_gemini	395	396
+d	_gemini-ai	395	396
+d	_geminiai	395	396
+d	_gen	397	398
+d	_generated	397	398
+d	_generator	397	398
+d	_generators	397	398
+d	_gens	397	398
+d	_git	401	402
+d	_gitea	403	404
+d	_gitea/workflows	406	405
+d	_githooks	401	402
+d	_github	407	408
+d	_github/issue_template	712	713
+d	_github/pull_request_template	712	713
+d	_github/workflows	399	400
+d	_gitlab	409	410
+d	_global	411	412
+d	_glsl	666	667
+d	_go	413	414
+d	_godot	415	416
+d	_godot-cpp	415	416
+d	_golang	413	414
+d	_gql	419	420
+d	_gradle	417	418
+d	_graphql	419	420
+d	_guard	421	422
+d	_guards	421	422
+d	_gui	732	733
+d	_gulp	423	424
+d	_gulp-tasks	423	424
+d	_gulpfile.babel.js	423	424
+d	_gulpfile.js	423	424
+d	_gulpfile.mjs	423	424
+d	_gulpfile.ts	423	424
+d	_gulpfiles	423	424
+d	_handler	299	300
+d	_handlers	299	300
+d	_helm	425	426
+d	_helmchart	425	426
+d	_helmcharts	425	426
+d	_helper	427	428
+d	_helpers	427	428
+d	_hg	511	512
+d	_hgext	511	512
+d	_hghooks	511	512
+d	_histories	235	236
+d	_history	235	236
+d	_hlsl	666	667
+d	_home	429	430
+d	_hook	431	432
+d	_hooks	431	432
+d	_html	748	749
+d	_husky	433	434
+d	_i18n	435	436
+d	_ico	437	438
+d	_icon	437	438
+d	_icons	437	438
+d	_icos	437	438
+d	_idea	447	448
+d	_image	437	438
+d	_images	437	438
+d	_img	437	438
+d	_imgs	437	438
+d	_import	439	440
+d	_imported	439	440
+d	_imports	439	440
+d	_in	443	444
+d	_inc	441	442
+d	_inc64	441	442
+d	_include	441	442
+d	_includes	441	442
+d	_infra	662	663
+d	_infrastructure	662	663
+d	_input	443	444
+d	_inputs	443	444
+d	_instruction	446	445
+d	_instructions	446	445
+d	_integration	285	286
+d	_integration-test	303	304
+d	_integration-tests	303	304
+d	_integrations	285	286
+d	_interceptor	451	452
+d	_interceptors	451	452
+d	_interface	453	454
+d	_interfaces	453	454
+d	_internationalization	435	436
+d	_inventories	662	663
+d	_inventory	662	663
+d	_io	443	444
+d	_ios	455	456
+d	_ipad	503	504
+d	_iphone	503	504
+d	_ipod	503	504
+d	_ipynb	469	470
+d	_it	303	304
+d	_j2	461	462
+d	_java	457	458
+d	_javascript	459	460
+d	_javascripts	459	460
+d	_jinja	461	462
+d	_jinja2	461	462
+d	_job	465	466
+d	_jobs	465	466
+d	_js	459	460
+d	_json	467	468
+d	_jsonc	467	468
+d	_jsonl	467	468
+d	_jsons	467	468
+d	_jupyter	469	470
+d	_jwt	471	472
+d	_k8s	475	476
+d	_key	471	472
+d	_keys	471	472
+d	_kit	722	723
+d	_kits	722	723
+d	_knowledge	341	342
+d	_kotlin	473	474
+d	_kql	477	478
+d	_kubernetes	475	476
+d	_kusto	477	478
+d	_l10n	435	436
+d	_lambda	391	392
+d	_lambdas	391	392
+d	_landing	429	430
+d	_lang	435	436
+d	_langs	435	436
+d	_language	435	436
+d	_languages	435	436
+d	_layout	479	480
+d	_layouts	479	480
+d	_lefthook	481	482
+d	_lefthook-local	481	482
+d	_less	483	484
+d	_lib	485	486
+d	_lib64	485	486
+d	_libraries	485	486
+d	_library	485	486
+d	_libs	485	486
+d	_license	487	488
+d	_licenses	487	488
+d	_link	489	490
+d	_links	489	490
+d	_linux	491	492
+d	_linuxbsd	491	492
+d	_liquibase	493	494
+d	_locale	435	436
+d	_locales	435	436
+d	_localization	435	436
+d	_log	495	496
+d	_logging	495	496
+d	_logic	391	392
+d	_logs	495	496
+d	_lottie	497	498
+d	_lottiefiles	497	498
+d	_lotties	497	498
+d	_lua	499	500
+d	_luau	501	502
+d	_mac	503	504
+d	_macbook	503	504
+d	_macbook-air	503	504
+d	_macos	503	504
+d	_macosx	503	504
+d	_mail	505	506
+d	_mailers	505	506
+d	_mails	505	506
+d	_main	429	430
+d	_manager	199	200
+d	_managers	199	200
+d	_mapping	507	508
+d	_mappings	507	508
+d	_markdown	509	510
+d	_math	391	392
+d	_maths	391	392
+d	_md	509	510
+d	_measure	241	242
+d	_measurement	241	242
+d	_measures	241	242
+d	_media	746	747
+d	_message	513	514
+d	_messages	513	514
+d	_messaging	513	514
+d	_meta	515	516
+d	_meta-inf	283	284
+d	_metadata	515	516
+d	_metro	517	518
+d	_middleware	519	520
+d	_middlewares	519	520
+d	_migration	521	522
+d	_migrations	521	522
+d	_mint	491	492
+d	_misc	566	567
+d	_miscellaneous	566	567
+d	_mjml	523	524
+d	_mjs	459	460
+d	_mobile	525	526
+d	_mobiles	525	526
+d	_mock	527	528
+d	_mocks	527	528
+d	_mod	582	583
+d	_modding	582	583
+d	_model	263	264
+d	_models	263	264
+d	_moderator	199	200
+d	_moderators	199	200
+d	_mods	582	583
+d	_module	582	583
+d	_modules	582	583
+d	_mojo	529	530
+d	_molecule	531	532
+d	_molecules	531	532
+d	_moon	533	534
+d	_motion	205	206
+d	_motions	205	206
+d	_movie	746	747
+d	_movies	746	747
+d	_mq	608	609
+d	_mts	730	731
+d	_music	227	228
+d	_navigation	638	639
+d	_navigations	638	639
+d	_netlify	535	536
+d	_news	341	342
+d	_next	537	538
+d	_nginx	539	540
+d	_node	555	556
+d	_node_modules	555	556
+d	_nodejs	555	556
+d	_note	341	342
+d	_notebook	469	470
+d	_notebooks	469	470
+d	_notes	341	342
+d	_now	742	743
+d	_nuxt	557	558
+d	_nyc-output	303	304
+d	_nyc_output	303	304
+d	_obsidian	559	560
+d	_opencode	562	563
+d	_option	283	284
+d	_options	283	284
+d	_organism	564	565
+d	_organisms	564	565
+d	_osx	503	504
+d	_other	566	567
+d	_others	566	567
+d	_out	337	338
+d	_output	337	338
+d	_outputs	337	338
+d	_package	568	569
+d	_packages	568	569
+d	_pact	297	298
+d	_pacts	297	298
+d	_page	748	749
+d	_pages	748	749
+d	_palette	718	719
+d	_palettes	718	719
+d	_partial	441	442
+d	_partials	441	442
+d	_patches	401	402
+d	_pdf	570	571
+d	_pdfs	570	571
+d	_pdm-build	572	573
+d	_pdm-plugins	572	573
+d	_perf	241	242
+d	_performance	241	242
+d	_phone	525	526
+d	_phones	525	526
+d	_photo	437	438
+d	_photograph	437	438
+d	_photographs	437	438
+d	_photos	437	438
+d	_php	574	575
+d	_phpmailer	576	577
+d	_pic	437	438
+d	_pics	437	438
+d	_picture	437	438
+d	_pictures	437	438
+d	_pipe	578	579
+d	_pipeline	578	579
+d	_pipelines	578	579
+d	_pipes	578	579
+d	_pkg	568	569
+d	_pkgs	568	569
+d	_plastic	580	581
+d	_playground	646	647
+d	_playgrounds	646	647
+d	_playlist	227	228
+d	_playlists	227	228
+d	_plugin	582	583
+d	_plugins	582	583
+d	_policies	584	585
+d	_policy	584	585
+d	_popos	491	492
+d	_portability	525	526
+d	_portable	525	526
+d	_post	341	342
+d	_postman	586	587
+d	_posts	341	342
+d	_powershell	588	589
+d	_pref	283	284
+d	_preference	283	284
+d	_preferences	283	284
+d	_prefs	283	284
+d	_presentation	732	733
+d	_preview	632	633
+d	_previews	632	633
+d	_prisma	590	591
+d	_prisma/schema	590	591
+d	_private	592	593
+d	_profiling	241	242
+d	_proj	594	595
+d	_project	594	595
+d	_projects	594	595
+d	_projs	594	595
+d	_prompt	596	597
+d	_prompts	596	597
+d	_properties	283	284
+d	_props	283	284
+d	_proto	598	599
+d	_protobuf	598	599
+d	_protobufs	598	599
+d	_protos	598	599
+d	_provider	299	300
+d	_providers	299	300
+d	_proxy	600	601
+d	_ps	588	589
+d	_ps1	588	589
+d	_ps4	287	288
+d	_ps5	287	288
+d	_public	600	601
+d	_public_html	748	749
+d	_pwa	267	268
+d	_pycache	602	603
+d	_pytest_cache	602	603
+d	_python	602	603
+d	_pytorch	604	605
+d	_quasar	606	607
+d	_queue	608	609
+d	_queues	608	609
+d	_r	610	611
+d	_recordings	227	228
+d	_redis	615	614
+d	_redis-db	615	614
+d	_redislabs	615	614
+d	_release	337	338
+d	_remote	285	286
+d	_remotes	285	286
+d	_repo	626	627
+d	_report	630	631
+d	_reports	630	631
+d	_repos	626	627
+d	_repositories	626	627
+d	_repository	626	627
+d	_res	630	631
+d	_resolver	628	629
+d	_resolvers	628	629
+d	_resource	630	631
+d	_resources	630	631
+d	_restapi	209	210
+d	_review	632	633
+d	_reviewed	632	633
+d	_reviews	632	633
+d	_revisal	632	633
+d	_revisals	632	633
+d	_robot	634	635
+d	_robots	634	635
+d	_router	638	639
+d	_routers	638	639
+d	_routes	638	639
+d	_routing	638	639
+d	_rule	640	641
+d	_rules	640	641
+d	_rust	642	643
+d	_salt	644	645
+d	_saltstack	644	645
+d	_sample	363	364
+d	_sample-data	363	364
+d	_samples	363	364
+d	_sandbox	646	647
+d	_sandboxes	646	647
+d	_sass	648	649
+d	_scala	650	651
+d	_schema	263	264
+d	_schemas	263	264
+d	_sconf_temp	652	653
+d	_scons	652	653
+d	_scons_cache	652	653
+d	_scrap	655	654
+d	_screen	748	749
+d	_screengrab	437	438
+d	_screengrabs	437	438
+d	_screens	748	749
+d	_screenshot	437	438
+d	_screenshots	437	438
+d	_script	656	657
+d	_scripting	656	657
+d	_scripts	656	657
+d	_scss	648	649
+d	_secret	471	472
+d	_secrets	471	472
+d	_secure	658	659
+d	_security	658	659
+d	_seed	660	661
+d	_seeders	660	661
+d	_seeding	660	661
+d	_seeds	660	661
+d	_server	662	663
+d	_serverless	664	665
+d	_serverpackages	568	569
+d	_servers	662	663
+d	_service	299	300
+d	_services	299	300
+d	_setting	283	284
+d	_settings	283	284
+d	_shader	666	667
+d	_shaders	666	667
+d	_shared	668	669
+d	_shop	255	256
+d	_shopping	255	256
+d	_shopping-cart	255	256
+d	_sim	670	671
+d	_sims	670	671
+d	_simulation	670	671
+d	_simulations	670	671
+d	_site	600	601
+d	_sketch	527	528
+d	_sketches	527	528
+d	_skill	672	673
+d	_skills	672	673
+d	_smtp	505	506
+d	_snap	674	675
+d	_snapcraft	674	675
+d	_snapshots	716	717
+d	_snippet	676	677
+d	_snippets	676	677
+d	_song	227	228
+d	_songs	227	228
+d	_sound	227	228
+d	_sounds	227	228
+d	_source	678	679
+d	_sources	678	679
+d	_spa	267	268
+d	_spec	716	717
+d	_specs	716	717
+d	_spellcheck	700	701
+d	_spellcheckers	700	701
+d	_sql	321	322
+d	_src	678	679
+d	_src-tauri	680	681
+d	_srcs	678	679
+d	_ssl	658	659
+d	_stack	682	683
+d	_stacks	682	683
+d	_start	429	430
+d	_static	630	631
+d	_stencil	684	685
+d	_store	686	687
+d	_stores	686	687
+d	_stories	688	689
+d	_storybook	688	689
+d	_style	305	306
+d	_styles	305	306
+d	_stylesheet	305	306
+d	_stylesheets	305	306
+d	_stylus	690	691
+d	_sublime	692	693
+d	_submodules	401	402
+d	_supabase	694	695
+d	_svelte	696	697
+d	_svelte-kit	696	697
+d	_svg	698	699
+d	_svgs	698	699
+d	_switch	287	288
+d	_syntax	700	701
+d	_syntaxes	700	701
+d	_table-of-contents	720	721
+d	_target	702	703
+d	_taskfile	704	705
+d	_taskfiles	704	705
+d	_tasks	706	707
+d	_television	708	709
+d	_temp	710	711
+d	_template	712	713
+d	_templates	712	713
+d	_terraform	714	715
+d	_test	716	717
+d	_testfiles	716	717
+d	_testing	716	717
+d	_tests	716	717
+d	_texture	437	438
+d	_textures	437	438
+d	_theme	718	719
+d	_themes	718	719
+d	_third-party	485	486
+d	_thirdparty	485	486
+d	_tickets	706	707
+d	_tls	658	659
+d	_tmp	710	711
+d	_toc	720	721
+d	_token	471	472
+d	_tokens	471	472
+d	_toolbox	722	723
+d	_toolboxes	722	723
+d	_tooling	722	723
+d	_toolkit	722	723
+d	_toolkits	722	723
+d	_tools	722	723
+d	_torch	604	605
+d	_transition	205	206
+d	_transitions	205	206
+d	_translate	435	436
+d	_translation	435	436
+d	_translations	435	436
+d	_trash	724	725
+d	_trigger	726	727
+d	_triggers	726	727
+d	_ts	730	731
+d	_turbo	728	729
+d	_tv	708	709
+d	_tx	435	436
+d	_typeface	385	386
+d	_typefaces	385	386
+d	_types	730	731
+d	_typescript	730	731
+d	_typings	730	731
+d	_ubuntu	491	492
+d	_ui	732	733
+d	_unity	734	735
+d	_unix	491	492
+d	_update	736	737
+d	_updates	736	737
+d	_upgrade	736	737
+d	_upgrades	736	737
+d	_upload	738	739
+d	_uploads	738	739
+d	_util	740	741
+d	_utilities	740	741
+d	_utility	740	741
+d	_utils	740	741
+d	_ux	732	733
+d	_validation	640	641
+d	_validations	640	641
+d	_validator	640	641
+d	_validators	640	641
+d	_vector	698	699
+d	_vectors	698	699
+d	_vendor	485	486
+d	_vendors	485	486
+d	_venv	355	356
+d	_vercel	742	743
+d	_verdaccio	744	745
+d	_vid	746	747
+d	_video	746	747
+d	_videos	746	747
+d	_vids	746	747
+d	_view	748	749
+d	_views	748	749
+d	_vm	750	751
+d	_vms	750	751
+d	_voice	227	228
+d	_voices	227	228
+d	_vscode	752	753
+d	_vscode-test	752	753
+d	_vue	754	757
+d	_vuepress	758	759
+d	_wakatime	762	763
+d	_web	600	601
+d	_webpack	764	765
+d	_website	600	601
+d	_websites	600	601
+d	_widget	281	282
+d	_widgets	281	282
+d	_wiki	341	342
+d	_win	766	767
+d	_win10	766	767
+d	_win11	766	767
+d	_win32	766	767
+d	_windows	766	767
+d	_windows10	766	767
+d	_windows11	766	767
+d	_windowsnt	766	767
+d	_windowsxp	766	767
+d	_winnt	766	767
+d	_winxp	766	767
+d	_wordpress-org	768	769
+d	_wp-content	768	769
+d	_wsl	491	492
+d	_www	600	601
+d	_wwwroot	600	601
+d	_xbox	287	288
+d	_xtask	656	657
+d	_yarn	770	771
+d	_zeabur	772	773
+d	_zed	774	775
+d	addin	582	583
+d	addins	582	583
+d	addon	582	583
+d	addons	582	583
+d	admin	199	200
+d	admins	199	200
+d	agent	634	635
+d	agents	634	635
+d	android	201	202
+d	angular	203	204
+d	anim	205	206
+d	animated	205	206
+d	animation	205	206
+d	animations	205	206
+d	anims	205	206
+d	ansible	207	208
+d	api	209	210
+d	apis	209	210
+d	apollo	211	212
+d	apollo-cache	211	212
+d	apollo-client	211	212
+d	apollo-config	211	212
+d	app	213	214
+d	apple	503	504
+d	application	213	214
+d	applications	213	214
+d	apps	213	214
+d	appwrite	215	216
+d	arc	217	218
+d	archival	217	218
+d	archive	217	218
+d	archives	217	218
+d	arcs	217	218
+d	article	341	342
+d	articles	341	342
+d	asm	219	220
+d	assembly	219	220
+d	asset	630	631
+d	assets	630	631
+d	astro	221	222
+d	atom	223	224
+d	atoms	223	224
+d	attachment	225	226
+d	attachments	225	226
+d	aud	227	228
+d	audio	227	228
+d	audios	227	228
+d	auds	227	228
+d	aurelia_project	229	230
+d	auth	658	659
+d	authentication	658	659
+d	auto	397	398
+d	aws	231	232
+d	azure	231	232
+d	azure-pipelines	233	234
+d	azure-pipelines-ci	233	234
+d	back-up	235	236
+d	back-ups	235	236
+d	backend	662	663
+d	backends	662	663
+d	backup	235	236
+d	backups	235	236
+d	bak	235	236
+d	baks	235	236
+d	base	237	238
+d	bases	237	238
+d	batch	239	240
+d	batches	239	240
+d	batchs	239	240
+d	bench	241	242
+d	benches	241	242
+d	benchmark	241	242
+d	benchmarks	241	242
+d	bibliographies	243	244
+d	bibliography	243	244
+d	bicep	245	246
+d	bin	337	338
+d	bkp	235	236
+d	bkps	235	236
+d	blender	247	248
+d	blender-assets	247	248
+d	blender-files	247	248
+d	blender-models	247	248
+d	blender-project	247	248
+d	bloc	249	250
+d	blocs	249	250
+d	blog	341	342
+d	book	243	244
+d	books	243	244
+d	bot	634	635
+d	bots	634	635
+d	bower_components	251	252
+d	browser	600	601
+d	browsers	600	601
+d	build	337	338
+d	buildkite	253	254
+d	builds	337	338
+d	built	337	338
+d	bull	608	609
+d	cache	710	711
+d	cached	710	711
+d	calc	391	392
+d	calcs	391	392
+d	calculation	391	392
+d	calculations	391	392
+d	cargo	642	643
+d	cart	255	256
+d	centos	491	492
+d	cert	658	659
+d	certificate	658	659
+d	certificates	658	659
+d	certs	658	659
+d	cfg	283	284
+d	cfgs	283	284
+d	cfn-gen	397	398
+d	changes	327	328
+d	changeset	257	258
+d	changesets	257	258
+d	chat	513	514
+d	chats	513	514
+d	ci	259	260
+d	cipher	658	659
+d	circleci	261	262
+d	cjs	459	460
+d	class	263	264
+d	classes	263	264
+d	claude	265	266
+d	cli	279	280
+d	client	267	268
+d	clients	267	268
+d	cline_docs	269	270
+d	clis	279	280
+d	cloud-firestore	379	380
+d	cloud-functions	271	272
+d	cloudflare	273	274
+d	cloudfunctions	271	272
+d	cluster	275	276
+d	clusters	275	276
+d	cmd	279	280
+d	cobol	277	278
+d	code	678	679
+d	color	718	719
+d	colors	718	719
+d	colour	718	719
+d	colours	718	719
+d	command	279	280
+d	commandline	279	280
+d	commands	279	280
+d	common	668	669
+d	compiled	337	338
+d	components	281	282
+d	composable	391	392
+d	composables	391	392
+d	concept	527	528
+d	concepts	527	528
+d	conf	283	284
+d	config	283	284
+d	configs	283	284
+d	configuration	283	284
+d	configurations	283	284
+d	confs	283	284
+d	connection	285	286
+d	connections	285	286
+d	console	287	288
+d	const	289	290
+d	constant	289	290
+d	constants	289	290
+d	consts	289	290
+d	container	291	292
+d	containers	291	292
+d	content	293	294
+d	contents	293	294
+d	context	295	296
+d	contexts	295	296
+d	contract	297	298
+d	contract-test	297	298
+d	contract-testing	297	298
+d	contract-tests	297	298
+d	contracts	297	298
+d	controller	299	300
+d	controllers	299	300
+d	controls	299	300
+d	conversation	513	514
+d	conversations	513	514
+d	core	301	302
+d	coverage	303	304
+d	crash	357	358
+d	crashes	357	358
+d	crates	485	486
+d	css	305	306
+d	cts	730	731
+d	cubit	249	250
+d	cubits	249	250
+d	cue	307	308
+d	cues	307	308
+d	cursor	309	310
+d	custom	313	314
+d	customs	313	314
+d	cypher	658	659
+d	cypress	315	316
+d	dal	317	318
+d	dart	319	320
+d	dart_tool	319	320
+d	dart_tools	319	320
+d	data	321	322
+d	data-access	317	318
+d	data-access-layer	317	318
+d	database	321	322
+d	databases	321	322
+d	db	321	322
+d	deb	491	492
+d	debian	491	492
+d	debug	323	324
+d	debugger	323	324
+d	debugging	323	324
+d	decorator	325	326
+d	decorators	325	326
+d	deepin	491	492
+d	delta	327	328
+d	deltas	327	328
+d	demo	363	364
+d	demos	363	364
+d	dependencies	568	569
+d	deprecated	330	329
+d	design	718	719
+d	designs	718	719
+d	desktop	331	332
+d	dev	334	333
+d	devcontainer	291	292
+d	development	334	333
+d	devpackages	568	569
+d	devtools	722	723
+d	dialog	513	514
+d	dialogs	513	514
+d	diary	341	342
+d	directive	335	336
+d	directives	335	336
+d	display	331	332
+d	dist	337	338
+d	distribution	337	338
+d	doc	341	342
+d	docker	339	340
+d	dockerfiles	339	340
+d	dockerhub	339	340
+d	docs	341	342
+d	document	341	342
+d	documentation	341	342
+d	documents	341	342
+d	download	343	344
+d	downloader	343	344
+d	downloaders	343	344
+d	downloads	343	344
+d	draft	527	528
+d	drafts	527	528
+d	drizzle	345	346
+d	ds_store	503	504
+d	dump	347	348
+d	dumps	347	348
+d	e2e	303	304
+d	eas	350	349
+d	easing	205	206
+d	easings	205	206
+d	element	351	352
+d	elements	351	352
+d	email	505	506
+d	emails	505	506
+d	enum	353	354
+d	enums	353	354
+d	env	355	356
+d	environment	355	356
+d	environments	355	356
+d	envs	355	356
+d	err	357	358
+d	error	357	358
+d	errors	357	358
+d	errs	357	358
+d	eslint	359	360
+d	eslint-config	359	360
+d	eslint-configs	359	360
+d	eslint-plugin	359	360
+d	eslint-plugins	359	360
+d	etc	566	567
+d	event	361	362
+d	events	361	362
+d	example	363	364
+d	examples	363	364
+d	expo	365	366
+d	expo-shared	365	366
+d	export	367	368
+d	exported	367	368
+d	exports	367	368
+d	extension	582	583
+d	extensions	582	583
+d	external	485	486
+d	externals	485	486
+d	extra	566	567
+d	extras	566	567
+d	fastlane	369	370
+d	favicon	371	372
+d	favicons	371	372
+d	feat	373	374
+d	feats	373	374
+d	feature	373	374
+d	features	373	374
+d	fig	437	438
+d	figs	437	438
+d	figure	437	438
+d	figures	437	438
+d	filter	375	376
+d	filters	375	376
+d	firebase	377	378
+d	firebase-cloud-functions	271	272
+d	firebase-cloudfunctions	271	272
+d	firebase-firestore	379	380
+d	firestore	379	380
+d	fixture	527	528
+d	fixtures	527	528
+d	flow-typed	381	382
+d	flutter	383	384
+d	font	385	386
+d	fonts	385	386
+d	forgejo	387	388
+d	form	389	390
+d	forms	389	390
+d	forum	513	514
+d	fragments	281	282
+d	frontend	267	268
+d	frontends	267	268
+d	func	391	392
+d	funcs	391	392
+d	function	391	392
+d	functions	391	392
+d	game	287	288
+d	gamemaker	393	394
+d	gamemaker2	393	394
+d	games	287	288
+d	gcp	231	232
+d	gemini	395	396
+d	gemini-ai	395	396
+d	geminiai	395	396
+d	gen	397	398
+d	generated	397	398
+d	generator	397	398
+d	generators	397	398
+d	gens	397	398
+d	git	401	402
+d	gitea	403	404
+d	gitea/workflows	406	405
+d	githooks	401	402
+d	github	407	408
+d	github/issue_template	712	713
+d	github/pull_request_template	712	713
+d	github/workflows	399	400
+d	gitlab	409	410
+d	global	411	412
+d	glsl	666	667
+d	go	413	414
+d	godot	415	416
+d	godot-cpp	415	416
+d	golang	413	414
+d	gql	419	420
+d	gradle	417	418
+d	graphql	419	420
+d	guard	421	422
+d	guards	421	422
+d	gui	732	733
+d	gulp	423	424
+d	gulp-tasks	423	424
+d	gulpfile.babel.js	423	424
+d	gulpfile.js	423	424
+d	gulpfile.mjs	423	424
+d	gulpfile.ts	423	424
+d	gulpfiles	423	424
+d	handler	299	300
+d	handlers	299	300
+d	helm	425	426
+d	helmchart	425	426
+d	helmcharts	425	426
+d	helper	427	428
+d	helpers	427	428
+d	hg	511	512
+d	hgext	511	512
+d	hghooks	511	512
+d	histories	235	236
+d	history	235	236
+d	hlsl	666	667
+d	home	429	430
+d	hook	431	432
+d	hooks	431	432
+d	html	748	749
+d	husky	433	434
+d	i18n	435	436
+d	ico	437	438
+d	icon	437	438
+d	icons	437	438
+d	icos	437	438
+d	idea	447	448
+d	image	437	438
+d	images	437	438
+d	img	437	438
+d	imgs	437	438
+d	import	439	440
+d	imported	439	440
+d	imports	439	440
+d	in	443	444
+d	inc	441	442
+d	inc64	441	442
+d	include	441	442
+d	includes	441	442
+d	infra	662	663
+d	infrastructure	662	663
+d	input	443	444
+d	inputs	443	444
+d	instruction	446	445
+d	instructions	446	445
+d	integration	285	286
+d	integration-test	303	304
+d	integration-tests	303	304
+d	integrations	285	286
+d	interceptor	451	452
+d	interceptors	451	452
+d	interface	453	454
+d	interfaces	453	454
+d	internationalization	435	436
+d	inventories	662	663
+d	inventory	662	663
+d	io	443	444
+d	ios	455	456
+d	ipad	503	504
+d	iphone	503	504
+d	ipod	503	504
+d	ipynb	469	470
+d	it	303	304
+d	j2	461	462
+d	java	457	458
+d	javascript	459	460
+d	javascripts	459	460
+d	jinja	461	462
+d	jinja2	461	462
+d	job	465	466
+d	jobs	465	466
+d	js	459	460
+d	json	467	468
+d	jsonc	467	468
+d	jsonl	467	468
+d	jsons	467	468
+d	jupyter	469	470
+d	jwt	471	472
+d	k8s	475	476
+d	key	471	472
+d	keys	471	472
+d	kit	722	723
+d	kits	722	723
+d	knowledge	341	342
+d	kotlin	473	474
+d	kql	477	478
+d	kubernetes	475	476
+d	kusto	477	478
+d	l10n	435	436
+d	lambda	391	392
+d	lambdas	391	392
+d	landing	429	430
+d	lang	435	436
+d	langs	435	436
+d	language	435	436
+d	languages	435	436
+d	layout	479	480
+d	layouts	479	480
+d	lefthook	481	482
+d	lefthook-local	481	482
+d	less	483	484
+d	lib	485	486
+d	lib64	485	486
+d	libraries	485	486
+d	library	485	486
+d	libs	485	486
+d	license	487	488
+d	licenses	487	488
+d	link	489	490
+d	links	489	490
+d	linux	491	492
+d	linuxbsd	491	492
+d	liquibase	493	494
+d	locale	435	436
+d	locales	435	436
+d	localization	435	436
+d	log	495	496
+d	logging	495	496
+d	logic	391	392
+d	logs	495	496
+d	lottie	497	498
+d	lottiefiles	497	498
+d	lotties	497	498
+d	lua	499	500
+d	luau	501	502
+d	mac	503	504
+d	macbook	503	504
+d	macbook-air	503	504
+d	macos	503	504
+d	macosx	503	504
+d	mail	505	506
+d	mailers	505	506
+d	mails	505	506
+d	main	429	430
+d	manager	199	200
+d	managers	199	200
+d	mapping	507	508
+d	mappings	507	508
+d	markdown	509	510
+d	math	391	392
+d	maths	391	392
+d	md	509	510
+d	measure	241	242
+d	measurement	241	242
+d	measures	241	242
+d	media	746	747
+d	message	513	514
+d	messages	513	514
+d	messaging	513	514
+d	meta	515	516
+d	meta-inf	283	284
+d	metadata	515	516
+d	metro	517	518
+d	middleware	519	520
+d	middlewares	519	520
+d	migration	521	522
+d	migrations	521	522
+d	mint	491	492
+d	misc	566	567
+d	miscellaneous	566	567
+d	mjml	523	524
+d	mjs	459	460
+d	mobile	525	526
+d	mobiles	525	526
+d	mock	527	528
+d	mocks	527	528
+d	mod	582	583
+d	modding	582	583
+d	model	263	264
+d	models	263	264
+d	moderator	199	200
+d	moderators	199	200
+d	mods	582	583
+d	module	582	583
+d	modules	582	583
+d	mojo	529	530
+d	molecule	531	532
+d	molecules	531	532
+d	moon	533	534
+d	motion	205	206
+d	motions	205	206
+d	movie	746	747
+d	movies	746	747
+d	mq	608	609
+d	mts	730	731
+d	music	227	228
+d	navigation	638	639
+d	navigations	638	639
+d	netlify	535	536
+d	news	341	342
+d	next	537	538
+d	nginx	539	540
+d	node	555	556
+d	node_modules	555	556
+d	nodejs	555	556
+d	note	341	342
+d	notebook	469	470
+d	notebooks	469	470
+d	notes	341	342
+d	now	742	743
+d	nuxt	557	558
+d	nyc-output	303	304
+d	nyc_output	303	304
+d	obsidian	559	560
+d	opencode	562	563
+d	option	283	284
+d	options	283	284
+d	organism	564	565
+d	organisms	564	565
+d	osx	503	504
+d	other	566	567
+d	others	566	567
+d	out	337	338
+d	output	337	338
+d	outputs	337	338
+d	package	568	569
+d	packages	568	569
+d	pact	297	298
+d	pacts	297	298
+d	page	748	749
+d	pages	748	749
+d	palette	718	719
+d	palettes	718	719
+d	partial	441	442
+d	partials	441	442
+d	patches	401	402
+d	pdf	570	571
+d	pdfs	570	571
+d	pdm-build	572	573
+d	pdm-plugins	572	573
+d	perf	241	242
+d	performance	241	242
+d	phone	525	526
+d	phones	525	526
+d	photo	437	438
+d	photograph	437	438
+d	photographs	437	438
+d	photos	437	438
+d	php	574	575
+d	phpmailer	576	577
+d	pic	437	438
+d	pics	437	438
+d	picture	437	438
+d	pictures	437	438
+d	pipe	578	579
+d	pipeline	578	579
+d	pipelines	578	579
+d	pipes	578	579
+d	pkg	568	569
+d	pkgs	568	569
+d	plastic	580	581
+d	playground	646	647
+d	playgrounds	646	647
+d	playlist	227	228
+d	playlists	227	228
+d	plugin	582	583
+d	plugins	582	583
+d	policies	584	585
+d	policy	584	585
+d	popos	491	492
+d	portability	525	526
+d	portable	525	526
+d	post	341	342
+d	postman	586	587
+d	posts	341	342
+d	powershell	588	589
+d	pref	283	284
+d	preference	283	284
+d	preferences	283	284
+d	prefs	283	284
+d	presentation	732	733
+d	preview	632	633
+d	previews	632	633
+d	prisma	590	591
+d	prisma/schema	590	591
+d	private	592	593
+d	profiling	241	242
+d	proj	594	595
+d	project	594	595
+d	projects	594	595
+d	projs	594	595
+d	prompt	596	597
+d	prompts	596	597
+d	properties	283	284
+d	props	283	284
+d	proto	598	599
+d	protobuf	598	599
+d	protobufs	598	599
+d	protos	598	599
+d	provider	299	300
+d	providers	299	300
+d	proxy	600	601
+d	ps	588	589
+d	ps1	588	589
+d	ps4	287	288
+d	ps5	287	288
+d	public	600	601
+d	public_html	748	749
+d	pwa	267	268
+d	pycache	602	603
+d	pytest_cache	602	603
+d	python	602	603
+d	pytorch	604	605
+d	quasar	606	607
+d	queue	608	609
+d	queues	608	609
+d	r	610	611
+d	recordings	227	228
+d	redis	615	614
+d	redis-db	615	614
+d	redislabs	615	614
+d	release	337	338
+d	remote	285	286
+d	remotes	285	286
+d	repo	626	627
+d	report	630	631
+d	reports	630	631
+d	repos	626	627
+d	repositories	626	627
+d	repository	626	627
+d	res	630	631
+d	resolver	628	629
+d	resolvers	628	629
+d	resource	630	631
+d	resources	630	631
+d	restapi	209	210
+d	review	632	633
+d	reviewed	632	633
+d	reviews	632	633
+d	revisal	632	633
+d	revisals	632	633
+d	robot	634	635
+d	robots	634	635
+d	router	638	639
+d	routers	638	639
+d	routes	638	639
+d	routing	638	639
+d	rule	640	641
+d	rules	640	641
+d	rust	642	643
+d	salt	644	645
+d	saltstack	644	645
+d	sample	363	364
+d	sample-data	363	364
+d	samples	363	364
+d	sandbox	646	647
+d	sandboxes	646	647
+d	sass	648	649
+d	scala	650	651
+d	schema	263	264
+d	schemas	263	264
+d	sconf_temp	652	653
+d	scons	652	653
+d	scons_cache	652	653
+d	scrap	655	654
+d	screen	748	749
+d	screengrab	437	438
+d	screengrabs	437	438
+d	screens	748	749
+d	screenshot	437	438
+d	screenshots	437	438
+d	script	656	657
+d	scripting	656	657
+d	scripts	656	657
+d	scss	648	649
+d	secret	471	472
+d	secrets	471	472
+d	secure	658	659
+d	security	658	659
+d	seed	660	661
+d	seeders	660	661
+d	seeding	660	661
+d	seeds	660	661
+d	server	662	663
+d	serverless	664	665
+d	serverpackages	568	569
+d	servers	662	663
+d	service	299	300
+d	services	299	300
+d	setting	283	284
+d	settings	283	284
+d	shader	666	667
+d	shaders	666	667
+d	shared	668	669
+d	shop	255	256
+d	shopping	255	256
+d	shopping-cart	255	256
+d	sim	670	671
+d	sims	670	671
+d	simulation	670	671
+d	simulations	670	671
+d	site	600	601
+d	sketch	527	528
+d	sketches	527	528
+d	skill	672	673
+d	skills	672	673
+d	smtp	505	506
+d	snap	674	675
+d	snapcraft	674	675
+d	snapshots	716	717
+d	snippet	676	677
+d	snippets	676	677
+d	song	227	228
+d	songs	227	228
+d	sound	227	228
+d	sounds	227	228
+d	source	678	679
+d	sources	678	679
+d	spa	267	268
+d	spec	716	717
+d	specs	716	717
+d	spellcheck	700	701
+d	spellcheckers	700	701
+d	sql	321	322
+d	src	678	679
+d	src-tauri	680	681
+d	srcs	678	679
+d	ssl	658	659
+d	stack	682	683
+d	stacks	682	683
+d	start	429	430
+d	static	630	631
+d	stencil	684	685
+d	store	686	687
+d	stores	686	687
+d	stories	688	689
+d	storybook	688	689
+d	style	305	306
+d	styles	305	306
+d	stylesheet	305	306
+d	stylesheets	305	306
+d	stylus	690	691
+d	sublime	692	693
+d	submodules	401	402
+d	supabase	694	695
+d	svelte	696	697
+d	svelte-kit	696	697
+d	svg	698	699
+d	svgs	698	699
+d	switch	287	288
+d	syntax	700	701
+d	syntaxes	700	701
+d	table-of-contents	720	721
+d	target	702	703
+d	taskfile	704	705
+d	taskfiles	704	705
+d	tasks	706	707
+d	television	708	709
+d	temp	710	711
+d	template	712	713
+d	templates	712	713
+d	terraform	714	715
+d	test	716	717
+d	testfiles	716	717
+d	testing	716	717
+d	tests	716	717
+d	texture	437	438
+d	textures	437	438
+d	theme	718	719
+d	themes	718	719
+d	third-party	485	486
+d	thirdparty	485	486
+d	tickets	706	707
+d	tls	658	659
+d	tmp	710	711
+d	toc	720	721
+d	token	471	472
+d	tokens	471	472
+d	toolbox	722	723
+d	toolboxes	722	723
+d	tooling	722	723
+d	toolkit	722	723
+d	toolkits	722	723
+d	tools	722	723
+d	torch	604	605
+d	transition	205	206
+d	transitions	205	206
+d	translate	435	436
+d	translation	435	436
+d	translations	435	436
+d	trash	724	725
+d	trigger	726	727
+d	triggers	726	727
+d	ts	730	731
+d	turbo	728	729
+d	tv	708	709
+d	tx	435	436
+d	typeface	385	386
+d	typefaces	385	386
+d	types	730	731
+d	typescript	730	731
+d	typings	730	731
+d	ubuntu	491	492
+d	ui	732	733
+d	unity	734	735
+d	unix	491	492
+d	update	736	737
+d	updates	736	737
+d	upgrade	736	737
+d	upgrades	736	737
+d	upload	738	739
+d	uploads	738	739
+d	util	740	741
+d	utilities	740	741
+d	utility	740	741
+d	utils	740	741
+d	ux	732	733
+d	validation	640	641
+d	validations	640	641
+d	validator	640	641
+d	validators	640	641
+d	vector	698	699
+d	vectors	698	699
+d	vendor	485	486
+d	vendors	485	486
+d	venv	355	356
+d	vercel	742	743
+d	verdaccio	744	745
+d	vid	746	747
+d	video	746	747
+d	videos	746	747
+d	vids	746	747
+d	view	748	749
+d	views	748	749
+d	vm	750	751
+d	vms	750	751
+d	voice	227	228
+d	voices	227	228
+d	vscode	752	753
+d	vscode-test	752	753
+d	vue	754	757
+d	vuepress	758	759
+d	wakatime	762	763
+d	web	600	601
+d	webpack	764	765
+d	website	600	601
+d	websites	600	601
+d	widget	281	282
+d	widgets	281	282
+d	wiki	341	342
+d	win	766	767
+d	win10	766	767
+d	win11	766	767
+d	win32	766	767
+d	windows	766	767
+d	windows10	766	767
+d	windows11	766	767
+d	windowsnt	766	767
+d	windowsxp	766	767
+d	winnt	766	767
+d	winxp	766	767
+d	wordpress-org	768	769
+d	wp-content	768	769
+d	wsl	491	492
+d	www	600	601
+d	wwwroot	600	601
+d	xbox	287	288
+d	xtask	656	657
+d	yarn	770	771
+d	zeabur	772	773
+d	zed	774	775

@@ -1,0 +1,231 @@
+/// Long lines on more rows.
+namespace bolt.wrap_tests
+
+/// The rows a line takes in `cols` columns.
+fn rows(line: str, cols: u64) -> str {
+    let c = bolt.wrap.Cutter { cols }
+    let d = bolt.doc.Doc.new(std.bytes.of_str(line))
+    d.cells(0) { at, _, col, w => c.take(d.text.bytes[at], col, w); true }
+    let x = c.done(0) ?? return line.clone()
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for cut in x.cuts { let at = d.at_col(0, cut); out.push(line[from..at].clone()); from = at }
+    out.push(line[from..line.len()].clone())
+    "${x.indent}: ${std.text.join(out, "|")}"
+}
+
+test "a line breaks between words, and where a word is too long" {
+    assert rows("one two three", 13) == "one two three"
+    assert rows("one two three", 9) == "0: one two |three"
+    // A blank takes its place too.
+    assert rows("one two three", 7) == "0: one |two |three"
+    assert rows("abcdefghijklmno", 6) == "0: abcdef|ghijkl|mno"
+    assert rows("  - one two three", 11) == "2:   - one |two three"
+    // No room is left by the indentation.
+    assert rows("              abc", 12) == "0:             |  abc"
+    assert rows("a well-known/thing", 9) == "0: a well-|known/|thing"
+    assert rows("x (abc, def)", 8) == "0: x (abc, |def)"
+    assert rows("日本語日本語", 5) == "0: 日本|語日|本語"
+}
+
+fn send(mut a: bolt.app.App, kind: ui.InputKind, x: f32 = 0.0, y: f32 = 0.0, mods: ui.Mods = ui.Mods {}) needs { std.sys.Fs, bolt.syntax.Sitter } {
+    bolt.app.update(mut a, .Input(ui.InputEvent { kind: kind.clone(), x, y, rect: ui.Rect { x: 0.0, y: 0.0, w: 640.0, h: 500.0 }, mods, time_ns: 0 }))
+}
+
+fn press(mut a: bolt.app.App, k: ui.KeyIn, mods: ui.Mods = ui.Mods {}) needs { std.sys.Fs, bolt.syntax.Sitter } { send(mut a, .Key { key: k, repeat: false }, 0.0, 0.0, mods) }
+
+/// Every row, told by asking what is at each place on screen. A `.` is a place without text.
+fn seen(a: bolt.app.App) -> Vec<str> {
+    let f = a.frame()
+    let d = a.files[a.here()].doc
+    let out: Vec<str> = []
+    for r in 0..a.last_row(a.pane) + 1 {
+        let y = f.text.y + (r.to_f32() + 0.5) * a.settings.line_height - a.panes[a.pane].tabs[a.panes[a.pane].active].top
+        let row = ""
+        for c in 0..40 { if a.text_at(f, f.text.x + f.gutter + (c.to_f32() + 0.5) * a.cell, y) is .Some(at) { row.push(std.text.from_utf8_lossy(d.text.bytes.view_of()[at..d.text.after(at)])) } else { row.push(".") } }
+        while row.ends_with(".") { row = row[0..row.len() - 1].clone() }
+        out.push(row)
+    }
+    out
+}
+
+fn caret(a: bolt.app.App) -> str { let d = a.files[a.here()].doc; let c = d.main(); let line = d.text.line_of(c.head); "$line:${c.head - d.text.line_start(line)}" }
+
+const TEXT: str = "# Title\n\n- one two three four five six seven eight nine ten eleven\nshort\n\nlast line of this text, a long one too\n"
+
+fn note(dir: str, name: str, text: str) -> bolt.app.App needs { std.sys.Fs, std.sys.Process, std.os.Libc, bolt.syntax.Sitter } fails { std.sys.IoError } {
+    std.sys.write_text("$dir/$name", text)?
+    let a = bolt.files_tests.app(dir)
+    a.open("$dir/$name")?
+    send(mut a, .Move)
+    a
+}
+
+/// The column on screen and the row of the caret, counted from the start of the text.
+fn at_screen(a: bolt.app.App) -> str {
+    let f = a.frame()
+    let (x, y) = a.point(f, a.files[a.here()].doc.main().head)
+    "${std.f32.round((x - f.text.x - f.gutter) / a.cell).to_u64()},${std.f32.round((y - f.text.y + a.panes[a.pane].tabs[a.panes[a.pane].active].top) / a.settings.line_height).to_u64()}"
+}
+
+test "Markdown breaks its lines, and carets go by what is on screen" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = note(dir, "a.md", TEXT)?
+            let out = seen(a)
+            a.jump(3, 7)
+            a.settle()
+            let keys: Vec<ui.KeyIn> = [.Down, .Down, .Down, .Up, .End, .End, .Home, .Home, .Home, .Up]
+            for k in keys { press(mut a, k); out.push("${caret(a)} at ${at_screen(a)}") }
+            out
+        }?
+        assert got == ["# Title", "", "- one two three four five ", "six seven eight nine ten ", "eleven", "short", "", "last line of this text, a ", "long one too", "", "2:32 at 6,3", "2:57 at 6,4", "3:5 at 5,5", "2:57 at 6,4", "2:57 at 6,4", "2:57 at 6,4", "2:51 at 0,4", "2:0 at 0,2", "2:0 at 0,2", "1:0 at 0,1"]
+    }
+}
+
+fn told(x: bolt.wrap.Wrapped) -> str { "${x.line}:${x.cuts} ${x.indent}\n" }
+
+/// The breaks of the whole text, made anew.
+fn fresh(a: bolt.app.App) -> str {
+    let d = a.files[a.here()].doc
+    let cols = a.panes[0].tabs[0].folds.wraps.cols
+    let out = ""
+    for line in 0..d.text.lines() {
+        let c = bolt.wrap.Cutter { cols }
+        d.cells(line) { at, _, col, w => c.take(d.text.bytes[at], col, w); true }
+        if c.done(line) is .Some(x) { out.push(told(x)) }
+    }
+    out
+}
+
+test "after any edit the breaks are those of the new text" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = note(dir, "a.md", TEXT.repeat(4))?
+            let words = ["x", "\n", "one long word and another ", "  ", "a\nb\nc", "\t", "é日"]
+            let seed: u64 = 7
+            let out: Vec<str> = []
+            for round in 0..300 {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+                let i = a.here()
+                let n = a.files[i].doc.text.len()
+                let at = (seed >> 33) % (n + 1)
+                a.files[i].doc.carets = [a.files[i].doc.whole_caret(bolt.doc.Caret { anchor: at, head: std.num.min(at + (seed >> 20) % 40, n) })]
+                if round % 9 == 8 { let _ = a.files[i].doc.undo() } else { a.files[i].doc.insert(words[(seed >> 40) % words.len()], 0) }
+                if round % 3 == 0 { continue }
+                a.settle()
+                let kept = ""
+                for x in a.panes[0].tabs[0].folds.wraps.all { kept.push(told(x)) }
+                if kept != fresh(a) { out.push("round $round") }
+                // Rows and lines go back and forth.
+                let f = a.panes[0].tabs[0].folds
+                let row: u64 = 0
+                for line in 0..a.files[i].doc.text.lines() { for k in 0..=f.wraps.more(line) { if f.spot(row) != (line, k) { out.push("row $row of $round") }; row += 1 } }
+                if row != a.last_row(0) + 1 { out.push("$row rows in $round") }
+            }
+            out
+        }?
+        assert got.is_empty()
+    }
+}
+
+test "⌥Z breaks the lines of a tab, and what was at the top stays there" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = note(dir, "a.ts", "    const all = one(two, three, four, five, six)\n".repeat(200))?
+            a.signed.push(("Ω", .WordWrap))
+            let out: Vec<str> = ["${a.last_row(0)} ${a.is_wrapped()}"]
+            let (x, y): (f32, f32) = (400.0, 200.0)
+            send(mut a, .Wheel { dx: 0.0, dy: a.settings.line_height * 50.5, precise: true }, x, y)
+            send(mut a, .Text { text: "Ω" })
+            out.push("${a.last_row(0)} ${a.top_line(0)} ${a.is_wrapped()}")
+            // Sideways there is nowhere to go.
+            send(mut a, .Wheel { dx: 90.0, dy: 0.0, precise: true }, x, y)
+            out.push("${a.panes[0].tabs[0].left}")
+            // The caret is shown on the row it is on.
+            a.jump(150, 40)
+            a.settle()
+            let (_, at) = a.point(a.frame(), a.files[0].doc.main().head)
+            let r = a.frame().text
+            out.push("${at_screen(a)} ${at >= r.y && at < r.y + r.h}")
+            send(mut a, .Text { text: "Ω" })
+            out.push("${a.last_row(0)} ${a.is_wrapped()}")
+            out
+        }?
+        assert got == ["200 false", "400 50.25 true", "0.0", "18,299 true", "200 false"]
+    }
+}
+
+test "rows go along with folds, old lines and the mouse" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = note(dir, "a.md", "- one two three four five six seven eight nine\n  - hidden, and long as well, longer than a row\n  - two\n- last of all the lines that are here to be broken\n")?
+            let out: Vec<str> = []
+            a.panes[0].tabs[0].opened = [3]
+            bolt.app.App.take_sides(mut a, a.files[0].path.clone(), .Some(std.bytes.of_str("- one two three four five six seven eight nine\n  - hidden, and long as well, longer than a row\n  - two\n- the last one was another, and it had more words than fit on two rows, or so it seems\n")), .None)
+            a.settle()
+            out.append_move(seen(a))
+            bolt.app.update(mut a, .Run(.Fold))
+            out.push("--")
+            out.append_move(seen(a))
+            // A click on the second row of the first line, and one past the end of its first.
+            let f = a.frame()
+            let spots: Vec<(u64, u64)> = [(6, 1), (28, 0)]
+            for (col, row) in spots {
+                send(mut a, .Down { button: .Left, clicks: 1 }, f.text.x + f.gutter + col.to_f32() * a.cell, f.text.y + (row.to_f32() + 0.5) * a.settings.line_height)
+                send(mut a, .Up { button: .Left })
+                out.push("${caret(a)} at ${at_screen(a)}")
+            }
+            press(mut a, .Down)
+            press(mut a, .Down)
+            out.push("${caret(a)} at ${at_screen(a)}")
+            out
+        }?
+        // The rows of the old line answer for the line after them.
+        let last = "- last of all the lines "
+        assert got == [
+            "- one two three four five ", "six seven eight nine", "  - hidden, and long as ", "..well, longer than a row", "  - two", last.clone(), last.clone(), last.clone(), last.clone(), last.clone(), "that are here to be broken", "", "--"
+            "- one two three four five ", "six seven eight nine", last.clone(), last.clone(), last.clone(), last.clone(), last.clone(), "that are here to be broken", ""
+            "0:32 at 6,1", "0:25 at 25,0", "3:23 at 23,6",
+        ]
+    }
+}
+
+test "another pane keeps its text still while lines are added over it" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = note(dir, "a.md", "some words that are too many for one row of this pane\n".repeat(100))?
+            bolt.app.update(mut a, .Run(.SplitDown))
+            send(mut a, .Wheel { dx: 0.0, dy: a.settings.line_height * 60.0, precise: true }, 400.0, 150.0)
+            let out = ["${a.pane} ${a.top_line(0)}"]
+            a.jump(1, 1)
+            a.settle()
+            a.paste("new and long enough to take more than a single row here\nx\n")
+            a.settle()
+            out.push("${a.top_line(0)}")
+            // A session keeps the line, whatever the rows.
+            out.push("${a.plain_top(a.panes[0].tabs[0]) / a.settings.line_height}")
+            out
+        }?
+        assert got == ["1 20.0", "22.0", "22.0"]
+    }
+}
+
+test "what is selected on the second row of a line can be taken there, and not beside it" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let text = ""
+            for _ in 0..60 { text.push("word ") }
+            bolt.files_tests.put("$dir/a.md", "$text\n")?
+            let a = bolt.files_tests.app(dir)
+            a.open("$dir/a.md")?
+            a.settle()
+            a.settle()
+            a.files[0].doc.carets = [bolt.doc.Caret { anchor: 200, head: 210 }]
+            let f = a.frame()
+            let (x, y) = a.point(f, 200)
+            ["${y > f.text.y + 1.0} ${a.on_picked(x + 20.0, y + 5.0)} ${a.on_picked(x - 20.0, y + 5.0)} ${a.on_picked(x + 20.0, y - 10.0)}"]
+        }?
+        assert got == ["true true false false"]
+    }
+}

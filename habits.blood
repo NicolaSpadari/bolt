@@ -1,0 +1,48 @@
+/// Which commands were run from the palette, and with which words: the ones run last come first, `↑` and `↓` bring the words back. As in Bolt.
+namespace bolt.app
+
+const HABITS_MOST: u64 = 200
+
+@derive(std.Json)
+pub struct Habit { pub name: str, pub words: str }
+
+/// The last one first.
+@derive(std.Json)
+pub struct Habits { pub all: Vec<Habit> = [] }
+
+/// Where a command stands among the ones that were run, from 1; 0 when it never was.
+fn Habits.rank(h: Habits, name: str) -> u64 { if h.all.view_of().find_index({ x => x.name == name }) is .Some(i) { i + 1 } else { 0 } }
+
+fn App.note_habit(mut a: App, name: str, words: str) {
+    a.habits.all.retain { x => x.name != name || x.words != words }
+    let _ = try a.habits.all.insert(0, Habit { name: name.clone(), words: words.trim() })
+    a.habits.all.truncate(HABITS_MOST)
+    a.effects.push(.Habits)
+}
+
+/// Forgets a command and the words it was found with.
+fn App.drop_habit(mut a: App, name: str) {
+    a.habits.all.retain { x => x.name != name }
+    a.effects.push(.Habits)
+    a.renew_finder()
+}
+
+/// The words used before that begin as what was being typed, the last ones first. False when the key is for the list.
+fn App.recall_words(mut a: App, back: bool) -> bool {
+    if !(a.finder.kind() is .Commands) { return false }
+    let now = a.finder.field.value[1..a.finder.field.value.len()].clone()
+    let walking = if a.recalled is .Some(r) { r.1 == now } else { false }
+    if !walking && (!back || a.finder.pick > 0) { a.recalled = .None; return false }
+    let start = if a.recalled is .Some(r) { if walking { r.0.clone() } else { now.clone() } } else { now.clone() }
+    let known: Vec<str> = []
+    for h in a.habits.all { if !h.words.is_empty() && h.words.starts_with(start) && !known.contains(h.words) { known.push(h.words.clone()) } }
+    let at: Option<u64> = if walking { known.view_of().find_index({ w => w == now }) } else { .None }
+    let next: Option<str> = if back { known.get_cloned(if at is .Some(i) { i + 1 } else { 0 }) } else if at is .Some(i) { if i > 0 { .Some(known[i - 1].clone()) } else { .Some(start.clone()) } } else { .None }
+    // Before the oldest there is nothing, but the key was for the words.
+    let Option.Some(w) = next else { return walking }
+    a.recalled = if !back && at == .Some(0) { .None } else { .Some((start, w.clone())) }
+    a.finder.field.set(">$w")
+    a.finder.field.select(w.len() + 1, w.len() + 1)
+    a.refresh_finder()
+    true
+}

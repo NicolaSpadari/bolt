@@ -1,0 +1,52 @@
+namespace lab
+
+pub linear struct Asks { queue: std.sync.Receiver<(u64, str)>, latest: std.sync.Shared<std.sync.Atomic<u64>>, post: Post<Found> }
+
+/// One long-lived worker: takes requests, drops the ones that are no longer the latest,
+/// and spreads each over the pool.
+fn ask_loop(move a: Asks) needs { std.sys.Fs, std.os.Libc, std.tasks.Tasks } {
+    let Asks { queue, latest, post } = move a
+    loop {
+        let (job, word) = queue.recv() catch { std.sync.ChannelClosed { .. } => break }
+        let files: Vec<str> = ["$word.a", "$word.b"]
+        let old = latest.with { l => l.load(.Relaxed) != job }
+        if old { continue }
+        let names = std.tasks.par_map_dynamic(files, 16) { f =>
+            if latest.with({ l => l.load(.Relaxed) != job }) { "" } else { std.text.ascii_lower_str(f) }
+        }
+        let _ = post.send(.Files { job, names: move names })
+    }
+    std.sync.Receiver.release(move queue)
+    std.sync.Shared.release_atomic(move latest)
+    Post.close(move post)
+}
+
+fn drop_asks(move a: Asks) needs { std.os.Libc } {
+    let Asks { queue, latest, post } = move a
+    std.sync.Receiver.release(move queue)
+    std.sync.Shared.release_atomic(move latest)
+    Post.close(move post)
+}
+
+test "only the latest request answers" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live, std.tasks.PoolTasks } {
+        let m = Mail.open<Found>()?
+        defer Mail.close(move m)
+        let latest = std.sync.Shared.new_atomic<u64>(0)
+        defer std.sync.Shared.release_atomic(move latest)
+        let ch = std.sync.Channel.unbounded<(u64, str)>()
+        defer std.sync.Channel.release(move ch)
+        let post = m.post()?
+        latest.with { l => l.store(2, .Relaxed) }
+        let _ = ch.send((1, "OLD"))
+        let _ = ch.send((2, "NEW"))
+        let queue = ch.with_receiver { rx => rx.share() }
+        ch.close()
+        let t = thread(Asks { queue: move queue, latest: latest.share(), post: move post }, { move a => provide { std.tasks.PoolTasks } { ask_loop(move a) } }, { move a => drop_asks(move a) })
+        if move t is .Some(h) { std.sys.Thread.join(move h) }
+        let got: Vec<Found> = []
+        m.take(mut got)
+        assert got.len() == 1
+        assert got[0] is .Files { job: 2, names } && names == ["new.a", "new.b"]
+    }
+}

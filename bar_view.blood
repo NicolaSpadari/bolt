@@ -1,0 +1,68 @@
+/// The scrollbar of the text, and where in the whole file things are.
+namespace bolt.view
+
+/// The least height of a mark.
+const MARK: f32 = 5.0
+
+/// The marks of a kind, given from the top: the ones of a color that touch become one.
+struct Marks { x: f32, w: f32, unit: f32, at: Option<(f32, f32, ui.Color)> = .None }
+
+/// From row `from` to row `to`, itself included.
+fn Marks.add(mut m: Marks, y: f32, from: u64, to: u64, color: ui.Color, mut v: ui.View<bolt.app.Msg>) {
+    let top = y + from.to_f32() * m.unit
+    let end = y + to.to_f32() * m.unit + std.num.max(m.unit, MARK)
+    if m.at is .Some((a, b, c)) {
+        if b >= top - 1.0 && c == color { m.at = .Some((a, std.num.max(b, end), c)); return }
+        rect(mut v, m.x, a, m.w, b - a, c, 0.0)
+    }
+    m.at = .Some((top, end, color))
+}
+
+fn Marks.done(m: Marks, mut v: ui.View<bolt.app.Msg>) { if m.at is .Some((a, b, c)) { rect(mut v, m.x, a, m.w, b - a, c, 0.0) } }
+
+fn bar(a: bolt.app.App, f: bolt.app.Frame, mut v: ui.View<bolt.app.Msg>) {
+    if !a.bar_shown(f) { return }
+    let left = f.text.x + f.text.w - bolt.app.BAR_W
+    rect(mut v, left, f.text.y, 1.0, f.text.h, a.theme.get("scrollbar.track.border"), 0.0)
+    ruler(a, f, left + 1.0, mut v)
+    let (top, h) = a.thumb(f)
+    if a.last_row(f.pane) > 0 { rect(mut v, left, top, bolt.app.BAR_W, h, a.theme.get(if a.over_thumb(f.pane) { "scrollbar.thumb.hover_background" } else { "scrollbar.thumb.background" }), 0.0) }
+    let .Some((r, x, w)) = a.slider(f) else { return }
+    rect(mut v, r.x, r.y, r.w, 1.0, a.theme.get("scrollbar.track.border"), 0.0)
+    rect(mut v, x, r.y, w, r.h, a.theme.get(if a.drag is .Slide(_) || a.drag is .Idle && a.on_slider(f.pane) && a.px >= x && a.px < x + w { "scrollbar.thumb.hover_background" } else { "scrollbar.thumb.background" }), 0.0)
+}
+
+/// Three columns: changes, matches, problems. Conflicts and carets go across.
+fn ruler(a: bolt.app.App, f: bolt.app.Frame, x: f32, mut v: ui.View<bolt.app.Msg>) {
+    let own = a.panes[f.pane]
+    let tab = own.tabs[own.active]
+    let t = a.files[tab.file]
+    let unit = a.bar_unit(f)
+    let y = f.text.y
+    if a.is_untracked(t.path) { rect(mut v, x, y, 4.0, a.last_row(f.pane).to_f32() * unit + std.num.max(unit, MARK), a.theme.get("version_control.added"), 0.0) }
+    let all: Vec<bolt.app.Hunk> = [bolt.app.Hunk { from: bolt.app.new_line_of(t.match_.hunks, h.from), to: bolt.app.new_line_of(t.match_.hunks, h.to), ..h } for h in t.match_.staged]
+    all.append_move(t.match_.hunks.clone())
+    let m = Marks { x, w: 4.0, unit }
+    for h in all {
+        let color = if h.from == h.to { "version_control.deleted" } else if h.old == h.old_to { "version_control.added" } else { "version_control.modified" }
+        m.add(y, first_row(t, tab, h.from), if h.to > h.from + 1 { first_row(t, tab, h.to - 1) } else { first_row(t, tab, h.from) }, a.theme.get(color), mut v)
+    }
+    m.done(mut v)
+    let m = Marks { x: x + 4.0, w: 4.0, unit }
+    let info = a.theme.get("info")
+    if own.find.open { for s in own.find.hits { m.add(y, a.row_of_byte(f.pane, s.lo), a.row_of_byte(f.pane, s.hi), info, mut v) } } else if !tab.bar.same.is_empty() { for at in tab.bar.same { let r = a.row_of_byte(f.pane, at); m.add(y, r, r, info, mut v) } } else if a.uses_here(f.pane) { for s in a.uses.spots { let r = a.row_of_byte(f.pane, s.from.to_u64()); m.add(y, r, r, info.with_alpha(0.5), mut v) } }
+    m.done(mut v)
+    // The worst ones are drawn last.
+    if a.settings.problems { for k in 0..4u64 {
+        let m = Marks { x: x + 8.0, w: 4.0, unit }
+        for p in t.problems { if std.num.clamp(p.level, 1, 4) == 4 - k { m.add(y, first_row(t, tab, p.at.line), first_row(t, tab, p.at.end_line), a.theme.get(level(p.level)), mut v) } }
+        m.done(mut v)
+    } }
+    let m = Marks { x, w: 12.0, unit }
+    for c in t.match_.clashes { m.add(y, first_row(t, tab, c.from), first_row(t, tab, c.to), a.theme.get("version_control.conflict"), mut v) }
+    m.done(mut v)
+    let carets = carets(a, f.pane)
+    if carets.len() <= 100 { for c in carets { rect(mut v, x, y + a.row_of_byte(f.pane, c.head).to_f32() * unit, bolt.app.BAR_W - 1.0, 2.0, a.theme.caret, 0.0) } }
+}
+
+fn first_row(t: bolt.app.File, tab: bolt.app.Tab, line: u64) -> u64 { tab.folds.row(std.num.min(line, t.doc.text.lines() - 1)) }

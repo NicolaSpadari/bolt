@@ -1,0 +1,516 @@
+/// What changed in a text: against the index and HEAD, in a tab of its own, at the side of the numbers and in the scrollbar; the conflicts
+/// of a merge; who wrote a line. The rules are VS Code's, the look Bolt's.
+namespace bolt.app
+
+/// Lines `from..to` of the text stand where the old one has `old..old_to`.
+@derive(Copy, Eq)
+pub struct Hunk { pub from: u64, pub to: u64, pub old: u64, pub old_to: u64 }
+
+/// A conflict by its lines: where it begins, where the first side ends, the `=======`, the last line.
+@derive(Copy, Eq)
+pub struct Clash { pub from: u64, pub mid: u64, pub split: u64, pub to: u64 }
+
+/// The words that differ in a change, as places in the old text and in the new one.
+pub struct Words { pub hunk: Hunk, pub old: Vec<(u64, u64)> = [], pub new: Vec<(u64, u64)> = [] }
+
+/// `old` is the text of the index, or the left side of a comparison; `head` that of HEAD. `hunks` go from `old` to the text, `staged`
+/// from HEAD to the index.
+pub struct Match {
+    pub old: Option<bolt.doc.Doc> = .None
+    head: Option<bolt.text.Text> = .None
+    pub hunks: Vec<Hunk> = []
+    pub staged: Vec<Hunk> = []
+    /// Of the changes that have been on screen, open, since the last edit.
+    pub words: Vec<Words> = []
+    pub clashes: Vec<Clash> = []
+    /// The colors of the whole old text, once it is shown.
+    pub paint: bolt.syntax.Paint = bolt.syntax.Paint {}
+    painted: bool = false
+    /// Grows with every other old text.
+    turn: u64 = 0
+    /// The version of the text the hunks are for.
+    laid: u64 = 0
+    pub commits: Vec<bolt.repo.Commit> = []
+    pub authors: Vec<u32> = []
+    /// How many characters the longest name of theirs has.
+    pub widest: u64 = 0
+    /// The commit that `authors` is for.
+    blamed: str = ""
+}
+
+/// The name of a text that only git has: `path` in `new`, compared with `old`. A side is `index`, `none` or a commit; for two files the old one is
+/// `=` and its path, the new one `disk`.
+pub fn ghost(old: str, new: str, path: str) -> str { "git:$old|$new:$path" }
+
+/// The two sides and the path, from the name of any tab.
+pub fn unghost(key: str) -> (str, str, str) {
+    if key.starts_with("diff:") { return ("", "", key[5..key.len()].clone()) }
+    if key.starts_with("follow:") { return ("", "", key[7..key.len()].clone()) }
+    if key.starts_with("preview:") { return ("", "", key[8..key.len()].clone()) }
+    if !key.starts_with("git:") { return ("", "", key.clone()) }
+    let bar = key.find("|") ?? return ("", "", key.clone())
+    let cut = key.find_from(":", bar) ?? return ("", "", key.clone())
+    (key[4..bar].clone(), key[bar + 1..cut].clone(), key[cut + 1..key.len()].clone())
+}
+
+pub fn File.is_ghost(t: File) -> bool { t.path.starts_with("git:") || t.is_prefs() }
+
+/// Makes the empty file that a text of git goes in, when it comes.
+fn App.conjure(mut a: App, key: str) {
+    if a.files.view_of().any({ t => t.path == key }) { return }
+    let (old, new, path) = unghost(key)
+    let doc = bolt.doc.Doc.new([], a.settings.tab, a.settings.spaces)
+    doc.locked = true
+    if new == "disk" { a.files.push(File { doc: move doc, path: key.clone(), name: "${std.path.file_name(old) ?? old} ↔ ${std.path.file_name(path) ?? path}", lang: bolt.syntax.language_of(path) }); return }
+    let what = match new { "index" => "Index", "work" => "Uncommitted", "none" => "Deleted", _ => new[0..std.num.min(new.len(), 9)].clone() }
+    a.files.push(File { doc: move doc, path: key.clone(), name: "${std.path.file_name(path) ?? path} ($what)", lang: bolt.syntax.language_of(path) })
+}
+
+/// Asks git for what these files are compared with.
+fn App.want_sides(mut a: App, files: Vec<u64>) {
+    if a.source.state.root.is_empty() { return }
+    let asked: Vec<bolt.repo.Sides> = []
+    for i in files {
+        let t = a.files[i]
+        if t.picture.is_some() || t.is_new() { continue }
+        let (old, new, path) = unghost(t.path)
+        if new == "disk" || !under(path, a.source.state.root) { continue }
+        // A commit doesn't change any more.
+        if t.is_ghost() && t.match_.old.is_some() && old != "index" && old != "HEAD" { continue }
+        asked.push(bolt.repo.Sides { key: t.path.clone(), path, old: if t.is_ghost() { old } else { "index" }, new: if t.is_ghost() { new } else { "HEAD" } })
+    }
+    if !asked.is_empty() { a.reads.push(.Sides(a.root.clone(), asked)) }
+}
+
+/// One caret, at the start of the line that the last of them is on in the new text.
+fn followed(was: bolt.text.Text, now: bolt.text.Text, moves: Vec<Hunk>, carets: Vec<bolt.doc.Caret>) -> Vec<bolt.doc.Caret> {
+    let line = new_line_of(moves, was.line_of(std.num.min(carets[carets.len() - 1].head, was.len())))
+    [bolt.doc.Caret.at(now.line_start(std.num.min(line, now.lines() - 1)))]
+}
+
+fn binary(b: Vec<u8>) -> bool { b.view_of()[0..std.num.min(b.len(), 512)].any({ x => x == 0 }) }
+
+pub fn App.take_sides(mut a: App, key: str, move old: Option<Vec<u8>>, move new: Option<Vec<u8>>) {
+    let i = a.files.view_of().find_index({ t => t.path == key }) ?? return
+    let ghostly = a.files[i].is_ghost()
+    if ghostly {
+        let text = move new ?? []
+        if binary(text) { text = std.bytes.of_str("This file is not text.") }
+        if a.files[i].doc.raw() != text {
+            let was = a.files[i].doc.text.clone()
+            let carets = a.files[i].doc.carets.clone()
+            a.files[i].doc = bolt.doc.Doc { version: a.files[i].doc.version + 1, ..bolt.doc.Doc.new(move text, a.settings.tab, a.settings.spaces) }
+            // The carets stay on their lines, wherever those are now.
+            let moves = hunks(was.bytes, a.files[i].doc.text.bytes)
+            a.files[i].doc.carets = followed(was, a.files[i].doc.text, moves, carets)
+            a.files[i].doc.saved = a.files[i].doc.stamp()
+            a.files[i].doc.locked = true
+            for p in mut a.panes { for t in mut p.tabs { if t.file == i { t.carets = followed(was, a.files[i].doc.text, moves, t.carets) } } }
+            a.files[i].match_.laid = 0
+        }
+        if old.is_none() { old = .Some([]) }
+    } else {
+        let head: Option<bolt.text.Text> = if move new is .Some(b) { if binary(b) { .None } else { .Some(bolt.text.Text.new(bolt.doc.lf(move b))) } } else { .None }
+        a.files[i].match_.head = move head
+    }
+    let text: Option<bolt.doc.Doc> = if move old is .Some(b) { if binary(b) { .None } else { .Some(bolt.doc.Doc.new(move b, a.settings.tab, a.settings.spaces)) } } else { .None }
+    let same = if a.files[i].match_.old is .Some(was) { if text is .Some(now) { was.text.bytes == now.text.bytes } else { false } } else { text.is_none() }
+    if !same { a.files[i].match_.old = move text; a.files[i].match_.turn += 1; a.files[i].match_.painted = false }
+    a.files[i].match_.laid = 0
+    a.files[i].match_.staged = if !ghostly && a.files[i].match_.head is .Some(h) { if a.files[i].match_.old is .Some(o) { hunks(h.bytes, o.text.bytes) } else { [] } } else { [] }
+}
+
+/// What `new` has in place of what `old` has.
+pub fn hunks(old: [u8], new: [u8]) -> Vec<Hunk> {
+    let out: Vec<Hunk> = []
+    let open = false
+    for e in diff.diff_lines(old, new) {
+        if e.op is .Equal { open = false; continue }
+        if !open { out.push(Hunk { from: e.b_start, to: e.b_start, old: e.a_start, old_to: e.a_start }); open = true }
+        let k = out.len() - 1
+        out[k].to = e.b_start + e.b_len
+        out[k].old_to = e.a_start + e.a_len
+    }
+    out
+}
+
+/// The tokens of a text, a line each for `diff_lines`, and where each ends. As in Zed: runs of letters and digits, runs of blanks, runs
+/// of one same sign. `letters` are the signs that the language takes for letters.
+fn tokens(s: str, letters: str) -> (std.bytes.Bytes, Vec<u64>) {
+    let out = std.bytes.Bytes.new()
+    let ends: Vec<u64> = []
+    let last: u32 = 0
+    let at: u64 = 0
+    while at < s.len() {
+        let c = std.text.decode_char(s, at)
+        let sign: u32 = c.c
+        let kind: u32 = if std.text.is_alphanumeric(c.c) || sign == '_' || letters.contains(s[at..at + c.len]) { 1 } else if std.text.is_whitespace(c.c) { 2 } else { sign }
+        if at > 0 && kind != last { out.push_byte('\n'); ends.push(at) }
+        last = kind
+        // The end of a line would split its token.
+        if sign == '\n' { out.push_byte(0) } else { out.push_str(s[at..at + c.len]) }
+        at += c.len
+    }
+    if at > 0 { out.push_byte('\n'); ends.push(at) }
+    (out, ends)
+}
+
+/// The places that differ in two texts, word by word.
+pub fn changed_words(old: str, new: str, lang: str) -> (Vec<(u64, u64)>, Vec<(u64, u64)>) {
+    let letters = match lang { "css" => "-@", "vue" => "-:@", "scss" | "html" | "markdown" => "-", _ => "" }
+    let (a, a_ends) = tokens(old, letters)
+    let (b, b_ends) = tokens(new, letters)
+    let gone: Vec<(u64, u64)> = []
+    let come: Vec<(u64, u64)> = []
+    for e in diff.diff_lines(a, b) {
+        if e.op is .Delete { join(mut gone, a_ends, e.a_start, e.a_len) }
+        if e.op is .Insert { join(mut come, b_ends, e.b_start, e.b_len) }
+    }
+    (gone, come)
+}
+
+/// Adds the place of `n` tokens, to the last one when they touch.
+fn join(mut out: Vec<(u64, u64)>, ends: Vec<u64>, first: u64, n: u64) {
+    let from = if first > 0 { ends[first - 1] } else { 0 }
+    let to = ends[first + n - 1]
+    if !out.is_empty() && out[out.len() - 1].1 == from { out[out.len() - 1].1 = to } else { out.push((from, to)) }
+}
+
+/// VS Code's reading of the marks of a merge.
+pub fn clashes(t: bolt.text.Text) -> Vec<Clash> {
+    let out: Vec<Clash> = []
+    let b = t.bytes.view_of()
+    let at = bolt.doc.find(b, std.bytes.of_str("<<<<<<<"), 0) ?? return out
+    let now: Option<Clash> = .None
+    for line in t.line_of(at)..t.lines() {
+        let from = t.line_start(line)
+        if from >= b.len() { break }
+        let c = b[from]
+        if c != '<' && c != '=' && c != '|' && c != '>' { continue }
+        let s = std.text.from_utf8_slice(b[from..t.line_end(line)]) ?? ""
+        if s.starts_with("<<<<<<<") {
+            if now.is_some() { break }
+            now = .Some(Clash { from: line, mid: 0, split: 0, to: 0 })
+        } else if now is .Some(k) {
+            if k.split == 0 && k.mid == 0 && s.starts_with("|||||||") { now = .Some(Clash { mid: line, ..k }) }
+            if k.split == 0 && s.trim_end() == "=======" { now = .Some(Clash { mid: if k.mid == 0 { line } else { k.mid }, split: line, ..k }) }
+            if s.starts_with(">>>>>>>") { if k.split > 0 { out.push(Clash { to: line, ..k }) }; now = .None }
+        }
+    }
+    out
+}
+
+/// The old line that line `line` was, unless it is new.
+fn old_line_of(all: Vec<Hunk>, line: u64) -> Option<u64> {
+    let out = line
+    for h in all {
+        if line >= h.from && line < h.to { return .None }
+        if line >= h.to { out = line - h.to + h.old_to }
+    }
+    .Some(out)
+}
+
+/// The line of the text that line `line` of the old one is, or the change that took its place.
+pub fn new_line_of(all: Vec<Hunk>, line: u64) -> u64 {
+    let out = line
+    for h in all {
+        if line >= h.old && line < h.old_to { return h.from }
+        if line >= h.old_to { out = line - h.old_to + h.to }
+    }
+    out
+}
+
+/// Brings what changed up to date with the text, and makes room for the old lines that show. Part of `refresh`.
+fn App.lay_match(mut a: App, p: u64, edited: bool) needs { bolt.syntax.Sitter, std.sys.Fs } {
+    let i = a.panes[p].active
+    let t = a.panes[p].tabs[i].file
+    let version = a.files[t].doc.version
+    if a.files[t].match_.laid != version {
+        a.files[t].match_.laid = version
+        a.files[t].match_.words.clear()
+        a.files[t].match_.hunks = if a.files[t].match_.old is .Some(o) { hunks(o.text.bytes, a.files[t].doc.text.bytes) } else { [] }
+        a.files[t].match_.clashes = if a.files[t].is_ghost() { [] } else { clashes(a.files[t].doc.text) }
+    } else if !edited && a.panes[p].tabs[i].folds.gaps.is_empty() && !a.panes[p].tabs[i].diff && !a.files[t].is_ghost() && a.panes[p].tabs[i].opened.is_empty() && a.files[t].match_.clashes.is_empty() { return }
+    let gaps: Vec<bolt.fold.Gap> = []
+    a.wrap_old(p)
+    for h in a.files[t].match_.hunks { if h.old_to > h.old && a.shows_hunk(p, h) { gaps.push(bolt.fold.Gap { line: h.from, n: a.old_rows(p, h), old: .Some(h.old) }) } }
+    for c in a.files[t].match_.clashes { gaps.push(bolt.fold.Gap { line: c.from, n: 1 }) }
+    gaps.sort_by { x, y => x.line.cmp(y.line) }
+    if !gaps.is_empty() && !a.files[t].match_.painted {
+        a.files[t].match_.painted = true
+        let paint = bolt.syntax.Paint {}
+        if a.files[t].match_.old is .Some(o) { if !a.files[t].lang.is_empty() {
+            let tree = bolt.syntax.Tree {}
+            a.engine.parse(mut tree, a.files[t].lang, o.text.bytes)
+            a.engine.paint(tree, o.text.bytes, 0, o.text.len(), mut paint)
+            tree.close()
+        } }
+        a.files[t].match_.paint = move paint
+    }
+    a.panes[p].tabs[i].folds.gaps = move gaps
+    a.lay_brief(p)
+    if a.panes[p].tabs[i].fresh && !a.files[t].match_.hunks.is_empty() {
+        a.panes[p].tabs[i].fresh = false
+        let h = a.files[t].match_.hunks[0]
+        let line = std.num.min(h.from, a.files[t].doc.text.lines() - 1)
+        let f = a.frame_of(p)
+        if p == a.pane { a.files[t].doc.carets = [bolt.doc.Caret.at(a.files[t].doc.text.line_start(line))] }
+        a.scroll_to(p, std.num.max(a.line_y(p, line) - f.text.h / 3.0, 0.0), 0.0)
+    }
+    a.lay_words(p, t)
+}
+
+/// Tells the changed words of the changes on screen. As in Bolt, only where as many lines came as went, five at most.
+fn App.lay_words(mut a: App, p: u64, t: u64) {
+    let (first, last) = a.visible(a.frame_of(p))
+    for k in 0..a.files[t].match_.hunks.len() {
+        let h = a.files[t].match_.hunks[k]
+        if h.from > last { break }
+        let n = h.to - h.from
+        if h.to < first || n == 0 || n > 5 || n != h.old_to - h.old || !a.shows_hunk(p, h) || a.files[t].match_.words.view_of().any({ w => w.hunk == h }) { continue }
+        let w = Words { hunk: h }
+        if a.files[t].match_.old is .Some(o) {
+            let (was, now) = (start(o.text, h.old), start(a.files[t].doc.text, h.from))
+            let (was_to, now_to) = (start(o.text, h.old_to), start(a.files[t].doc.text, h.to))
+            let old = std.text.from_utf8_slice(o.text.bytes.view_of()[was..was_to]) ?? ""
+            let new = std.text.from_utf8_slice(a.files[t].doc.text.bytes.view_of()[now..now_to]) ?? ""
+            // Nobody reads the words of a packed file, and here they would hold up the keys.
+            if !old.is_empty() && !new.is_empty() && std.num.max(old.len(), new.len()) <= MOST_WORDS {
+                let (gone, come) = changed_words(old, new, a.files[t].lang)
+                w.old = [(was + r.0, was + r.1) for r in gone]
+                w.new = [(now + r.0, now + r.1) for r in come]
+            }
+        }
+        a.files[t].match_.words.push(move w)
+    }
+}
+
+const MOST_WORDS: u64 = 5_000
+
+/// Whether the old lines of a change are in pane `p`.
+pub fn App.shows_hunk(a: App, p: u64, h: Hunk) -> bool {
+    let t = a.panes[p].tabs[a.panes[p].active]
+    t.diff || a.files[t.file].is_ghost() || t.opened.contains(h.old)
+}
+
+/// The change that line `line` is in, or comes right after.
+pub fn hunk_at(all: Vec<Hunk>, line: u64) -> Option<u64> { all.view_of().find_index({ h => line >= h.from && (line < h.to || h.from == h.to && line == h.from) }) }
+
+/// What is behind a line: added, or a side of a conflict. The window mixes light, not numbers: these look like Bolt's 12%.
+pub fn App.fill_of(a: App, p: u64, line: u64) -> Option<ui.Color> {
+    let m = a.files[a.panes[p].tabs[a.panes[p].active].file].match_
+    for c in m.clashes { if line >= c.from && line <= c.to {
+        if line == c.from { return .Some(a.theme.get("version_control.added").with_alpha(0.15)) }
+        if line == c.to { return .Some(a.theme.get("version_control.renamed").with_alpha(0.15)) }
+        if line < c.mid { return .Some(a.theme.get("version_control.added").with_alpha(0.06)) }
+        return if line > c.split { .Some(a.theme.get("version_control.renamed").with_alpha(0.06)) } else { .None }
+    } }
+    for h in m.hunks { if line >= h.from && line < h.to && a.shows_hunk(p, h) { return .Some(a.theme.get("version_control.added").with_alpha(0.055)) } }
+    .None
+}
+
+pub fn App.gap_h(a: App, p: u64, line: u64) -> f32 {
+    let n: u64 = 0
+    for g in a.panes[p].tabs[a.panes[p].active].folds.gaps { if g.line == line { n += g.n } }
+    n.to_f32() * a.settings.line_height
+}
+
+/// Where the three answers to a conflict are, in the row before it.
+pub const ANSWERS: [(Cmd, str, f32); 3] = [(.TakeCurrent, "Accept Current Change", 140.0), (.TakeIncoming, "Accept Incoming Change", 146.0), (.TakeBoth, "Accept Both Changes", 130.0)]
+
+/// The buttons of the changes that are open, at the right of their first row: which change, what it does, where.
+pub fn App.hunk_buttons(a: App, f: Frame) -> Vec<(u64, Cmd, ui.Rect)> {
+    let out: Vec<(u64, Cmd, ui.Rect)> = []
+    let tab = a.panes[f.pane].tabs[a.panes[f.pane].active]
+    let t = a.files[tab.file]
+    let (old, new, _) = unghost(t.path)
+    let cmds: Vec<Cmd> = if !t.is_ghost() { [.GitRevertHunk, .GitStageHunk] } else if old == "HEAD" && new == "index" { [.GitUnstageHunk] } else { return out }
+    for k in 0..t.match_.hunks.len() {
+        let h = t.match_.hunks[k]
+        if !a.shows_hunk(f.pane, h) { continue }
+        let y = f.text.y + a.top_of(f.pane, h) - tab.top
+        if y < f.text.y - a.settings.line_height || y > f.text.y + f.text.h { continue }
+        for b in buttons(cmds, f.text.x + f.text.w - BAR_W - 8.0, y, a.settings.line_height) { out.push((k, b.0, b.1)) }
+    }
+    out
+}
+
+/// How far from the top of the text a change begins, its old lines included.
+fn App.top_of(a: App, p: u64, h: Hunk) -> f32 {
+    let n = a.files[a.panes[p].tabs[a.panes[p].active].file].doc.text.lines()
+    if h.from < n { a.line_y(p, h.from) - a.old_rows(p, h).to_f32() * a.settings.line_height } else { a.line_y(p, n - 1) + a.line_h(p, n - 1) }
+}
+
+/// A click on a button of a change or of a conflict, or on the mark beside the numbers. False when it is on something else.
+fn App.press_match(mut a: App, f: Frame, x: f32, y: f32) -> bool {
+    for b in a.hunk_buttons(f) { if inside(b.2, x, y) { a.do_hunk(b.0, b.1); return true } }
+    let tab = a.panes[f.pane].tabs[a.panes[f.pane].active]
+    let t = tab.file
+    let lh = a.settings.line_height
+    for k in 0..a.files[t].match_.clashes.len() {
+        let top = f.text.y + a.line_y(f.pane, a.files[t].match_.clashes[k].from) - tab.top - lh
+        if y < top || y >= top + lh { continue }
+        let left = f.text.x + f.gutter
+        for b in ANSWERS { if x >= left && x < left + b.2 { a.settle_clash(k, b.0); return true }; left += b.2 }
+        return true
+    }
+    if x > f.text.x + 9.0 || tab.diff || a.files[t].is_ghost() { return false }
+    let k = hunk_at(a.files[t].match_.hunks, a.files[t].doc.text.line_of(a.at(x, y))) ?? return false
+    let old = a.files[t].match_.hunks[k].old
+    let i = a.panes[f.pane].active
+    if a.panes[f.pane].tabs[i].opened.contains(old) { a.panes[f.pane].tabs[i].opened.retain { o => o != old } } else { a.panes[f.pane].tabs[i].opened.push(old) }
+    a.files[t].match_.laid = 0
+    true
+}
+
+fn start(t: bolt.text.Text, line: u64) -> u64 { if line < t.lines() { t.line_start(line) } else { t.len() } }
+
+/// `text` with lines `from..to` taken from another: the lines `a..b` of `other`.
+pub fn swapped(text: bolt.text.Text, from: u64, to: u64, other: bolt.text.Text, a: u64, b: u64) -> Vec<u8> {
+    let out: Vec<u8> = text.bytes.view_of()[0..start(text, from)].to_vec()
+    let with = other.bytes.view_of()[start(other, a)..start(other, b)]
+    // Two last lines without their end would become one.
+    if with.len > 0 && !out.is_empty() && out[out.len() - 1] != '\n' { out.push('\n') }
+    out.append_move(with.to_vec())
+    let rest = text.bytes.view_of()[start(text, to)..text.len()]
+    if rest.len > 0 && !out.is_empty() && out[out.len() - 1] != '\n' { out.push('\n') }
+    out.append_move(rest.to_vec())
+    out
+}
+
+/// Stages, takes out of the index, or takes back change `k` of the file on screen.
+fn App.do_hunk(mut a: App, k: u64, c: Cmd) { a.do_hunks([k], c) }
+
+/// Together, from the last: the lines before it keep their numbers.
+fn App.do_hunks(mut a: App, ks: Vec<u64>, c: Cmd) {
+    let t = a.here()
+    if ks.view_of().any({ k => k >= a.files[t].match_.hunks.len() }) { return }
+    let (_, _, path) = unghost(a.files[t].path)
+    let .Some(old) = a.files[t].match_.old else { return }
+    // The index gets the new lines, HEAD's side of a staged file gives the old ones back.
+    let stage = c is .GitStageHunk
+    let text = if stage { old.text.clone() } else { a.files[t].doc.text.clone() }
+    for n in 0..ks.len() {
+        let h = a.files[t].match_.hunks[ks[ks.len() - 1 - n]]
+        text = bolt.text.Text.new(if stage { swapped(text, h.old, h.old_to, a.files[t].doc.text, h.from, h.to) } else { swapped(text, h.from, h.to, old.text, h.old, h.old_to) })
+    }
+    if !(c is .GitRevertHunk) { a.tell_git(.Hold { path, text: if old.crlf { bolt.doc.with_crlf(text.bytes) } else { text.bytes.clone() } }); return }
+    // An edit like any other: it can be undone.
+    a.files[t].doc.become(std.text.from_utf8_lossy(text.bytes.view_of()))
+    a.after()
+    a.effects.push(.Plain(path))
+}
+
+/// The changes that the selections touch, as in Bolt.
+fn App.hunks_touched(a: App) -> Vec<u64> {
+    let all = a.files[a.here()].match_.hunks
+    [k for k in 0..all.len() if a.at_carets(all[k].from, all[k].to)]
+}
+
+/// Whether a caret or a selection touches lines `from..to`, or the place of lines that went.
+fn App.at_carets(a: App, from: u64, to: u64) -> bool {
+    let d = a.files[a.here()].doc
+    d.carets.view_of().any({ c => d.text.line_of(c.lo()) < std.num.max(to, from + 1) && d.text.line_of(c.hi()) >= from })
+}
+
+/// Git doesn't know the file yet: all of it is new.
+pub fn App.is_untracked(a: App, path: str) -> bool { a.source.state.rows.view_of().any({ r => r.kind is .Untracked && r.path == path }) }
+
+/// Puts one side of a conflict, or both, in its place.
+fn App.settle_clash(mut a: App, k: u64, c: Cmd) {
+    let t = a.here()
+    if k >= a.files[t].match_.clashes.len() { return }
+    let x = a.files[t].match_.clashes[k]
+    let text = a.files[t].doc.text
+    let b = text.bytes.view_of()
+    let ours = b[text.line_start(x.from + 1)..text.line_start(x.mid)].to_vec()
+    let theirs = b[text.line_start(x.split + 1)..text.line_start(x.to)].to_vec()
+    let with: Vec<u8> = []
+    if !(c is .TakeIncoming) { with.append_move(ours.clone()) }
+    if !(c is .TakeCurrent) { with.append_move(theirs.clone()) }
+    if with.view_of() == std.bytes.of_str("\n").view_of() { with.clear() }
+    let from = text.line_start(x.from)
+    let to = if x.to + 1 < text.lines() { text.line_start(x.to + 1) } else { text.len() }
+    a.files[t].doc.apply([bolt.doc.Patch { from, to, text: move with }], .Some([bolt.doc.Caret.at(from)]))
+    a.after()
+}
+
+/// The commands about changes. False when `c` is something else.
+fn App.run_match(mut a: App, c: Cmd) -> bool {
+    if a.run_diff(c) { return true }
+    if c is .GitBlame { a.settings.blame = !a.settings.blame; a.want_blame(); return true }
+    if !(c is .GitChanges | .GitStageHunk | .GitUnstageHunk | .GitRevertHunk | .NextChange | .PreviousChange | .TakeCurrent | .TakeIncoming | .TakeBoth) { return false }
+    if a.files.is_empty() { return true }
+    let t = a.here()
+    let line = a.files[t].doc.text.line_of(a.files[t].doc.main().head)
+    let m = a.files[t].match_
+    match c {
+        .GitChanges => { let (_, _, path) = unghost(a.files[t].path); a.effects.push(.Open { path: "diff:$path", keep: true, line: 0, col: 0 }) }
+        .NextChange | .PreviousChange => {
+            let n = m.hunks.len()
+            if n == 0 { a.note = "No changes"; return true }
+            let k: u64 = 0
+            if c is .NextChange { k = m.hunks.view_of().find_index({ h => h.from > line }) ?? 0 } else { k = n - 1; for i in 0..n { if m.hunks[i].from < line { k = i } } }
+            let to = std.num.min(m.hunks[k].from, a.files[t].doc.text.lines() - 1)
+            a.files[t].doc.carets = [bolt.doc.Caret.at(a.files[t].doc.text.line_start(to))]
+            a.after()
+        }
+        .TakeCurrent | .TakeIncoming | .TakeBoth => if m.clashes.view_of().find_index({ x => line >= x.from && line <= x.to }) is .Some(k) { a.settle_clash(k, c) }
+        _ => {
+            if a.git_busy() && acts_on_git(c) { return true }
+            if c is .GitUnstageHunk && !a.files[t].is_ghost() { a.stage_here(false); return true }
+            let staged = a.files[t].path.starts_with("git:HEAD|index:")
+            if (c is .GitUnstageHunk) == staged && (staged || !a.files[t].is_ghost()) { let ks = a.hunks_touched(); if !ks.is_empty() { a.do_hunks(ks, c) } }
+        }
+    }
+    true
+}
+
+/// Asks who wrote the file on screen, once for each commit of HEAD.
+fn App.want_blame(mut a: App) {
+    if !a.settings.blame && !a.blame_column || a.files.is_empty() || a.source.state.oid.is_empty() { return }
+    let t = a.files[a.here()]
+    let want = (t.path.clone(), a.source.state.oid.clone())
+    if t.is_ghost() || t.picture.is_some() || !under(t.path, a.source.state.root) || t.match_.blamed == want.1 || a.source.blaming == .Some(want.clone()) { return }
+    a.source.blaming = .Some(want.clone())
+    a.studies.push(.Blame { dir: a.source.state.root.clone(), path: want.0, oid: want.1 })
+}
+
+pub fn App.take_blame(mut a: App, path: str, oid: str, move commits: Vec<bolt.repo.Commit>, move authors: Vec<u32>) {
+    a.source.blaming = .None
+    let i = a.files.view_of().find_index({ t => t.path == path }) ?? return
+    a.files[i].match_.widest = 0
+    for c in commits { a.files[i].match_.widest = std.num.max(a.files[i].match_.widest, std.text.str_width(c.author)) }
+    a.files[i].match_.commits = move commits
+    a.files[i].match_.authors = move authors
+    a.files[i].match_.blamed = oid.clone()
+}
+
+/// Who wrote the line of the caret, and when: `None` for a line that no commit has.
+pub fn App.blame_of(a: App, line: u64) -> Option<str> {
+    if !a.settings.blame { return .None }
+    let c = a.commit_of(line)?
+    .Some("${c.author}, ${ago(c.time, a.wall)}")
+}
+
+fn App.commit_of(a: App, line: u64) -> Option<bolt.repo.Commit> { a.commit_in(a.here(), line) }
+
+pub fn App.commit_in(a: App, file: u64, line: u64) -> Option<bolt.repo.Commit> {
+    let m = a.files[file].match_
+    if m.old.is_none() || m.authors.is_empty() { return .None }
+    let kept = old_line_of(m.hunks, line)?
+    let there = old_line_of(m.staged, kept)?
+    if there >= m.authors.len() { return .None }
+    .Some(m.commits[m.authors[there].to_u64()].clone())
+}
+
+/// `3 days ago`
+pub fn ago(then: u64, now: u64) -> str {
+    let s = now - std.num.min(then, now)
+    if s < 60 { return "just now" }
+    for (size, name) in [(31_536_000u64, "year"), (2_592_000, "month"), (604_800, "week"), (86_400, "day"), (3600, "hour"), (60, "minute")] {
+        let n = s / size
+        if n > 0 { return "$n $name${if n == 1 { "" } else { "s" }} ago" }
+    }
+    ""
+}

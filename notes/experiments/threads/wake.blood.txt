@@ -1,0 +1,80 @@
+namespace lab
+
+/// Worker-to-UI mail: a channel for the values, one pipe byte for the wake.
+pub linear struct Mail<T> { ch: std.sync.Channel<T>, rx: std.os.Fd, tx: std.os.Fd }
+
+/// The sending half, one per worker thread.
+pub linear struct Post<T> { sink: std.sync.Sink<T>, tx: std.os.Fd }
+
+pub fn pipe_pair() -> (std.os.Fd, std.os.Fd) needs { std.os.Libc, std.sys.ProcSys } fails { std.os.Errno } {
+    let p = std.sys.PipePair { read: -1, write: -1 }
+    let _ = std.sys.ProcSys.pipe(mut p)?
+    for fd in [p.read, p.write] { std.sys.close_on_exec(fd)? }
+    (std.os.from_raw(p.read), std.os.from_raw(p.write))
+}
+
+pub fn Mail.open<T: std.Portable>() -> Mail<T> needs { std.os.Libc, std.sys.ProcSys } fails { std.os.Errno } {
+    let (rx, tx) = pipe_pair()?
+    let _ = try { std.os.set_nonblocking(rx)?; std.os.set_nonblocking(tx)? }
+    Mail { ch: std.sync.Channel.unbounded<T>(), rx: move rx, tx: move tx }
+}
+
+pub fn Mail.fd<T: std.Portable>(m: Mail<T>) -> i32 { m.rx.borrow().raw_fd() }
+
+pub fn Mail.post<T: std.Portable>(m: Mail<T>) -> Post<T> needs { std.os.Libc } fails { std.os.Errno } {
+    let raw = std.os.Libc.fcntl(m.tx.borrow().raw_fd(), 67, 3)?
+    Post { sink: m.ch.sink(), tx: std.os.from_raw(raw) }
+}
+
+/// Empties the pipe first, then the channel: a value sent in between leaves a byte behind.
+pub fn Mail.take<T: std.Portable>(m: Mail<T>, mut out: Vec<T>) needs { std.os.Libc } {
+    let junk: [u8; 256] = [0; 256]
+    loop {
+        let n = m.rx.read(mut junk) catch { std.os.Errno { .. } => 0 }
+        if n < 256 { break }
+    }
+    let _ = m.ch.drain(mut out)
+}
+
+pub fn Post.send<T: std.Portable>(p: Post<T>, move item: T) -> bool needs { std.os.Libc } {
+    if p.sink.send(move item) is .Err(_) { return false }
+    let _ = try std.os.Libc.write(p.tx.borrow().raw_fd(), [1u8])
+    true
+}
+
+pub fn Post.close<T: std.Portable>(move p: Post<T>) needs { std.os.Libc } {
+    let Post { sink, tx } = move p
+    std.sync.Sink.release(move sink)
+    let _ = try std.os.close(move tx)
+}
+
+pub fn Mail.close<T: std.Portable>(move m: Mail<T>) needs { std.os.Libc } {
+    let Mail { ch, rx, tx } = move m
+    ch.close()
+    std.sync.Channel.release(move ch)
+    let _ = try std.os.close(move rx)
+    let _ = try std.os.close(move tx)
+}
+
+test "a thread wakes the pipe" {
+    provide { std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live } {
+        let m = Mail.open<str>()?
+        defer Mail.close(move m)
+        let p = m.post()?
+        let started: std.Result<std.sys.Thread<u64>, std.sys.Thread.SpawnError<Post<str>>> = std.sys.Thread.spawn(move p, { move p =>
+            provide { std.os.Libc } {
+                let _ = p.send("hi")
+                Post.close(move p)
+            }
+            7
+        })
+        match move started {
+            .Ok(t) => { let _ = std.sys.Thread.join(move t) }
+            .Err(e) => { Post.close(move e.arg) }
+        }
+        let got: Vec<str> = []
+        m.take(mut got)
+        assert got == ["hi"]
+        assert std.os.bytes_readable(m.rx)? == 0
+    }
+}

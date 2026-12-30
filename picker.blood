@@ -1,0 +1,301 @@
+/// The buttons of the finder: its tabs, the ones on a line, those at the bottom; and the file beside the list. As with `knobs`, one list
+/// says where each is, what it says and which keys do the same.
+namespace bolt.app
+
+/// `Erase`, `View`, `Pop` and `Apart`, a window of its own, are about a line of the list.
+@derive(Copy, Eq)
+pub enum Deed { Accept, Second, Branches, Shelves, Only, From, Erase(u64), View(u64), Pop(u64), Beside, Ignored, OpenFolder, Apart(u64) }
+
+/// Without a `text` it shows its icon.
+pub struct Press { pub deed: Deed, pub at: ui.Rect, pub text: str = "", pub keys: str = "", pub icon: u32 = 0, pub tip: str = "", pub on: bool = false }
+
+/// The beginning of the picked file. `asked` is the one on its way.
+pub struct Glimpse { pub on: bool = false, pub path: str = "", asked: str = "", text: Option<str> = .None, waits: bool = false, pub rows: Vec<Vec<bolt.hover.Piece>> = [], pub said: str = "" }
+
+const PRESS: f32 = 20.63
+
+pub fn App.finder_frame(a: App) -> ui.Rect { a.finder.frame(a.w, a.h) }
+pub fn App.finder_list(a: App) -> ui.Rect { a.finder.list(a.w, a.h) }
+
+/// The line under the pointer.
+pub fn App.finder_over(a: App) -> Option<u64> { a.finder.at(a.w, a.h, a.px, a.py) }
+
+/// The branch, or the place in the list, that line `i` is about.
+fn App.ref_of(a: App, i: u64) -> Option<bolt.repo.Ref> {
+    if i >= a.finder.lines.len() { return .None }
+    let at = a.finder.lines[i].at
+    if at < a.source.offered.len() { .Some(a.source.refs[a.source.offered[at]].clone()) } else { .None }
+}
+
+/// Not the one in use, here or where it is pushed.
+fn App.can_erase(a: App, i: u64) -> bool { let r = a.ref_of(i) ?? return false; if r.remote { r.name != a.source.state.upstream } else { r.name != a.source.state.branch } }
+
+/// The buttons at the bottom, from the left: what, text, keys. The bool tells the ones that stand on the left.
+fn App.foot_deeds(a: App) -> Vec<(Deed, str, str, bool)> {
+    if a.finder.slim { return [(.OpenFolder, "Open Local Folder", "⌘O", true)] }
+    a.pick_deeds()
+}
+
+/// What can be done to the picked line, with its keys, also where there is no room for buttons.
+fn App.pick_deeds(a: App) -> Vec<(Deed, str, str, bool)> {
+    let i = a.finder.pick
+    let some = !a.finder.lines.is_empty()
+    match a.finder.kind() {
+        .Refs => if a.source.picking is .Checkout && some {
+            if a.ref_of(i) is .Some(_) { if a.can_erase(i) { [(.Erase(i), "Delete", "⇧⌘⌫", false), (.Accept, "Switch", "↩", false)] } else { [(.Accept, "Switch", "↩", false)] } } else if a.main_ref().is_empty() { [(.Accept, "Create", "↩", false)] } else { [(.Second, "Create New From: ${a.main_ref()}", "⌘↩", false), (.Accept, "Create", "↩", false)] }
+        } else if a.source.picking is .Shelves && some { [(.Erase(i), "Drop", "⌃⇧⌫", false), (.View(i), "View", "⌃⇧V", false), (.Pop(i), "Pop", "⌘↩", false), (.Accept, "Apply", "↩", false)] } else { [] }
+        .Files => [(.Beside, "Preview", "⌥⌘P", true), (.Second, "Split Right", "⌘↩", false), (.Accept, "Open", "↩", false)]
+        .Commands => if some { [(.Second, if a.finder.lines[i].keys.is_empty() { "Add Keybinding…" } else { "Change Keybinding…" }, "⌘↩", false), (.Accept, "Run", "↩", false)] } else { [] }
+        .Projects => if some { [(.OpenFolder, "Open Local Folder", "⌘O", true), (.Erase(i), "Remove", "⇧⌫", false), (.Second, "New Window", "⌘↩", false), (.Accept, "Open", "↩", false)] } else { [(.OpenFolder, "Open Local Folder", "⌘O", true)] }
+        _ => []
+    }
+}
+
+/// A label of the size of the buttons.
+fn App.label_w(a: App, s: str) -> f32 { a.small_w(s) * bolt.view.LABEL / bolt.view.SMALL }
+
+/// The signs of the keys are wide.
+fn App.keys_w(a: App, s: str) -> f32 { let w: f32 = 0.0; for c in s.chars() { w += if c < 127 { 8.0 } else { 11.0 } }; w }
+
+pub fn App.presses(a: App) -> Vec<Press> {
+    let out: Vec<Press> = []
+    let f = a.finder
+    let r = a.finder_frame()
+    if f.tabs {
+        let x = r.x + 7.5
+        for (deed, text, keys, tip) in [(Deed.Branches, "Branches", "⌘1", "Toggle Branch Picker"), (Deed.Shelves, "Stashes", "⌘2", "Toggle Stash Picker")] {
+            let w = a.label_w(text) + 15.0
+            out.push(Press { deed, at: ui.Rect { x, y: r.y + 7.5, w, h: PRESS }, text: text.clone(), tip: "$tip  $keys", on: (deed is .Branches) == (a.source.picking is .Checkout) })
+            x += w
+        }
+        if a.source.picking is .Checkout {
+            let w = a.small_w("Create From…") + 7.5
+            out.push(Press { deed: .From, at: ui.Rect { x: r.x + r.w - 7.5 - w, y: r.y + 7.5, w, h: PRESS }, text: "Create From…", tip: "Create Branch From…" })
+        }
+    }
+    let top = r.y + f.above() - bolt.finder.INPUT_H + (bolt.finder.INPUT_H - PRESS) / 2.0
+    let corner = ui.Rect { x: r.x + r.w - 7.5 - PRESS, y: top, w: PRESS, h: PRESS }
+    if f.kind() is .Refs && a.source.picking is .Checkout {
+        let shown = match a.source.only { .All => "All Branches", .Here => "Local Branches", .Remote => "Remote Branches" }
+        out.push(Press { deed: .Only, at: corner, icon: 0xe0dc, tip: "Filter Branches: $shown  ⇧⌘I", on: !(a.source.only is .All) })
+    }
+    if f.kind() is .Files { out.push(Press { deed: .Ignored, at: corner, icon: if f.every { 0xe0ba } else { 0xe0bb }, tip: "${if f.every { "Exclude" } else { "Include" }} Ignored Files  ⇧⌘I", on: f.every }) }
+    if f.foot {
+        let y = r.y + r.h - bolt.finder.FOOT_H + (bolt.finder.FOOT_H + 1.0 - PRESS) / 2.0
+        let left = r.x + 5.63
+        let right = r.x + r.w - 5.63
+        let all = a.foot_deeds()
+        for k in 0..all.len() {
+            let (deed, text, keys, before) = all[all.len() - 1 - k]
+            let w = a.label_w(text) + a.keys_w(keys) + 13.0
+            if !before { right -= w }
+            out.push(Press { deed, at: ui.Rect { x: if before { left } else { right }, y, w, h: PRESS }, text: text.clone(), keys: keys.clone(), on: deed is .Beside && f.beside })
+            if !before { right -= 3.75 }
+        }
+    }
+    if a.finder_over() is .Some(i) {
+        let list = a.finder_list()
+        let deeds: Vec<(Deed, u32, str)> = match f.kind() {
+            .Refs => if a.source.picking is .Checkout {
+                if a.ref_of(i) is .Some(x) { if a.can_erase(i) { [(.Erase(i), 0xe18e, if x.remote { "Delete Remote Branch…  ⇧⌘⌫" } else { "Delete Branch  ⇧⌘⌫" })] } else { [] } } else if a.main_ref().is_empty() { [] } else { [(.Second, 0xe1f4, "Create New From: ${a.main_ref()}  ⌘↩")] }
+            } else if a.source.picking is .Shelves { [(.View(i), 0xe0ba, "View Stash  ⌃⇧V"), (.Pop(i), 0xe113, "Pop Stash  ⌘↩"), (.Erase(i), 0xe18e, "Drop Stash  ⌃⇧⌫")] } else { [] }
+            .Projects => [(.Apart(i), 0xe04d, "Open Project in New Window  ⌘↩"), (.Erase(i), 0xe1b2, "Remove from Recent Projects  ⇧⌫")]
+            .Commands => if f.lines[i].used { [(.Erase(i), 0xe1b2, "Remove from Command History  ⇧⌫")] } else { [] }
+            .Tabs => [(.Erase(i), 0xe1b2, "Close  ⌃⌫")]
+            _ => []
+        }
+        let x = list.x + list.w - 9.38 - deeds.len().to_f32() * (PRESS + 1.88) + 1.88
+        for d in deeds {
+            out.push(Press { deed: d.0, at: ui.Rect { x, y: list.y + f.starts[i] - f.top + (f.lines[i].high() - PRESS) / 2.0, w: PRESS, h: PRESS }, icon: d.1, tip: d.2.clone() })
+            x += PRESS + 1.88
+        }
+    }
+    out
+}
+
+/// The button under the pointer.
+pub fn App.press_over(a: App) -> Option<Press> {
+    if !a.finder.open || a.ask.is_some() { return .None }
+    let all = a.presses()
+    .Some(all[all.view_of().find_index({ p => inside(p.at, a.px, a.py) })?].clone())
+}
+
+/// The keys of the buttons, for the field.
+pub fn App.deed_keys(a: App) -> Vec<(ui.KeyIn, ui.Mods, Deed)> {
+    let out: Vec<(ui.KeyIn, ui.Mods, Deed)> = []
+    if a.finder.tabs { out.push((.Char { ch: '1' }, ui.Mods { cmd: true }, .Branches)); out.push((.Char { ch: '2' }, ui.Mods { cmd: true }, .Shelves)) }
+    for d in a.pick_deeds() { if !(d.0 is .Accept) { if bolt.settings.key_of(bolt.settings.from_signs(d.2)) is .Some((key, mods)) { out.push((key, mods, d.0)) } } }
+    if a.finder.kind() is .Commands && a.finder.pick < a.finder.lines.len() { if a.finder.lines[a.finder.pick].used { out.push((.Backspace, ui.Mods { shift: true }, .Erase(a.finder.pick))) } }
+    if a.finder.kind() is .Files { out.push((.Char { ch: 'i' }, ui.Mods { cmd: true, shift: true }, .Ignored)) }
+    if a.finder.kind() is .Refs && a.source.picking is .Checkout { out.push((.Char { ch: 'i' }, ui.Mods { cmd: true, shift: true }, .Only)) }
+    out
+}
+
+fn App.do_deed(mut a: App, d: Deed) needs { bolt.syntax.Sitter } {
+    // A question is on top.
+    if a.ask.is_some() || !a.finder.open { return }
+    match d {
+        .Accept => a.accept_line()
+        .Second => match a.finder.kind() {
+            .Refs => { let name = a.typed_name(); let base = a.main_ref(); if a.names_new() && !base.is_empty() { a.close_finder(true); a.tell_git(.Create { name, base }) } }
+            .Files => if !a.finder.lines.is_empty() { a.split(.Right); a.accept_line() }
+            .Commands => a.run(.Keymap)
+            .Projects => a.open_apart(a.finder.pick)
+            _ => ()
+        }
+        .Branches => if !(a.source.picking is .Checkout) { a.choose_from(.Checkout) }
+        .Shelves => if !(a.source.picking is .Shelves) { a.choose_from(.Shelves) }
+        .Only => { a.source.only = match a.source.only { .All => .Here, .Here => .Remote, .Remote => .All }; a.refresh_finder() }
+        .From => a.choose_from(.From)
+        .Erase(i) => a.erase_line(i)
+        .View(i) => if i < a.finder.lines.len() { a.choose_from(.Touched("stash@{${a.finder.lines[i].at}}")) }
+        .Pop(i) => if i < a.finder.lines.len() { let at = a.finder.lines[i].at; a.close_finder(true); a.tell_git(.Pop(at)) }
+        .Beside => { a.glimpse.on = !a.glimpse.on; a.finder.beside = a.glimpse.on; a.want_glimpse() }
+        .Ignored => {
+            a.finder.every = !a.finder.every
+            a.asks.push(if a.finder.every { .Ignored(a.root.clone()) } else { .Files(a.root.clone()) })
+        }
+        .OpenFolder => a.run(.OpenFolder)
+        .Apart(i) => a.open_apart(i)
+    }
+}
+
+fn App.open_apart(mut a: App, i: u64) {
+    if i >= a.finder.lines.len() { return }
+    let root = a.projects[a.finder.lines[i].at].clone()
+    a.close_finder(false)
+    a.effects.push(.Folder(root))
+}
+
+fn App.erase_line(mut a: App, i: u64) needs { bolt.syntax.Sitter } {
+    if i >= a.finder.lines.len() { return }
+    let at = a.finder.lines[i].at
+    match a.finder.kind() {
+        .Projects => { let gone = a.projects.try_remove(at) ?? return; a.effects.push(.Forget(gone)); a.renew_finder() }
+        .Tabs => a.close_listed(i)
+        .Commands => if a.finder.lines[i].used { a.drop_habit(a.finder.lines[i].label.clone()) }
+        .Refs => if a.source.picking is .Shelves { a.ask_drop(at) } else if a.can_erase(i) {
+            let r = a.ref_of(i) ?? return
+            if r.remote { a.ask_delete_remote(r.name) } else { a.tell_git(.Delete { name: r.name, force: false }) }
+        }
+        _ => ()
+    }
+}
+
+/// Lists again and picks the same line, or the one that has taken its place.
+fn App.renew_finder(mut a: App) {
+    let was = a.finder.pick
+    let label = if was < a.finder.lines.len() { a.finder.lines[was].label.clone() } else { "" }
+    let top = a.finder.top
+    a.refresh_finder()
+    let n = a.finder.lines.len()
+    if n == 0 || label.is_empty() { return }
+    a.finder.pick = a.finder.lines.view_of().find_index({ l => l.label == label }) ?? std.num.min(was, n - 1)
+    a.finder.scroll(top)
+    a.finder.show_pick()
+}
+
+/// Asks for the picked file when it is another one, once at a time.
+fn App.want_glimpse(mut a: App) {
+    if !a.finder.open || !a.finder.beside || !a.glimpse.asked.is_empty() { return }
+    let path = if a.finder.lines.is_empty() || !(a.finder.kind() is .Files) { "" } else { "${a.root}/${a.finder.files[a.finder.lines[a.finder.pick].at].rel}" }
+    if path == a.glimpse.path { return }
+    if path.is_empty() { a.glimpse = Glimpse { on: a.glimpse.on }; return }
+    a.glimpse.asked = path.clone()
+    a.asks.push(.Glimpse(path))
+}
+
+pub fn App.take_glimpse(mut a: App, path: str, text: Option<str>) {
+    a.glimpse = Glimpse { on: a.glimpse.on, path: path.clone(), text: text.clone(), waits: true }
+    a.want_glimpse()
+}
+
+/// Part of `settle`, which can color.
+fn App.paint_glimpse(mut a: App) needs { bolt.syntax.Sitter, std.sys.Fs } {
+    if !std.mem.replace(mut a.glimpse.waits, false) { return }
+    let .Some(text) = std.mem.take(mut a.glimpse.text) else { a.glimpse.said = "This file is not text"; return }
+    if text.trim().is_empty() { a.glimpse.said = "This file is empty"; return }
+    a.glimpse.rows = a.color(text, bolt.syntax.language_of(a.glimpse.path))
+}
+
+/// Only while they are asked for: who asks no more has asked for the others already.
+pub fn App.take_ignored(mut a: App, move list: Vec<bolt.scout.File>) { if a.finder.open && a.finder.every { a.finder.set_files(move list); a.files_old = true; a.renew_finder() } }
+
+// ---- the tabs, the last used first ----
+
+/// The tabs of the pane with the keyboard. `last`: picks from the end. While `held`, letting go of Control takes the picked one.
+fn App.open_switcher(mut a: App, last: bool) {
+    if a.files.is_empty() || a.panes[a.pane].tabs.is_empty() { return }
+    let was = a.recent.clone()
+    a.open_finder("")
+    a.finder.fixed = .Some(.Tabs)
+    a.finder.bare = true
+    a.kept = .Some((a.panes[a.pane].active, move was))
+    a.refresh_finder()
+    a.finder.pick = 0
+    a.finder.move_by(!last, 1)
+    a.show_listed()
+}
+
+/// The tabs by their place in the pane.
+fn App.tabs_by_use(a: App) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let recent = if a.kept is .Some(k) { k.1.clone() } else { a.recent.clone() }
+    for k in 0..recent.len() { if a.tab_in(a.pane, recent[recent.len() - 1 - k]) is .Some(i) { if !out.contains(i) { out.push(i) } } }
+    for i in 0..a.panes[a.pane].tabs.len() { if !out.contains(i) { out.push(i) } }
+    out
+}
+
+fn App.tab_lines(a: App) -> Vec<bolt.finder.Command> {
+    [{
+        let t = a.panes[a.pane].tabs[i]
+        let f = a.files[t.file]
+        bolt.finder.Command { label: "${if t.page.is_some() { "Preview " } else { "" }}${f.name}${if t.diff { " (Working Tree)" } else { "" }}", keys: "", detail: f.hint.clone(), from_start: true, icon: a.finder.icon_of(a.short(unghost(f.path).2)), tag: if f.doc.is_dirty() { "●" } else { "" } }
+    } for i in a.tabs_by_use()]
+}
+
+/// The picked tab shows while one looks for the right one; the order of use stays as it was.
+fn App.show_listed(mut a: App) {
+    if a.finder.lines.is_empty() { return }
+    let all = a.tabs_by_use()
+    let recent = a.recent.clone()
+    a.show(all[a.finder.lines[a.finder.pick].at])
+    a.recent = recent
+}
+
+/// Ends the list: `yes` stays on the picked tab, else it goes back.
+fn App.end_switcher(mut a: App, yes: bool) {
+    let .Some((old, recent)) = std.mem.take(mut a.kept) else { return }
+    let i = a.panes[a.pane].active
+    a.close_finder(false)
+    a.recent = recent
+    a.show(if yes { i } else { std.num.min(old, a.panes[a.pane].tabs.len() - 1) })
+    a.seat = .Text
+}
+
+fn App.close_listed(mut a: App, i: u64) needs { bolt.syntax.Sitter } {
+    let all = a.tabs_by_use()
+    let gone = a.finder.lines[i].at
+    let panes = a.panes.len()
+    let pick = a.finder.pick
+    a.close_tab(all[gone])
+    if a.ask.is_some() || a.files.is_empty() || a.panes.len() < panes { a.kept = .None; a.close_finder(false); return }
+    a.refresh_finder()
+    a.finder.pick = std.num.min(if i < pick { pick - 1 } else { pick }, a.finder.lines.len() - 1)
+    a.show_listed()
+}
+
+/// The keys of the list of tabs, which has no field. The first event after Control is let go takes the picked one.
+fn App.switcher_key(mut a: App, ev: ui.InputEvent) needs { bolt.syntax.Sitter } {
+    if ev.kind is .Mods { if a.finder.held && !ev.mods.ctrl { a.end_switcher(true) }; return }
+    let .Key { key, .. } = ev.kind else { return }
+    match key {
+        .Tab => { a.finder.move_by(!ev.mods.shift, 1); a.show_listed() }
+        .Down => { a.finder.move_by(true, 1); a.show_listed() }
+        .Up => { a.finder.move_by(false, 1); a.show_listed() }
+        .Backspace => a.close_listed(a.finder.pick)
+        .Enter => a.end_switcher(true)
+        .Escape => a.end_switcher(false)
+        _ => ()
+    }
+}

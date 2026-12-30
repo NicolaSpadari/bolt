@@ -1,0 +1,137 @@
+/// Running tasks in real shells, and the buttons beside the lines.
+namespace bolt.runs_tests
+
+const SPEC: str = r#"
+import { it } from 'vitest'
+describe('sums', () => {
+  it("adds 1 + 1", () => {})
+  test.only('takes', () => {})
+  it.each([[1, 'it']])('gives %s', () => {})
+  regex.test('no')
+  expect(it).toBe('no')
+})
+"#
+
+fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+/// Gives what was asked about the tasks.
+fn learn(mut a: bolt.app.App) needs { std.sys.Fs, bolt.syntax.Sitter } {
+    for k in std.mem.take(mut a.asks) { if k is .Tasks { root, dir } { a.take_kit(bolt.tasks.Kit.read(root, dir)) } }
+    a.settle()
+}
+
+/// The buttons beside the lines of the text, by their lines counted from one.
+fn buttons(a: bolt.app.App) -> str {
+    let out: Vec<str> = []
+    for k in a.knobs() { if k.cmd is .RunLine(line) { out.push("${line + 1}${if a.spot_mark(0, line) is .Some(m) { if m is .Some(fine) { if fine { "+" } else { "-" } } else { "…" } } else { "" }}") } }
+    std.text.join(out, " ")
+}
+
+/// Clicks the first button that does this.
+fn push(mut a: bolt.app.App, c: |bolt.app.Cmd| -> bool from {}) needs { std.sys.Fs, bolt.syntax.Sitter } {
+    for k in a.knobs() { if c(k.cmd) { bolt.terminal_tests.click(mut a, k.at.x + 5.0, k.at.y + 5.0); return } }
+}
+
+test "the buttons beside tests and scripts" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            put("$dir/package.json", "{\n  \"name\": \"x\",\n  \"scripts\": {\n    \"dev\": \"nuxt\",\n    \"test:unit\": \"vitest\"\n  }\n}\n")?
+            put("$dir/a.test.ts", SPEC)?
+            put("$dir/A.vue", "<script setup lang=\"ts\">\nit('in a file', () => {})\n</script>\n")?
+            let a = bolt.terminal_tests.ready(dir)
+            let out: Vec<str> = []
+            a.open("$dir/package.json")?
+            a.settle()
+            out.push(buttons(a))
+            learn(mut a)
+            out.push(buttons(a))
+            out.push("${a.line_tip(3)}: ${a.line_tasks(4)[0].line()}")
+            // Without a tool that runs them the tests have nothing.
+            a.open("$dir/a.test.ts")?
+            learn(mut a)
+            out.push(buttons(a))
+            put("$dir/package.json", "{ \"packageManager\": \"pnpm@10\", \"devDependencies\": { \"vitest\": \"1\" } }")?
+            a.changed([bolt.mail.Change { path: "$dir/package.json", kind: 2 }], false)
+            a.settle()
+            learn(mut a)
+            out.push(buttons(a))
+            out.push(a.line_tasks(3)[0].line().replace(dir, ""))
+            out.push(a.line_tasks(5)[0].label.clone())
+            // The hand, and what it does.
+            for k in a.knobs() { if k.cmd is .RunLine(3) { bolt.terminal_tests.send(mut a, .Move, ui.Mods {}, k.at.x + 5.0, k.at.y + 5.0) } }
+            out.push("${a.cursor() is .Pointer} ${if a.knob_tip() is .Some(t) { t.0 } else { "" }}")
+            // A project can say how its tests run: then there is a choice.
+            put("$dir/.zed/tasks.json", "[{ \"label\": \"mine $$ZED_SYMBOL\", \"command\": \"true\", \"tags\": [\"ts-test\"] }]")?
+            a.changed([bolt.mail.Change { path: "$dir/.zed/tasks.json", kind: 1 }], false)
+            a.settle()
+            learn(mut a)
+            push(mut a) { c => c is .RunLine(3) }
+            out.push(if a.context is .Some(c) { std.text.join(c.titles, ", ") } else { "" })
+            a.context = .None
+            a.open("$dir/A.vue")?
+            learn(mut a)
+            out.push("${buttons(a)} ${a.terms.panes.len()}")
+            out
+        }?
+        assert got == ["", "4 5", "Run package.json > dev: npm run test:unit", "", "3 4 5 6", "pnpm exec -- vitest run --no-file-parallelism --testNamePattern 'adds 1 \\+ 1' /a.test.ts", "vitest test gives %s", "true Run vitest test adds 1 + 1", "mine adds 1 + 1, vitest test adds 1 + 1", "2 0"]
+    }
+}
+
+test "a task runs in a tab with its name, says how it ended, and runs again there" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live, pty.PtySys, bolt.shells.Whereabouts, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            put("$dir/a.ts", "it('one', () => {})\n")?
+            put("$dir/.zed/tasks.json", "[{ \"label\": \"say $$ZED_STEM\", \"command\": \"echo\", \"args\": [\"out-$$((40 + 2)) $$ZED_FILENAME $$KEPT\"], \"env\": { \"KEPT\": \"kept\" } }, { \"label\": \"bad\", \"command\": \"exit 3\", \"tags\": [\"ts-test\"] }, { \"label\": \"quiet\", \"command\": \"true\", \"reveal\": \"never\", \"hide\": \"on_success\" }, { \"label\": \"new\", \"command\": \"true\", \"use_new_terminal\": true, \"reveal\": \"no_focus\", \"show_command\": false }]")?
+            let a = bolt.terminal_tests.ready(dir)
+            let out: Vec<str> = []
+            a.open("$dir/a.ts")?
+            let s = bolt.shells.Shells.new()
+            a.settle()
+            bolt.terminal_tests.press(mut a, 'r', ui.Mods { cmd: true, shift: true })
+            learn(mut a)
+            out.push("${a.finder.open} ${std.text.join([l.label.clone() for l in a.finder.lines], ", ")} ${a.terms.panes.len()}")
+            bolt.app.update(mut a, .Pressed(.Enter))
+            let _ = bolt.terminal_tests.wait(mut a, mut s, { a => a.terms.asks.is_empty() && a.terms.fds.is_empty() })
+            let said = bolt.terminal_tests.screen(a)
+            out.push("${a.terms.panes[0].terms[0].name()} ${said.contains("out-42 a.ts kept")} ${said.contains("⏵ Task `say a` finished successfully")} ${said.contains("⏵ Command: echo out-")} ${a.has_shell()}")
+            // Again, in the same place, also from the sign of its tab.
+            let first = a.terms.panes[0].terms[0].id
+            bolt.terminal_tests.press(mut a, 'r', ui.Mods { cmd: true, opt: true })
+            let _ = bolt.terminal_tests.wait(mut a, mut s, { a => a.terms.asks.is_empty() && a.terms.fds.is_empty() })
+            push(mut a) { c => c is .RerunTab(_) }
+            let _ = bolt.terminal_tests.wait(mut a, mut s, { a => a.terms.asks.is_empty() && a.terms.fds.is_empty() })
+            out.push("${a.terms.panes[0].terms.len()} ${a.terms.panes[0].terms[0].id - first} ${bolt.terminal_tests.screen(a).contains("out-42")}")
+            // From the button of a line, which says that it went wrong.
+            push(mut a) { c => c is .RunLine(_) }
+            out.push("${buttons(a)} ${a.terms.panes[0].terms.len()}")
+            let _ = bolt.terminal_tests.wait(mut a, mut s, { a => a.terms.asks.is_empty() && a.terms.fds.is_empty() })
+            out.push("${buttons(a)} ${bolt.terminal_tests.screen(a).contains("finished with exit code: 3")}")
+            // Stopped, it has not gone well.
+            push(mut a) { c => c is .RunLine(_) }
+            a.kill_terminal()
+            out.push(buttons(a))
+            // One that stays out of sight and goes, one that has a tab each time and leaves the keyboard where it is.
+            a.close_panel()
+            for name in ["quiet", "new", "new"] {
+                a.seat = .Text
+                a.run(.Tasks)
+                learn(mut a)
+                a.finder.field.set(name)
+                a.refresh_finder()
+                bolt.app.update(mut a, .Pressed(.Enter))
+                out.push("${a.panel.open} ${a.seat is .Text}")
+                let _ = bolt.terminal_tests.wait(mut a, mut s, { a => a.terms.asks.is_empty() && a.terms.fds.is_empty() })
+            }
+            out.push(std.text.join([t.name() for t in a.terms.panes[0].terms], ", "))
+            // Only shells come back with the project.
+            a.run(.NewTerminal)
+            out.push("${a.remember().terms[0].cwds.len()} ${a.runs.past.len()}")
+            s.close()
+            out
+        }?
+        assert got == ["true say a, quiet, new 0", "say a true true true true", "1 2 true", "1… 2", "1- true", "1-", "false true", "true true", "true true", "say a, new, new", "1 4"]
+    }
+}

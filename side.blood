@@ -1,0 +1,248 @@
+/// The activity bar, the explorer and what it does to the files. The rules are VS Code's.
+namespace bolt.app
+
+/// A closed folder opens under a dragged line after this long.
+const SPRING_NS: u64 = 500_000_000
+
+/// The events of the bar and the sidebar, and their keys. False when the event is for the editor.
+fn App.beside(mut a: App, ev: ui.InputEvent) -> bool needs { bolt.syntax.Sitter } {
+    let f = a.frame()
+    let h = f.side.h
+    let here = inside(f.side, ev.x, ev.y)
+    if a.on_rail(ev) { return true }
+    if a.on_side_bars(ev) { return true }
+    if a.view is .Git && f.side.w > 0.0 && !(a.drag is .Row { .. }) { return a.on_source(ev) }
+    if a.view is .Search && f.side.w > 0.0 && !(a.drag is .Row { .. }) { return a.on_hunt(ev) }
+    match ev.kind {
+        .Move => {
+            if a.drag is .Row { x, y, clicks, live } {
+                if live && (ev.x < 0.0 || ev.y < 0.0 || ev.x >= a.w || ev.y >= a.h) { a.drag_out(); return true }
+                let far = live || std.f32.abs(ev.x - x) + std.f32.abs(ev.y - y) > PULL
+                a.drag = .Row { x, y, clicks, live: far }
+                a.at_x = ev.x
+                a.at_y = ev.y
+                if far { a.hover_drop(if here { a.tree.at(ev.y - f.side.y) } else { .None }, here); a.aim(a.tree.picks(), ev.x, ev.y) }
+                return true
+            }
+            if !(a.drag is .Idle) { return false }
+            a.tree.hover = if here && !a.on_edge { a.tree.at(ev.y - f.side.y) } else { .None }
+        }
+        .Leave => a.tree.hover = .None
+        .Down { button, clicks } => {
+            a.seat = if here { .Side } else { .Text }
+            if !here { return false }
+            a.menu.open = false
+            let at = a.tree.at(ev.y - f.side.y)
+            // A click on one of several leaves them picked: it may start dragging them, or open their menu.
+            let among = if at is .Some(i) { a.tree.is_marked(i) } else { false }
+            if button is .Left && (ev.mods.cmd || ev.mods.shift) { if at is .Some(i) { if ev.mods.cmd { a.tree.mark(i, h) } else { a.tree.extend(i, h) } }; return true }
+            if !among { a.tree.unmark() }
+            a.tree.pick = at
+            if button is .Right { a.side_menu(ev.x, ev.y); return true }
+            let .Some(i) = at else { return true }
+            // A pinned folder leads to where it is.
+            let pinned = i.to_f32() * bolt.tree.ROW_H < a.tree.top && a.tree.rows[i].open
+            if !among { a.tree.go(i, h) }
+            if button is .Left && !pinned { a.drag = .Row { x: ev.x, y: ev.y, clicks: clicks.to_u64(), live: false } }
+            return true
+        }
+        .Up { .. } | .Cancel => {
+            let .Row { clicks, live, .. } = a.drag else { return false }
+            a.drag = .Idle
+            let goal = std.mem.take(mut a.tree.drop)
+            a.spring = .None
+            let (pane, term) = a.unaim()
+            let .Some(i) = a.tree.pick else { return true }
+            if ev.kind is .Cancel { return true }
+            if live && a.let_go(a.tree.picks(), pane, term) { return true }
+            if live { if goal is .Some(dir) { a.ask_move(a.tree.picks(), dir) } } else { if a.tree.many() { a.tree.go(i, h) }; a.click_row(i, clicks) }
+            return true
+        }
+        .Wheel { dx, dy, .. } => if here {
+            if std.f32.abs(dx) > std.f32.abs(dy) { a.shift_side(a.tree.left + dx) } else { a.tree.scroll(a.tree.top + dy, h) }
+            a.tree.hover = a.tree.at(ev.y - f.side.y)
+            return true
+        }
+        .Key { key, .. } => {
+            if key is .Escape && a.drag is .Row { .. } { a.drag = .Idle; a.tree.drop = .None; a.spring = .None; let _ = a.unaim(); return true }
+            if !(a.seat is .Side) { return false }
+            a.side_key(key, ev.mods)
+            return true
+        }
+        .Text { text } => {
+            // What ⌥D writes.
+            if a.seat is .Side && text == "∂" { a.run(.CompareFiles) }
+            return a.seat is .Side
+        }
+        .Composing { .. } => return a.seat is .Side
+        _ => ()
+    }
+    false
+}
+
+/// The buttons of the activity bar and the edge of the sidebar, whatever it shows.
+fn App.on_rail(mut a: App, ev: ui.InputEvent) -> bool {
+    let f = a.frame()
+    match ev.kind {
+        .Move => {
+            if a.drag is .Edge { a.side_w = std.num.max(ev.x - RAIL_W, SIDE_MIN); return true }
+            if !(a.drag is .Idle) { return false }
+            a.on_edge = f.side.w > 0.0 && ev.y >= f.side.y && ev.y < f.status.y && std.f32.abs(ev.x - f.side.x - f.side.w) <= EDGE
+            a.rail_hover = rail_at(ev.x, ev.y)
+            false
+        }
+        .Leave => { a.rail_hover = .None; a.on_edge = false; false }
+        .Down { button, clicks } => {
+            if button is .Left && a.on_edge {
+                if clicks == 2 { a.side_w = 240.0 } else { a.drag = .Edge }
+                return true
+            }
+            if ev.x >= RAIL_W || ev.y >= f.status.y { return false }
+            if !(button is .Left) { return true }
+            let v: View = match rail_at(ev.x, ev.y) { .Some(0) => .Files, .Some(1) => .Search, .Some(2) => .Git, _ => return true }
+            if a.side_open && a.view == v { a.side_open = false; a.seat = .Text; a.tree.end_edit() } else { a.show_view(v) }
+            true
+        }
+        .Up { .. } | .Cancel => { if !(a.drag is .Edge) { return false }; a.drag = .Idle; true }
+        _ => false
+    }
+}
+
+/// A click shows a file as a preview; the second keeps it and goes to its text.
+fn App.click_row(mut a: App, i: u64, clicks: u64) {
+    let at = a.tree.rows[i].at.clone()
+    if !at.dir { a.effects.push(.Open { path: at.path, keep: clicks > 1, line: 0, col: 0 }) }
+    if clicks < 2 || at.dir { a.tree.toggle(i) } else { a.seat = .Text }
+}
+
+fn App.side_key(mut a: App, key: ui.KeyIn, mods: ui.Mods) needs { bolt.syntax.Sitter } {
+    let h = a.frame().side.h
+    if mods.cmd {
+        match key {
+            .Char { ch } => match ch { 'z' | 'Z' => a.undo_files(!mods.shift), 'a' => a.tree.mark_all(), 'c' => a.run(.Copy), 'x' => a.run(.Cut), 'v' => a.run(.Paste), _ => () }
+            .Backspace => a.ask_trash(true)
+            .Down => if a.tree.pick is .Some(i) { if a.tree.rows[i].at.dir { a.tree.toggle(i) } else { a.click_row(i, 2) } }
+            _ => ()
+        }
+        return
+    }
+    if key is .Escape && a.tree.many() { a.tree.unmark(); return }
+    if mods.shift && key is .Up | .Down { if a.tree.pick is .Some(i) { a.tree.extend(if key is .Up { std.num.max(i, 1) - 1 } else { std.num.min(i + 1, a.tree.rows.len() - 1) }, h) }; return }
+    if key is .Escape { if a.clip is .Some((_, true)) { a.clip = .None } else { a.seat = .Text }; return }
+    if key is .Enter { a.tree.begin(.Rename, h); return }
+    if key is .Backspace | .Delete && mods == (ui.Mods {}) { a.ask_trash(); return }
+    if key is .F { n } { if n == 2 { a.tree.begin(.Rename, h) }; return }
+    if a.tree.key(key, h) && a.tree.pick is .Some(i) { a.click_row(i, 1) }
+}
+
+fn rail_at(x: f32, y: f32) -> Option<u64> {
+    let dy = y - TITLE_H - RAIL_TOP
+    if x < 0.0 || x >= RAIL_W || dy < 0.0 { return .None }
+    let i = (dy / RAIL_STEP).to_u64()
+    if i < 3 && dy - i.to_f32() * RAIL_STEP < RAIL_BUTTON { .Some(i) } else { .None }
+}
+
+/// `from` can go into `dir`: not where it already is, and no folder into itself.
+fn fits(from: str, dir: str) -> bool { (std.path.parent(from) ?? "") != dir && !under(dir, from) }
+
+fn App.hover_drop(mut a: App, over: Option<u64>, here: bool) {
+    let .Some(i) = a.tree.pick else { return }
+    let dir = a.tree.dir_of(over)
+    a.tree.drop = if here && a.tree.picks().view_of().any({ p => fits(p, dir) }) && !a.tree.picks().view_of().any({ p => under(dir, p) }) { .Some(move dir) } else { .None }
+    a.spring_over(if over == .Some(i) { .None } else { over })
+}
+
+/// A closed folder under what is dragged opens after a while.
+fn App.spring_over(mut a: App, over: Option<u64>) {
+    let k = over ?? a.tree.rows.len()
+    if k >= a.tree.rows.len() || !a.tree.rows[k].at.dir || a.tree.rows[k].open { a.spring = .None; return }
+    let same = if a.spring is .Some((was, _)) { was == k } else { false }
+    if !same { a.spring = .Some((k, a.now + SPRING_NS)) }
+}
+
+/// Opens the folder that a dragged line has waited on.
+fn App.spring_open(mut a: App) {
+    let .Some((k, at)) = a.spring else { return }
+    if a.now < at { return }
+    a.spring = .None
+    if k < a.tree.rows.len() && !a.tree.rows[k].open { a.tree.toggle(k) }
+}
+
+/// Uses the typed name. When it can't be used the field stays, unless the keyboard is `leaving`.
+fn App.end_naming(mut a: App, leaving: bool) {
+    if a.tree.wanted() is .Some(op) {
+        a.do_ops([op.clone()])
+        a.tree.end_edit()
+        return
+    }
+    let same = if a.tree.edit is .Some(e) { e.what is .Rename && e.field.value == (std.path.file_name(e.from) ?? "") } else { true }
+    if leaving || same { a.tree.end_edit() } else { a.tree.show_wrong() }
+}
+
+/// Takes what the thread did to the files.
+pub fn App.did(mut a: App, op: bolt.scout.Op, outcome: bolt.scout.Outcome, back: Vec<bolt.scout.Op>) needs { bolt.syntax.Sitter } {
+    let h = a.frame().side.h
+    let way = a.note_op(back)
+    if outcome is .Taken && !(way is .New) {
+        a.warn("Can't go back: ${match op { .Create { path, .. } => std.path.file_name(path) ?? path.clone(), .Move { to, .. } => std.path.file_name(to) ?? to.clone(), _ => "it" }} already exists")
+        return
+    }
+    if outcome is .Taken {
+        match op {
+            .Move { from, to, .. } => { a.pending.push(.Move { from: from.clone(), to: to.clone(), over: true }); a.ask = .Some(.Replace) }
+            .Bring { from, to, .. } => { a.pending.push(.Bring { from: from.clone(), to: to.clone(), over: true }); a.ask = .Some(.Replace) }
+            .Create { path, .. } => a.warn("${std.path.file_name(path) ?? path} already exists")
+            _ => ()
+        }
+        return
+    }
+    if outcome is .Failed {
+        let said = match op {
+            .Create { path, .. } => "Can't create ${std.path.file_name(path) ?? path}"
+            .Move { from, .. } => "Can't move ${std.path.file_name(from) ?? from}"
+            .Copy { from, .. } | .Bring { from, .. } => "Can't copy ${std.path.file_name(from) ?? from}"
+            .Trash { path } => "Can't move ${std.path.file_name(path) ?? path} to the Trash"
+            .Reveal { path } => "Can't show ${std.path.file_name(path) ?? path}"
+            .Ignore { local, .. } => "Can't write ${if local { ".git/info/exclude" } else { ".gitignore" }}"
+        }
+        a.warn(said)
+        return
+    }
+    match op {
+        .Create { path, dir } => {
+            a.tree.touch(path)
+            if dir { a.tree.reveal(path, h) } else { a.effects.push(.Open { path: path.clone(), keep: true, line: 0, col: 0 }); a.seat = .Text }
+        }
+        .Move { from, to, .. } => {
+            a.retarget(from, to)
+            a.tree.moved(from, to)
+            a.tree.touch(from)
+            a.tree.touch(to)
+            a.tree.reveal(to, h)
+        }
+        .Copy { from, to } => { a.tree.touch(to); a.tree.reveal(to, h); if way is .New { a.note_copy(from, to) } }
+        .Bring { to, .. } => { a.tree.touch(to); a.tree.reveal(to, h) }
+        .Trash { path } => {
+            a.tree.touch(path)
+            let pick = if a.tree.pick is .Some(i) { a.tree.rows[i].at.path.clone() } else { "" }
+            loop {
+                let f = a.files.view_of().find_index({ t => under(t.path, path) }) ?? break
+                if a.tab_of(f) is .Some((p, i)) { a.drop_tab(p, i) }
+            }
+            // The tab that shows now has moved it.
+            if !pick.is_empty() && !under(pick, path) { a.tree.reveal(pick, h) }
+        }
+        .Reveal { .. } => ()
+        .Ignore { .. } => { a.want_git(); a.want_source() }
+    }
+}
+
+/// The worst problem of an open file: 1 is an error, 2 a warning, 0 nothing. For a folder, of the files `inside` it.
+pub fn App.worst(a: App, path: str, inside: bool) -> u64 {
+    let worst: u64 = 0
+    for t in a.files {
+        if t.path != path && !(inside && under(t.path, path)) { continue }
+        for p in t.problems { if p.level <= 2 && (worst == 0 || p.level < worst) { worst = p.level } }
+    }
+    worst
+}

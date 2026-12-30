@@ -1,0 +1,151 @@
+/// What changed, drawn in the text and beside the numbers.
+namespace bolt.view
+
+/// The rows that stand before `line`, which is at `y`: old lines, or the answers to a conflict.
+fn gap(a: bolt.app.App, f: bolt.app.Frame, line: u64, y: f32, mut v: ui.View<bolt.app.Msg>) {
+    let tab = a.panes[f.pane].tabs[a.panes[f.pane].active]
+    let m = a.files[tab.file].match_
+    let lh = a.settings.line_height
+    let top = y - a.gap_h(f.pane, line)
+    for g in tab.folds.gaps {
+        if g.line != line { continue }
+        let .Some(old) = g.old else {
+            let x = f.text.x + f.gutter
+            for b in bolt.app.ANSWERS { put(mut v, b.1, x, top, lh, a.theme.get("text.muted"), label(SMALL)); x += b.2 }
+            top += lh
+            continue
+        }
+        rect(mut v, f.text.x, top, f.text.w, g.n.to_f32() * lh, a.theme.get("version_control.deleted").with_alpha(0.045), 0.0)
+        if m.old is .Some(d) {
+            let k = old
+            let at = top
+            while at < top + g.n.to_f32() * lh {
+                let high = (1 + tab.folds.olds.more(k)).to_f32() * lh
+                if at + high >= f.text.y && at <= f.text.y + f.text.h { old_words(a, f, d, m.words, k, at, mut v); old_line(a, f, d, m.paint, k, at, mut v) }
+                at += high
+                k += 1
+            }
+        }
+        top += g.n.to_f32() * lh
+    }
+}
+
+/// Behind the words that came with a change. The lighter color makes up for how the window mixes: it looks like Bolt's 35%.
+fn new_words(a: bolt.app.App, f: bolt.app.Frame, line: u64, x0: f32, y: f32, mut v: ui.View<bolt.app.Msg>) {
+    let t = a.files[a.panes[f.pane].tabs[a.panes[f.pane].active].file]
+    for w in t.match_.words {
+        if line < w.hunk.from || line >= w.hunk.to || !a.shows_hunk(f.pane, w.hunk) { continue }
+        for r in w.new {
+            let lo = std.num.max(r.0, t.doc.text.line_start(line))
+            let hi = std.num.min(r.1, t.doc.text.line_end(line))
+            if lo >= hi { continue }
+            strip(a, mut v, f.pane, x0, y, lo, hi, a.theme.get("version_control.word_added").with_alpha(0.225))
+        }
+    }
+}
+
+/// Behind the words that went.
+fn old_words(a: bolt.app.App, f: bolt.app.Frame, d: bolt.doc.Doc, all: Vec<bolt.app.Words>, line: u64, y: f32, mut v: ui.View<bolt.app.Msg>) {
+    let tab = a.panes[f.pane].tabs[a.panes[f.pane].active]
+    let x0 = f.text.x + f.gutter - tab.left
+    for w in all {
+        if line < w.hunk.old || line >= w.hunk.old_to { continue }
+        for r in w.old {
+            let lo = std.num.max(r.0, d.text.line_start(line))
+            let hi = std.num.min(r.1, d.text.line_end(line))
+            if lo >= hi { continue }
+            tab.folds.olds.pieces(line, d.col_of(lo), d.col_of(hi)) { row, left, right, _ => rect(mut v, x0 + left.to_f32() * a.cell, y + row.to_f32() * a.settings.line_height, (right - left).to_f32() * a.cell, a.settings.line_height, a.theme.get("version_control.word_deleted"), 0.0) }
+        }
+    }
+}
+
+/// A line of the old text in its colors.
+fn old_line(a: bolt.app.App, f: bolt.app.Frame, d: bolt.doc.Doc, paint: bolt.syntax.Paint, line: u64, y: f32, mut v: ui.View<bolt.app.Msg>) {
+    if line >= d.text.lines() { return }
+    let bytes = d.text.bytes.view_of()
+    let plain = a.theme.get("editor.foreground")
+    let tab = a.panes[f.pane].tabs[a.panes[f.pane].active]
+    let x0 = f.text.x + f.gutter - tab.left
+    let run: u64 = 0
+    let stop: u64 = 0
+    let run_x: f32 = 0.0
+    let run_y = y
+    let style: u8 = 0
+    d.cells(line) { at, len, whole, _ =>
+        let (row, col) = tab.folds.olds.spot(line, whole)
+        let y = y + row.to_f32() * a.settings.line_height
+        let now: u8 = if at < paint.styles.len() { paint.styles[at] } else { 0 }
+        let blank = bytes[at] == '\t'
+        if stop > run && (blank || y != run_y || now != style || len > 1) { put(mut v, std.text.from_utf8_slice(bytes[run..stop]) ?? "", run_x, run_y, a.settings.line_height, a.theme.style(style, plain), code(a)); run = stop }
+        if blank { stop = run; return true }
+        if stop == run { run = at; run_x = x0 + col.to_f32() * a.cell; run_y = y; style = now }
+        stop = at + len
+        true
+    }
+    if stop > run { put(mut v, std.text.from_utf8_slice(bytes[run..stop]) ?? "", run_x, run_y, a.settings.line_height, a.theme.style(style, plain), code(a)) }
+}
+
+/// Who wrote the line of the caret, after it.
+fn blamed(a: bolt.app.App, f: bolt.app.Frame, mut v: ui.View<bolt.app.Msg>) {
+    if f.pane != a.pane { return }
+    if a.blamed(f) is .Some((r, said)) {
+        // Lit while its commit shows, or is about to.
+        let ink = a.theme.get(if a.byline.open || bolt.app.inside(r, a.px - a.frame().whole.x, a.py - a.frame().whole.y) { "text.muted" } else { "hint" })
+        glyph(mut v, FOOT[2].1, r.x, r.y, r.h, ink, FACE_ICONS, 15.0)
+        put(mut v, said, r.x + 22.5, r.y, r.h, ink, code(a))
+    }
+}
+
+fn hunk_buttons(a: bolt.app.App, f: bolt.app.Frame, mut v: ui.View<bolt.app.Msg>) {
+    for b in a.hunk_buttons(f) {
+        rect(mut v, b.2.x, b.2.y, b.2.w, b.2.h, a.theme.get("elevated_surface.background"), 3.75)
+        glyph(mut v, match b.1 { .GitRevertHunk => icon_of(.GitDiscard), .GitStageHunk => icon_of(.GitStage), _ => icon_of(.GitUnstage) }, b.2.x + (b.2.w - 12.0) / 2.0, b.2.y, b.2.h, a.theme.get("text"), FACE_ICONS, 12.0)
+    }
+}
+
+/// The strip beside the numbers: full for what is not staged, hollow for what is, a pill where lines went.
+fn marks(a: bolt.app.App, f: bolt.app.Frame, line: u64, y: f32, fresh: bool, mut v: ui.View<bolt.app.Msg>) {
+    if fresh { rect(mut v, f.text.x, y, 6.0, a.line_h(f.pane, line), a.theme.get("version_control.added"), 0.0); return }
+    let m = a.files[a.panes[f.pane].tabs[a.panes[f.pane].active].file].match_
+    // What a line has beside it goes down all of its rows; where lines went, the pill stands at the height of one.
+    let lh = a.settings.line_height
+    let high = a.line_h(f.pane, line)
+    let kept = line
+    for h in m.hunks {
+        if h.from > line { break }
+        if h.from == h.to && h.from == line { rect(mut v, f.text.x - 5.0, y - lh * 0.35, 12.0, lh * 0.7, a.theme.get("version_control.deleted"), lh * 0.35) }
+        if line >= h.from && line < h.to { rect(mut v, f.text.x, y, 6.0, high, a.theme.get(if h.old == h.old_to { "version_control.added" } else { "version_control.modified" }), 0.0); return }
+        if line >= h.to { kept = line - h.to + h.old_to }
+    }
+    for h in m.staged {
+        if h.from > kept { break }
+        if h.from == h.to && h.from == kept {
+            let c = a.theme.get("version_control.deleted")
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: f.text.x - 5.0, y: y - lh * 0.35, w: 12.0, h: lh * 0.7 }, fill: c.with_alpha(0.3), radius: lh * 0.35, border_w: 1.0, border_color: c })
+        }
+        if kept < h.from || kept >= h.to { continue }
+        let c = a.theme.get(if h.old == h.old_to { "version_control.added" } else { "version_control.modified" })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: f.text.x, y, w: 6.0, h: high }, fill: c.with_alpha(0.3) })
+        rect(mut v, f.text.x + 5.0, y, 1.0, high, c, 0.0)
+        rect(mut v, f.text.x, y, 1.0, high, c, 0.0)
+        if kept == h.from { rect(mut v, f.text.x, y, 6.0, 1.0, c, 0.0) }
+        if kept + 1 == h.to { rect(mut v, f.text.x, y + high - 1.0, 6.0, 1.0, c, 0.0) }
+    }
+}
+
+/// A line of the column of the authors. `last` is the commit of the one before and the number of its color: two commits one after the other
+/// have different ones.
+fn blame_line(a: bolt.app.App, f: bolt.app.Frame, file: u64, line: u64, last: (str, u64), mut v: ui.View<bolt.app.Msg>) -> (str, u64) {
+    let (oid, author, when) = a.blame_entry(file, line) ?? return ("", 0)
+    let r = a.blame_cell(f, line)
+    let n = std.num.max(a.theme.players.len(), 1)
+    let k = (std.num.parse_u64_radix(oid, 16) ?? 0) % n
+    if oid == last.0 { k = last.1 } else if !last.0.is_empty() && k == last.1 { k = (k + 1) % n }
+    let own = a.frame_of(f.pane).whole
+    let hint = a.theme.get("hint")
+    if f.pane == a.pane && bolt.app.inside(r, a.px - own.x, a.py - own.y) { rect(mut v, r.x, r.y, r.w, r.h, a.theme.get("element.hover"), 0.0) }
+    put(mut v, oid, r.x, r.y, r.h, if a.theme.players.is_empty() { hint } else { a.theme.players[k] }, code(a))
+    put(mut v, author, r.x + a.cell * 7.0 + 7.5, r.y, r.h, hint, code(a))
+    put(mut v, when, r.x + r.w - when.len().to_f32() * a.cell, r.y, r.h, hint, code(a))
+    (oid, k)
+}

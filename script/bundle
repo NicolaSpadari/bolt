@@ -1,0 +1,90 @@
+#!/bin/sh
+# Makes `dist/Bolt.app`, with all it needs but Node. BOLT_SIGN is the identity to sign with; without one the signature is ad hoc,
+# good for this Mac only.
+set -eu
+cd "$(dirname "$0")/.."
+[ -d vendor ] || { echo "run script/vendor first" >&2; exit 1; }
+[ -d servers/node_modules ] || { echo "run npm ci in servers first" >&2; exit 1; }
+version=$(sed -n 's/^ *version: "\(.*\)"/\1/p' package.blood)
+app="dist/Bolt.app"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+new="$work/Bolt.app/Contents"
+mkdir -p "$new/MacOS" "$new/Resources/servers" "$new/Resources/bin"
+
+blood build bolt.main -o "$new/MacOS/bolt"
+cp -Rc assets "$new/Resources/"
+cp script/bolt "$new/Resources/bin/bolt"
+cp LICENSE "$new/Resources/"
+
+# The servers without what only the tests need, and without what no server reads: the files of TypeScript's command, the old
+# TypeScript of servers we don't start, source maps, types (but TypeScript's own and Vue's, which are what they work with), docs.
+servers="$new/Resources/servers"
+cp -Rc servers/eslint servers/format servers/package.json servers/package-lock.json servers/node_modules "$servers/"
+(cd "$servers" && npm prune --omit=dev --offline --ignore-scripts --no-audit --no-fund --loglevel=error >/dev/null)
+modules="$servers/node_modules"
+old="$modules/vscode-langservers-extracted"
+rm -rf "$old/node_modules/typescript" "$old/lib/eslint-language-server" "$old/lib/html-language-server" "$old/lib/markdown-language-server" "$modules/@types"
+find "$modules" -type d -name .bin -prune -exec rm -rf {} +
+find "$modules" -type f \( -name '*.map' -o -iname 'readme*' -o -iname 'changelog*' -o -path '*/typescript/lib/_tsc.js' \) -delete
+find "$modules" -type f -name '*.d.*ts' ! -path '*/typescript/lib/*' ! -path '*/@vue/*' -delete
+find "$modules" -type f -name '*.node' | while read -r lib; do file "$lib" | grep -q 'Mach-O.*arm64' || rm "$lib"; done
+rm -f "$servers/package-lock.json"
+
+clang -fobjc-arc -framework AppKit script/app-icon.m -o "$work/app-icon"
+"$work/app-icon" assets/icons/lucide.ttf "$work/bolt.iconset"
+iconutil -c icns "$work/bolt.iconset" -o "$new/Resources/bolt.icns"
+
+cat > "$new/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key><string>com.nicolaspadari.bolt</string>
+	<key>CFBundleName</key><string>Bolt</string>
+	<key>CFBundleDisplayName</key><string>Bolt</string>
+	<key>CFBundleExecutable</key><string>bolt</string>
+	<key>CFBundleIconFile</key><string>bolt</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleShortVersionString</key><string>$version</string>
+	<key>CFBundleVersion</key><string>$version</string>
+	<key>LSMinimumSystemVersion</key><string>15.0</string>
+	<key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+	<key>NSHumanReadableCopyright</key><string>© 2026 Nicola Spadari</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSPrincipalClass</key><string>NSApplication</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key><string>Folder or text</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key><array><string>public.folder</string><string>public.text</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>Source code</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>CFBundleTypeExtensions</key><array>$(for e in vue ts mts cts tsx js mjs cjs jsx css scss less html json jsonc yaml yml toml lock env md mdx svg sh conf ini; do printf '<string>%s</string>' "$e"; done)</array>
+		</dict>
+	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key><string>com.nicolaspadari.bolt</string>
+			<key>CFBundleURLSchemes</key><array><string>bolt</string></array>
+		</dict>
+	</array>
+</dict>
+</plist>
+PLIST
+plutil -lint -s "$new/Info.plist"
+
+codesign --force --sign "${BOLT_SIGN:--}" "$work/Bolt.app"
+codesign --verify --strict "$work/Bolt.app"
+rm -rf "$app"
+mkdir -p dist
+mv "$work/Bolt.app" "$app"
+size() { du -sh "$1" | cut -f1 | tr -d ' '; }
+echo "$app: $(size "$app") (binary $(size "$app/Contents/MacOS"), servers $(size "$app/Contents/Resources/servers"), assets $(size "$app/Contents/Resources/assets"))"

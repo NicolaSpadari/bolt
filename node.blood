@@ -1,0 +1,32 @@
+/// Where Node is. An app started from the Finder has a bare `PATH`, and version managers set theirs only in a terminal.
+namespace bolt.node
+
+pub const MISSING: str = "Node.js was not found: completions, checks and fixes need it. Install it, then run Restart Language Servers."
+
+pub fn find() -> Option<str> needs { std.sys.Env, std.sys.Fs } { search(std.sys.Env.var("PATH") ?? "", std.sys.Env.var("HOME") ?? "") }
+
+/// First what the terminal gave, then the version managers, then what was installed for everyone.
+fn search(path: str, home: str) -> Option<str> needs { std.sys.Fs } {
+    let dirs = path.split(":")
+    if newest("$home/.nvm/versions/node") is .Some(v) { dirs.push("$home/.nvm/versions/node/$v/bin") }
+    for d in ["$home/.local/share/fnm/aliases/default/bin", "$home/Library/Application Support/fnm/aliases/default/bin", "$home/.volta/bin", "$home/.local/share/mise/shims", "$home/.asdf/shims", "$home/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"] { dirs.push(d.clone()) }
+    for d in dirs { if d.starts_with("/") && (std.sys.Fs.exists("$d/node") ?? false) { return .Some("$d/node") } }
+    .None
+}
+
+/// The highest version among folders named `v24.21.0`.
+fn newest(dir: str) -> Option<str> needs { std.sys.Fs } {
+    let best: Option<(Vec<u64>, str)> = .None
+    for e in std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => [] } {
+        if !e.name.starts_with("v") { continue }
+        let n: Vec<u64> = [std.num.parse_u64(p) ?? 0 for p in e.name[1..e.name.len()].clone().split(".")]
+        if best is .Some(b) { if !later(n, b.0) { continue } }
+        best = .Some((n, e.name.clone()))
+    }
+    if best is .Some(b) { .Some(b.1.clone()) } else { .None }
+}
+
+fn later(a: Vec<u64>, b: Vec<u64>) -> bool {
+    for i in 0..std.num.min(a.len(), b.len()) { if a[i] != b[i] { return a[i] > b[i] } }
+    a.len() > b.len()
+}

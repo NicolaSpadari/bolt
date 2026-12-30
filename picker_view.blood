@@ -1,0 +1,153 @@
+/// The finder: a field, a list, and around them what helps to choose.
+namespace bolt.view
+
+const HISTORY: u32 = 0xe1f5
+
+fn finder(a: bolt.app.App, mut v: ui.View<bolt.app.Msg>) {
+    let f = a.finder
+    let r = a.finder_frame()
+    let line = a.theme.get("border.variant")
+    let foot = r.y + r.h - bolt.finder.FOOT_H
+    surface(a, mut v, r)
+    if !f.bare { rect(mut v, r.x + 1.0, r.y + f.above(), r.w - 2.0, 1.0, line, 0.0) }
+    if f.foot { rect(mut v, r.x + 1.0, foot, r.w - 2.0, 1.0, line, 0.0) }
+    if f.tabs { tab_frame(a, mut v) }
+    let list = a.finder_list()
+    if f.lines.is_empty() { put(mut v, nothing(a), list.x + 9.38, list.y, bolt.finder.ROW_H, a.theme.get("text.muted"), label(LABEL)) }
+    let at = v.style(ui.Style { pad: ui.Insets { left: list.x, top: list.y, right: 0.0, bottom: 0.0 } })
+    let cut = v.style(ui.Style { clip_children: true })
+    v.stack("list", ui.Box { h: .Fill, style: at }) { mut v => v.stack("in", ui.Box { w: .Fixed { pt: list.w }, h: .Fixed { pt: list.h }, style: cut }) { mut v =>
+        for i in 0..f.lines.len() {
+            let y = f.starts[i] - f.top
+            if y > list.h || y + f.lines[i].high() < 0.0 { continue }
+            line_of(a, i, y, list.w, mut v)
+        }
+        if f.whole > list.h + 0.5 {
+            let h = std.num.max(list.h * list.h / f.whole, 25.0)
+            rect(mut v, list.w - 7.0, f.top / (f.whole - list.h) * (list.h - h), 4.0, h, a.theme.get("scrollbar.thumb.background"), 2.0)
+        }
+    } }
+    if f.beside { glimpse(a, ui.Rect { x: list.x + list.w, y: r.y + f.above() + 1.0, w: r.w - list.w - 1.0, h: (if f.foot { foot } else { r.y + r.h - 1.0 }) - r.y - f.above() - 1.0 }, mut v) }
+    v.stack("presses", ui.Box { h: .Fill }) { mut v => for p in a.presses() { press(a, p, mut v) } }
+    if f.bare { return }
+    let right: f32 = if f.kind() is .Files || f.kind() is .Refs && a.source.picking is .Checkout { 32.0 } else { 8.0 }
+    let pad = v.style(ui.Style { pad: ui.Insets { left: r.x + 4.0, top: r.y + f.above() - bolt.finder.INPUT_H + 1.0, right: 0.0, bottom: 0.0 } })
+    v.col("box", ui.Box { w: .Hug, h: .Hug, style: pad }) { mut v =>
+        let style = v.style(field(a, ui.Style { font: label(LABEL), color: .Some(a.theme.get(if f.field.value.is_empty() { "text.placeholder" } else { "text" })), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(5.38, 0.0) }, bolt.finder.INPUT_H - 2.0, LABEL))
+        v.text_field("field", if !f.hint.is_empty() { f.hint.clone() } else if f.kind() is .Projects { "Search recent projects…" } else if f.kind() is .Places { "${f.lines.len()} places" } else { "Go to a file, @ for a symbol, : for a line, > for commands" }, f.field, ui.FieldSpec { w: .Fixed { pt: r.w - right }, h: .Fixed { pt: bolt.finder.INPUT_H - 2.0 }, style }) { move c => .Typed(move c) }
+        for k in [ui.KeyIn.Up, ui.KeyIn.Down, ui.KeyIn.PageUp, ui.KeyIn.PageDown, ui.KeyIn.Enter, ui.KeyIn.Escape] { v.on_key(k, ui.Mods {}, .Pressed(k)) }
+        v.on_key(.Char { ch: 'p' }, ui.Mods { cmd: true }, .Pressed(.Down))
+        let own = a.deed_keys()
+        for k in own { v.on_key(k.0, k.1, .Press(k.2)) }
+        for k in a.field_keys() { if !(k.2 is .Files) && !own.view_of().any({ o => o.0 == k.0 && o.1 == k.1 }) { v.on_key(k.0, k.1, .RunIn(a.pane, k.2)) } }
+    }
+}
+
+/// What an empty list says.
+fn nothing(a: bolt.app.App) -> str {
+    let f = a.finder
+    let typed = f.field.value.trim().len()
+    match f.kind() {
+        .Refs => if a.source.looking { "Reading…" } else if a.source.picking is .History { "No commit has this file" } else if a.source.picking.of_stashes() { if typed == 0 { "This repository has no stashes." } else { "No stashes found" } } else if a.source.picking.of_refs() { "No branches found" } else { "No matches" }
+        .Files => if f.files.is_empty() && !a.root.is_empty() { "Reading the project…" } else { "No matches" }
+        .Globals => if typed < 2 { "Type the name of a symbol" } else { "No matches" }
+        .Symbols => if typed < 2 { "No symbols in this file" } else { "No matches" }
+        .Projects => "No recent projects"
+        _ => "No matches"
+    }
+}
+
+/// Line `i` of the list, `w` wide; it counts from the corner of the list.
+fn line_of(a: bolt.app.App, i: u64, y: f32, w: f32, mut v: ui.View<bolt.app.Msg>) {
+    let f = a.finder
+    let l = f.lines[i]
+    let h = l.high()
+    let text = a.theme.get("text")
+    let muted = a.theme.get("text.muted")
+    let accent = a.theme.get("text.accent")
+    let over = a.finder_over() == .Some(i)
+    if !l.head.is_empty() {
+        if i > 0 { rect(mut v, 1.0, y - bolt.finder.HEAD_H, w - 2.0, 1.0, a.theme.get("border.variant"), 0.0) }
+        put(mut v, l.head, 9.38, y - 22.5, 18.75, muted, label(SMALL))
+    }
+    if i == f.pick || over { rect(mut v, 3.75, y, w - 7.5, h, a.theme.get(if i == f.pick { "ghost_element.selected" } else { "ghost_element.hover" }), 3.75) }
+    let x: f32 = 9.38
+    if l.icon > 0 { glyph(mut v, l.icon, x, y, h, muted, FACE_FILES); x += 20.6 }
+    if l.sign > 0 { glyph(mut v, l.sign, x, y, h, if l.lit { accent } else { muted }, FACE_ICONS, 13.13); x += 22.5 }
+    x += l.depth.to_f32() * 14.0
+    // The buttons of the line under the pointer take the place of its end.
+    let end = w - 11.0
+    if over { for p in a.presses() { if p.icon > 0 && p.at.y >= a.finder_list().y { end = std.num.min(end, p.at.x - a.finder_list().x - 5.0) } } }
+    if !l.sub.is_empty() {
+        let room = end - x - (if l.tag.is_empty() { 0.0 } else { v.measure_text(l.tag, label(SMALL)) + 5.63 })
+        let name = fit(mut v, l.label, room)
+        let to = put_marked(mut v, name, l.label_marks, x, y + 3.75, 21.0, text, accent, label(LABEL))
+        put(mut v, l.tag, to + 5.63, y + 3.75, 21.0, muted, label(SMALL))
+        put(mut v, fit(mut v, l.sub, end - x, SMALL), x, y + 24.75, 18.0, muted, label(SMALL))
+        return
+    }
+    if l.used && !over { glyph(mut v, HISTORY, end - 13.13, y, h, muted, FACE_ICONS, 13.13); end -= 20.6 }
+    if !l.keys.is_empty() && !over || !l.keys.is_empty() && end == w - 11.0 { let k = v.measure_text(l.keys, label(SMALL)); put(mut v, l.keys, end - k, y, h, muted, label(SMALL)); end -= k + 7.5 }
+    x = put_marked(mut v, fit(mut v, l.label, end - x), l.label_marks, x, y, h, a.theme.named(l.ink, text), accent, label(LABEL))
+    if !l.tag.is_empty() { put(mut v, l.tag, x + 5.63, y, h, accent, label(SMALL)); x += v.measure_text(l.tag, label(SMALL)) + 5.63 }
+    if l.detail.is_empty() { return }
+    if l.from_start { put(mut v, fit(mut v, l.detail, end - x - 9.0, SMALL), x + 7.5, y, h, muted, label(SMALL)); return }
+    // A long folder loses its start: the end tells more.
+    let from: u64 = 0
+    while from < l.detail.len() && v.measure_text(l.detail[from..l.detail.len()].clone(), label(SMALL)) > end - x - 18.0 { from = std.num.max(from + 1, l.detail.floor_char_boundary(from + 4)) }
+    while from < l.detail.len() && !l.detail.is_char_boundary(from) { from += 1 }
+    let marks: Vec<u64> = [m - from for m in l.detail_marks if m >= from]
+    if from > 0 { put(mut v, "…", x + 7.5, y, h, muted, label(SMALL)); x += 9.0 }
+    let _ = put_marked(mut v, l.detail[from..l.detail.len()].clone(), marks, x + 7.5, y, h, muted, accent, label(SMALL))
+}
+
+/// The box around the two tabs, with the line between them.
+fn tab_frame(a: bolt.app.App, mut v: ui.View<bolt.app.Msg>) {
+    let all: Vec<bolt.app.Press> = [p.clone() for p in a.presses() if p.deed is .Branches | .Shelves]
+    if all.len() < 2 { return }
+    let first = all[0].at
+    let last = all[1].at
+    let line = a.theme.get("border.focused")
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: first.x - 1.0, y: first.y - 1.0, w: first.w + last.w + 2.0, h: first.h + 2.0 }, fill: ui.Color.clear(), radius: 4.75, border_w: 1.0, border_color: line })
+    rect(mut v, last.x, last.y, 1.0, last.h, line, 0.0)
+}
+
+fn press(a: bolt.app.App, p: bolt.app.Press, mut v: ui.View<bolt.app.Msg>) {
+    let hot = bolt.app.inside(p.at, a.px, a.py) && a.ask.is_none()
+    let muted = a.theme.get("text.muted")
+    let ink = a.theme.get(if p.on { "text.accent" } else if p.icon > 0 || p.deed is .Branches | .Shelves { "text.muted" } else { "text" })
+    let tab = p.deed is .Branches | .Shelves
+    if hot || p.on && (tab || p.icon > 0) { rect(mut v, p.at.x, p.at.y, p.at.w, p.at.h, a.theme.get(if p.on && !hot { "ghost_element.selected" } else { "element.active" }), 3.75) }
+    if p.icon > 0 { glyph(mut v, p.icon, p.at.x + (p.at.w - 13.13) / 2.0, p.at.y, p.at.h, ink, FACE_ICONS, 13.13); return }
+    let font = label(if p.deed is .From { SMALL } else { LABEL })
+    let wide = v.measure_text(p.text, font)
+    if p.keys.is_empty() { put(mut v, p.text, p.at.x + (p.at.w - wide) / 2.0, p.at.y, p.at.h, ink, font); return }
+    put(mut v, p.text, p.at.x + 3.75, p.at.y, p.at.h, ink, font)
+    put(mut v, p.keys, p.at.x + p.at.w - 3.75 - v.measure_text(p.keys, label(SMALL)), p.at.y, p.at.h, muted, label(SMALL))
+}
+
+/// The beginning of the picked file, beside the list.
+fn glimpse(a: bolt.app.App, r: ui.Rect, mut v: ui.View<bolt.app.Msg>) {
+    let at = v.style(ui.Style { pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 } })
+    let cut = v.style(ui.Style { clip_children: true })
+    v.stack("glimpse", ui.Box { h: .Fill, style: at }) { mut v => v.stack("in", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: cut }) { mut v =>
+        rect(mut v, 0.0, 0.0, r.w, r.h, a.theme.get("editor.background"), 0.0)
+        rect(mut v, 0.0, 0.0, 1.0, r.h, a.theme.get("border.variant"), 0.0)
+        if !a.glimpse.said.is_empty() { put(mut v, a.glimpse.said, 11.0, 6.0, 20.0, a.theme.get("text.muted"), label(LABEL)); return }
+        let lh = a.settings.line_height
+        let plain = a.theme.get("editor.foreground")
+        let digits = "${a.glimpse.rows.len()}".len().to_f32() * a.cell
+        for i in 0..a.glimpse.rows.len() {
+            let y = 6.0 + i.to_f32() * lh
+            if y > r.h { break }
+            let n = "${i + 1}"
+            put(mut v, n, 11.0 + digits - n.len().to_f32() * a.cell, y, lh, a.theme.get("editor.line_number"), code(a))
+            let x = 26.0 + digits
+            for p in a.glimpse.rows[i] {
+                if x > r.w { break }
+                put(mut v, p.text, x, y, lh, a.theme.style(p.style, plain), code(a))
+                x += std.text.str_width(p.text).to_f32() * a.cell
+            }
+        }
+    } }
+}

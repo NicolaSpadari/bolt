@@ -1,0 +1,78 @@
+/// The page of a Markdown text and the buttons at the end of its path.
+namespace bolt.view
+
+const TICK: u32 = 0xe06c
+const SEARCH: u32 = 0xe151
+const WIDER: u32 = 0xe293
+const NARROWER: u32 = 0xe294
+
+fn sheet(a: bolt.app.App, f: bolt.app.Frame, g: bolt.app.Page, mut v: ui.View<bolt.app.Msg>) {
+    let (x, _) = a.page_room(f)
+    let y = f.text.y + bolt.app.PAGE_TOP - g.top
+    let base = a.settings.font_size
+    let faint = a.theme.get("text").with_alpha(0.18)
+    v.stack("page", ui.Box { h: .Fill }) { mut v =>
+        for s in g.sheet.shapes {
+            let r = ui.Rect { x: x + s.1.x, y: y + s.1.y, w: s.1.w, h: s.1.h }
+            if r.y + r.h < f.text.y || r.y > f.text.y + f.text.h { continue }
+            match s.0 {
+                .Code => { let _ = v.paint_rect(ui.PaintRect { at: r, fill: a.theme.get("panel.background"), radius: 3.75, border_w: 1.0, border_color: a.theme.get("border") }) }
+                .Chip => rect(mut v, r.x, r.y, r.w, r.h, a.theme.get("panel.background"), 3.0)
+                .Bar => rect(mut v, r.x, r.y, r.w, r.h, a.theme.get("border.focused"), 2.0)
+                .Line => rect(mut v, r.x, r.y, r.w, r.h, faint, 0.0)
+                .Strong => rect(mut v, r.x, r.y, r.w, r.h, a.theme.get("text").with_alpha(0.69), 0.0)
+                .Tick(done) => {
+                    let _ = v.paint_rect(ui.PaintRect { at: r, fill: a.theme.get(if done { "text.accent" } else { "editor.background" }), radius: 2.5, border_w: 1.0, border_color: a.theme.get(if done { "text.accent" } else { "text.muted" }) })
+                    if done { glyph(mut v, TICK, r.x + 1.0, r.y, r.h, a.theme.get("editor.background"), FACE_ICONS, 11.0) }
+                }
+            }
+        }
+        let find = a.panes[f.pane].find
+        for k in 0..g.sheet.lines.len() {
+            let l = g.sheet.lines[k]
+            if y + l.y + l.h < f.text.y || y + l.y > f.text.y + f.text.h { continue }
+            let from = g.sheet.starts[k]
+            if g.sheet.span(k, g.picked.lo(), g.picked.hi()) is .Some((left, w)) { rect(mut v, x + left, y + l.y, w, l.h, a.theme.selection, 2.0) }
+            for b in l.bits {
+                let p = b.piece
+                let font = if p.code { ui.Font.sized(bolt.page.size_of(p, base), FACE_CODE) } else { ui.Font { face: face_of(p), size_pt: bolt.page.size_of(p, base), explicit_face: true } }
+                let end = from + p.text.len()
+                if find.open {
+                    for n in find.after(if from > 256 { from - 256 } else { 0 })..find.hits.len() {
+                        let s = find.hits[n]
+                        if s.lo >= end { break }
+                        if s.hi <= from { continue }
+                        let left = if s.lo > from { v.measure_text(p.text[0..s.lo - from].clone(), font) } else { 0.0 }
+                        let right = v.measure_text(p.text[0..std.num.min(s.hi, end) - from].clone(), font)
+                        rect(mut v, x + b.x + left, y + l.y, right - left, l.h, a.theme.get(if g.found.lo() == s.lo && g.found.hi() == s.hi { "search.active_match_background" } else { "search.match_background" }), 0.0)
+                    }
+                }
+                let ink = if p.ink is .Link { a.theme.get("text.accent") } else if p.code { a.theme.style(p.style, a.theme.get("editor.foreground")) } else { a.theme.get("text") }
+                put(mut v, p.text, x + b.x, y + l.y, l.h, ink, font)
+                if p.struck { rect(mut v, x + b.x, std.f32.round(y + l.y + l.h / 2.0), b.w(), 1.0, ink, 0.0) }
+                from = end
+            }
+        }
+        let (top, h) = a.page_thumb(f, g)
+        rect(mut v, f.text.x + f.text.w - bolt.app.BAR_W, top, bolt.app.BAR_W, h, a.theme.get("scrollbar.thumb.background"), 0.0)
+    }
+    // Images are nodes, each in a box of its own. What is above the text is covered by the bars drawn later.
+    for k in 0..g.sheet.shots.len() {
+        let s = g.sheet.shots[k]
+        if y + s.at.y + s.at.h < f.text.y || y + s.at.y > f.text.y + f.text.h { continue }
+        let i = a.pages.shots.view_of().find_index({ o => o.0 == s.path }) ?? continue
+        let id = a.pages.shots[i].1.image ?? continue
+        hung(mut v, "shot$k", ui.Rect { x: x + s.at.x, y: y + s.at.y, w: s.at.w, h: s.at.h }, id)
+    }
+}
+
+/// On the bar of the path: searching, and how wide the page is.
+fn page_tools(a: bolt.app.App, f: bolt.app.Frame, mut v: ui.View<bolt.app.Msg>) {
+    for k in 0..2 {
+        let r = bolt.app.tool_rect(f, k)
+        rect(mut v, r.x - 2.0, r.y, r.w + 2.0, r.h, a.theme.get("toolbar.background"), 0.0)
+        let on = k == 0 && a.panes[f.pane].find.open
+        if on || a.pages.tool == .Some((f.pane, k)) { rect(mut v, r.x, r.y, r.w, r.h, if on { a.theme.get("element.selected") } else { HOT }, 3.75) }
+        glyph(mut v, if k == 0 { SEARCH } else if a.settings.limit_page { WIDER } else { NARROWER }, r.x + 3.7, r.y, r.h, a.theme.get(if on { "text.accent" } else { "text.muted" }), FACE_ICONS, 13.13)
+    }
+}

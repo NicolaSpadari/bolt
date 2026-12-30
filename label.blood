@@ -1,0 +1,516 @@
+/// Translated labels: where the texts are, how a file calls them, what stands in place of a key. The rules are in Bolt's
+/// `notes/bolt-i18n.md`, by the user; `notes/features.md` 7 has them in short.
+namespace bolt.label
+
+/// What a project adds, by its folder.
+@derive(Eq)
+pub struct Extra { pub root: str, pub paths: Vec<str> = [], pub functions: Vec<str> = [] }
+
+@derive(Eq)
+pub struct Settings { pub enabled: bool = true, pub locale: str = "en", pub paths: Vec<str> = [], pub functions: Vec<str> = [], pub max_length: u64 = 40, pub projects: Vec<Extra> = [] }
+
+/// Of vue-i18n, then of Laravel. `i18n.t` and `this.$t` end like one of these.
+const FUNCTIONS: [str; 14] = ["t", "$$t", "tc", "$$tc", "te", "$$te", "tm", "$$tm", "__", "trans", "trans_choice", "@lang", "Lang::get", "Lang::choice"]
+const FOLDERS: [str; 7] = ["i18n/locales", "locales", "lang", "src/locales", "src/i18n", "src/lang", "resources/lang"]
+/// A call longer than this is not read to its end: its bracket may never close.
+const FAR: u64 = 4000
+
+pub fn read_settings(v: std.json.Value) -> Settings {
+    let s = Settings {}
+    if v.get_view("enabled") is .Some(x) { s.enabled = x.as_bool() ?? s.enabled }
+    if v.get_view("locale") is .Some(x) { s.locale = x.as_str() ?? s.locale }
+    if v.get_view("max_length") is .Some(x) { s.max_length = std.num.max(x.as_u64() ?? s.max_length, 2) }
+    s.paths = words(v, "paths")
+    s.functions = words(v, "functions")
+    if v.get_view("projects") is .Some(.Object { keys, values }) { for i in 0..keys.len() { s.projects.push(Extra { root: keys[i].clone(), paths: words(values[i], "paths"), functions: words(values[i], "functions") }) } }
+    s
+}
+
+fn words(v: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if v.get_view(key) is .Some(.List { items }) { for i in 0..items.len() { if items[i].as_str() is .Some(s) { out.push(s) } } }
+    out
+}
+
+/// With what the project of `file` adds, and `~/` written out.
+pub fn Settings.of(s: Settings, file: str, home: str) -> Settings {
+    let out = s.clone()
+    for p in s.projects { if bolt.app.under(file, full(p.root, home)) {
+        for x in p.paths { out.paths.push(x.clone()) }
+        for x in p.functions { out.functions.push(x.clone()) }
+    } }
+    out.paths = [full(p, home) for p in out.paths]
+    out
+}
+
+fn full(path: str, home: str) -> str { std.path.normalize(if path.starts_with("~/") { "$home${path[1..path.len()]}" } else { path.clone() }) }
+
+// ---- the texts ----
+
+/// The labels of one file. `groups` are the keys that have others under them, and those whose value is not a text.
+pub struct Table { pub texts: Map<str, str> = Map.new(), pub groups: Set<str> = Set.new() }
+
+fn Table.put(mut t: Table, key: str, text: str) {
+    let _ = t.texts.insert(key.clone(), text.clone())
+    let at = key.len()
+    while at > 0 {
+        at -= 1
+        if key.byte(at) == '.' && !t.groups.insert(key[0..at].clone()) { break }
+    }
+}
+
+pub fn read_json(bytes: [u8]) -> Table fails { std.json.Bad } {
+    let from: u64 = if bytes.len >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF { 3 } else { 0 }
+    let t = Table {}
+    t.flatten(std.json.Value.parse_bytes(bytes[from..bytes.len])?, "")
+    t
+}
+
+fn Table.flatten(mut t: Table, v: std.json.Value, key: str) {
+    match v {
+        .Object { keys, values } => { let _ = t.groups.insert(key.clone()); for i in 0..keys.len() { t.flatten(values[i], joined(key, keys[i])) } }
+        .List { items } => { let _ = t.groups.insert(key.clone()); for i in 0..items.len() { t.flatten(items[i], joined(key, "$i")) } }
+        .Str { value } => t.put(key, value)
+        .Number { .. } => t.put(key, v.encode())
+        _ => { let _ = t.groups.insert(key.clone()) }
+    }
+}
+
+fn joined(key: str, name: str) -> str { if key.is_empty() { name.clone() } else { "$key.$name" } }
+
+/// The array that a PHP file returns. Values that aren't plain are only known to be there.
+pub fn read_php(b: [u8]) -> Table {
+    let t = Table {}
+    let i = blank(b, 0)
+    while i < b.len {
+        if b[i] == '\'' || b[i] == '"' { i = blank(b, quoted(b, i)); continue }
+        if at(b, i, "return") && (i == 0 || !wordy(b[i - 1])) { if list_at(b, blank(b, i + 6)) is .Some(from) { let _ = php_list(b, from, "", mut t); break } }
+        i = blank(b, i + 1)
+    }
+    t
+}
+
+fn at(b: [u8], i: u64, what: str) -> bool { i + what.len() <= b.len && b[i..i + what.len()] == std.bytes.of_str(what).view_of() }
+
+fn wordy(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '_' || c == '$' || c >= 0x80 }
+
+/// Past the spaces and the comments.
+fn blank(b: [u8], from: u64) -> u64 {
+    let i = from
+    while i < b.len {
+        if b[i] <= ' ' { i += 1 } else if b[i] == '#' || at(b, i, "//") { i = std.bytes.find_byte(b, i, b.len, '\n') } else if at(b, i, "/*") { while i < b.len && !at(b, i, "*/") { i += 1 }; i = std.num.min(i + 2, b.len) } else { break }
+    }
+    std.num.min(i, b.len)
+}
+
+/// Past the text in quotes that starts here.
+fn quoted(b: [u8], from: u64) -> u64 {
+    let i = from + 1
+    while i < b.len && b[i] != b[from] { i += if b[i] == '\\' { 2 } else { 1 } }
+    std.num.min(i + 1, b.len)
+}
+
+/// The inside of an array that starts here.
+fn list_at(b: [u8], i: u64) -> Option<u64> {
+    if i < b.len && b[i] == '[' { return .Some(i + 1) }
+    let k = if at(b, i, "array") { blank(b, i + 5) } else { b.len }
+    if k < b.len && b[k] == '(' { .Some(k + 1) } else { .None }
+}
+
+/// Up to the comma or the bracket that ends what starts here.
+fn past(b: [u8], from: u64) -> u64 {
+    let deep: u64 = 0
+    let i = from
+    while i < b.len {
+        let c = b[i]
+        if c == '\'' || c == '"' || c == '`' { i = quoted(b, i); continue }
+        if c == '/' || c == '#' { let k = blank(b, i); if k > i { i = k; continue } }
+        if c == '(' || c == '[' || c == '{' { deep += 1 }
+        if deep == 0 && (c == ',' || c == ')' || c == ']' || c == '}') { return i }
+        if c == ')' || c == ']' || c == '}' { deep -= 1 }
+        i += 1
+    }
+    i
+}
+
+/// Reads the entries from `from` to the closing bracket, and answers where that ends.
+fn php_list(b: [u8], from: u64, key: str, mut t: Table) -> u64 {
+    let n: u64 = 0
+    let i = blank(b, from)
+    if !key.is_empty() { let _ = t.groups.insert(key.clone()) }
+    while i < b.len && b[i] != ']' && b[i] != ')' {
+        if b[i] == ',' { i = blank(b, i + 1); continue }
+        let name = "$n"
+        let (head, end) = php_word(b, i)
+        let arrow = blank(b, end)
+        if at(b, arrow, "=>") {
+            let .Some(k) = head else { i = blank(b, past(b, i)); continue }
+            name = k
+            i = blank(b, arrow + 2)
+        } else { n += 1 }
+        let whole = joined(key, name)
+        if list_at(b, i) is .Some(inside) { i = php_list(b, inside, whole, mut t) } else {
+            let (text, stop) = php_word(b, i)
+            let next = blank(b, stop)
+            if text is .Some(s) { if next < b.len && (b[next] == ',' || b[next] == ']' || b[next] == ')') { t.put(whole, s); i = next; continue } }
+            let _ = t.groups.insert(whole)
+        }
+        i = blank(b, past(b, i))
+        // A bracket of another kind would stop it for ever.
+        if i < b.len && b[i] == '}' { return i }
+    }
+    std.num.min(i + 1, b.len)
+}
+
+/// A plain text or number, and where it ends.
+fn php_word(b: [u8], i: u64) -> (Option<str>, u64) {
+    if i >= b.len { return (.None, i) }
+    if b[i] == '\'' || b[i] == '"' {
+        let end = quoted(b, i)
+        if b[end - 1] != b[i] || end < i + 2 { return (.None, end) }
+        let inside = b[i + 1..end - 1]
+        if b[i] == '"' { for k in 0..inside.len { if inside[k] == '$' && (k == 0 || inside[k - 1] != '\\') && k + 1 < inside.len && (wordy(inside[k + 1]) || inside[k + 1] == '{') || inside[k] == '{' && k + 1 < inside.len && inside[k + 1] == '$' { return (.None, end) } } }
+        return (.Some(bare(inside, b[i])), end)
+    }
+    let k = i
+    while k < b.len && (std.text.is_ascii_digit(b[k]) || (b[k] == '-' && k == i) || (b[k] == '.' && k > i)) { k += 1 }
+    if k > i && (k == b.len || !wordy(b[k])) { (.Some(std.text.from_utf8_lossy(b[i..k])), k) } else { (.None, i) }
+}
+
+/// What is written between quotes `q`, its escapes undone: in single ones PHP knows only two.
+fn bare(b: [u8], q: u8) -> str {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < b.len {
+        if b[i] == '\\' && i + 1 < b.len {
+            let c = b[i + 1]
+            if c == q || c == '\\' { out.push(c) } else if q == '\'' { out.push('\\'); out.push(c) } else if c == 'n' { out.push('\n') } else if c == 't' { out.push('\t') } else if c == '$' || c == '"' || c == '\'' || c == '`' || c == '/' { out.push(c) } else { out.push('\\'); out.push(c) }
+            i += 2
+            continue
+        }
+        out.push(b[i])
+        i += 1
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// A file of labels: all its keys start with `stem`, when it has one.
+pub struct Source { pub path: str, pub stem: str = "" }
+
+/// The files with the labels of `file`, the ones that win first.
+pub fn sources(file: str, s: Settings) -> Vec<Source> needs { std.sys.Fs } {
+    let dirs: Vec<str> = []
+    if project_of(file) is .Some(root) { for f in FOLDERS { dirs.push("$root/$f") } }
+    for p in s.paths { dirs.push(p.clone()) }
+    let out: Vec<Source> = []
+    for dir in dirs {
+        if !(std.sys.Fs.exists(dir) ?? false) { continue }
+        let names: Vec<str> = [e.name.clone() for e in std.sys.Fs.list("$dir/${s.locale}") ?? [] if e.name.ends_with(".json") || e.name.ends_with(".php")]
+        names.sort()
+        for n in names { out.push(Source { path: "$dir/${s.locale}/$n", stem: n[0..n.find(".") ?? n.len()].clone() }) }
+        for n in ["${s.locale}.json", "translations_${s.locale}.json"] { if std.sys.Fs.exists("$dir/$n") ?? false { out.push(Source { path: "$dir/$n" }) } }
+    }
+    out
+}
+
+fn project_of(file: str) -> Option<str> needs { std.sys.Fs } {
+    let dir = std.path.parent(file) ?? return .None
+    loop {
+        for n in ["package.json", "composer.json"] { if std.sys.Fs.exists("$dir/$n") ?? false { return .Some(dir) } }
+        let up = std.path.parent(dir) ?? return .None
+        if up == dir { return .None }
+        dir = up
+    }
+}
+
+/// The texts of the files read so far, with the date and the length they had.
+pub struct Shelf { tables: Map<str, (i64, u64, Table)> = Map.new() }
+
+/// Reads what is new or has changed.
+pub fn Shelf.fill(mut s: Shelf, files: Vec<Source>) needs { std.sys.Fs } {
+    for f in files {
+        let disk = std.sys.Fs.stat(f.path) catch { std.sys.IoError { .. } => { let _ = s.tables.remove(f.path); continue } }
+        let stamp = disk.modified.ns
+        if s.tables.get_view(f.path) is .Some(t) { if t.0 == stamp && t.1 == disk.len { continue } }
+        let bytes = std.sys.Fs.read(f.path) ?? []
+        // While it is being written it may be half a file: what it said before stays.
+        let table = if f.path.ends_with(".php") { read_php(bytes) } else { read_json(bytes) catch { std.json.Bad { .. } => if s.tables.contains(f.path) { continue } else { Table {} } } }
+        let _ = s.tables.insert(f.path.clone(), (stamp, disk.len, move table))
+    }
+}
+
+enum Hit { Text(str), Group, Nothing }
+
+fn Shelf.find(s: Shelf, files: Vec<Source>, key: str) -> Hit {
+    let group = false
+    for f in files {
+        let n = f.stem.len()
+        if n > 0 && key == f.stem { group = true; continue }
+        if n > 0 && !(key.len() > n + 1 && key.byte(n) == '.' && key.starts_with(f.stem)) { continue }
+        let rest = key[if n > 0 { n + 1 } else { 0 }..key.len()]
+        let .Some(t) = s.tables.get_view(f.path) else { continue }
+        if t.2.texts.lookup(rest) is .Some(text) { return .Text(text) }
+        group = group || t.2.groups.contains(rest)
+    }
+    if group { .Group } else { .Nothing }
+}
+
+// ---- the calls ----
+
+/// How many, when it is said: a number, or something only the program knows.
+@derive(Copy, Eq)
+pub enum Count { None, Some(u64), Any }
+
+/// What a call passes: names and what they stand for, a list by its numbers.
+pub struct Passed { pub named: Vec<(str, str)> = [], pub count: Count = .None }
+
+/// The keys in a text, from the first to the last, with what shows for them.
+pub fn scan(b: [u8], s: Settings, shelf: Shelf, files: Vec<Source>) -> Vec<bolt.swap.Swap> {
+    let out: Vec<bolt.swap.Swap> = []
+    if files.is_empty() { return out }
+    let names: Vec<Vec<u8>> = [std.bytes.of_str(f) for f in FUNCTIONS]
+    for f in s.functions { names.push(std.bytes.of_str(f)) }
+    let i: u64 = 0
+    loop {
+        let open = std.bytes.find_byte(b, i, b.len, '(')
+        if open == b.len { break }
+        i = open + 1
+        if open == 0 || !wordy(b[open - 1]) || !names.view_of().any({ n => ends(b[0..open], n) }) { continue }
+        let q = i
+        while q < b.len && b[q] <= ' ' { q += 1 }
+        let (from, to) = key_at(b, q) ?? continue
+        let next = blank(b, to + 1)
+        // A key put together from pieces is known only to the program.
+        if next == b.len || b[next] != ',' && b[next] != ')' { continue }
+        show(b, from, to, if b[next] == ',' { passed(b, next + 1) } else { Passed {} }, s, shelf, files, mut out)
+    }
+    i = 0
+    while bolt.doc.find(b, std.bytes.of_str("keypath=").view_of(), i) is .Some(k) {
+        i = k + 8
+        if k == 0 || b[k - 1] > ' ' { continue }
+        let (from, to) = key_at(b, i) ?? continue
+        show(b, from, to, slots(b, k), s, shelf, files, mut out)
+    }
+    out.sort_by { x, y => x.from.cmp(y.from) }
+    out
+}
+
+fn ends(b: [u8], name: Vec<u8>) -> bool {
+    let n = name.len()
+    b.len >= n && b[b.len - n..b.len] == name.view_of() && (b.len == n || !wordy(b[b.len - n - 1]))
+}
+
+/// The key between the quotes that start here.
+fn key_at(b: [u8], q: u64) -> Option<(u64, u64)> {
+    if q >= b.len || b[q] != '\'' && b[q] != '"' && b[q] != '`' { return .None }
+    let end = q + 1
+    while end < b.len && b[end] != b[q] {
+        if b[end] == '\n' || b[end] == '\\' || b[q] == '`' && b[end] == '$' { return .None }
+        end += 1
+    }
+    if end == b.len || end == q + 1 { .None } else { .Some((q + 1, end)) }
+}
+
+fn show(b: [u8], from: u64, to: u64, p: Passed, s: Settings, shelf: Shelf, files: Vec<Source>, mut out: Vec<bolt.swap.Swap>) {
+    let key = std.text.from_utf8_lossy(b[from..to])
+    match shelf.find(files, key) {
+        .Text(raw) => {
+            let whole = one_line(fill(form(raw, p.count), p))
+            if whole.is_empty() { return }
+            let text = clip(whole, s.max_length)
+            out.push(bolt.swap.Swap { from, to, look: .Value, w: std.text.str_width(text), text, key, whole })
+        }
+        .Group => ()
+        .Nothing => out.push(bolt.swap.Swap { from, to, look: .Missing, key })
+    }
+}
+
+/// Line breaks become a space.
+fn one_line(s: str) -> str { if s.contains("\n") { std.text.join([l.trim() for l in s.lines() if !l.trim().is_empty()], " ") } else { s.replace("\t", " ") } }
+
+fn clip(s: str, most: u64) -> str {
+    let n: u64 = 0
+    let cut: u64 = 0
+    let at: u64 = 0
+    while at < s.len() {
+        n += 1
+        if n == most { cut = at }
+        if n > most { return "${s[0..cut]}…" }
+        at = std.text.next_grapheme(s, at)
+    }
+    s.clone()
+}
+
+/// The arguments after the key, from `from`.
+fn passed(b: [u8], from: u64) -> Passed {
+    let p = Passed {}
+    let room = b[0..std.num.min(from + FAR, b.len)]
+    let i = blank(room, from)
+    while i < room.len && room[i] != ')' {
+        let end = past(room, i)
+        if end == room.len { return Passed {} }
+        let c = room[i]
+        if c == '{' { entries(room, i + 1, true, mut p) } else if list_at(room, i) is .Some(inside) { entries(room, inside, false, mut p) } else if c != '\'' && c != '"' && c != '`' && p.count is .None { p.counted(room[i..end]) }
+        if room[end] != ',' { break }
+        i = blank(room, end + 1)
+    }
+    p
+}
+
+/// `n` and `count` stand for how many, unless something else is passed for them.
+fn Passed.counted(mut p: Passed, expr: [u8]) {
+    let said = std.text.from_utf8_lossy(expr).trim()
+    let n: Option<u64> = try std.num.parse_u64(said)
+    p.count = if n is .Some(k) { .Some(k) } else { .Any }
+    for n in ["n", "count"] { p.named.push((n.clone(), stands(expr))) }
+}
+
+/// The entries of `{ a, b: c }`, or of a list or an array of PHP, from `from`. The last ones with a name are found first.
+fn entries(b: [u8], from: u64, names: bool, mut p: Passed) {
+    let n: u64 = 0
+    let i = blank(b, from)
+    while i < b.len && b[i] != '}' && b[i] != ']' && b[i] != ')' {
+        let end = past(b, i)
+        let k = i
+        while k < end && wordy(b[k]) { k += 1 }
+        let name = if k > i { std.text.from_utf8_lossy(b[i..k]) } else { "" }
+        if b[i] == '\'' || b[i] == '"' { let (word, stop) = php_word(b, i); k = std.num.min(stop, end); name = word ?? "" }
+        let sep = std.num.min(blank(b, k), end)
+        let value: Option<[u8]> = if at(b, sep, "=>") { .Some(b[sep + 2..end]) } else if names && sep < end && b[sep] == ':' { .Some(b[sep + 1..end]) } else { .None }
+        if value is .Some(v) { if !name.is_empty() { p.put(name, stands(v)) } } else if !names { p.put("$n", stands(b[i..end])); n += 1 } else if sep == end && !name.is_empty() { p.put(name, "{$name}") }
+        if end == b.len || b[end] != ',' { break }
+        i = blank(b, end + 1)
+    }
+}
+
+fn Passed.put(mut p: Passed, name: str, text: str) {
+    p.named.retain { x => x.0 != name }
+    p.named.push((name.clone(), text.clone()))
+}
+
+/// What an expression shows as: a plain text or number as it is, anything else between brackets.
+fn stands(expr: [u8]) -> str {
+    let said = std.text.join([w.clone() for w in std.text.from_utf8_lossy(expr).replace("\n", " ").replace("\t", " ").split(" ") if !w.is_empty()], " ")
+    if said.is_empty() { return "" }
+    let b = std.bytes.of_str(said).view_of()
+    if b[0] == '\'' || b[0] == '"' || b[0] == '`' { if quoted(b, 0) == b.len && b.len >= 2 && !(b[0] == '`' && said.contains("$")) { return bare(b[1..b.len - 1], b[0]) } }
+    let n: Option<f64> = try std.num.parse_f64(said)
+    if n.is_some() { said } else { "{$said}" }
+}
+
+/// Of the forms of a plural, the one for this many: vue-i18n's rule, or what Laravel's say of themselves. When only the program
+/// knows how many, the last.
+pub fn form(text: str, count: Count) -> str {
+    if count is .None || !text.contains("|") { return text.clone() }
+    let forms: Vec<str> = [f.trim() for f in text.split("|")]
+    let last = forms.len() - 1
+    let marked = false
+    for f in forms { if range(f) is .Some((lo, hi, from)) {
+        marked = true
+        if count is .Some(n) { if n >= lo && n <= hi { return f[from..f.len()].trim() } }
+    } }
+    let k = match count { .Some(n) => if marked { last } else if forms.len() == 2 { if n == 1 { 0 } else { 1 } } else { std.num.min(std.num.min(n, 2), last) }, _ => last }
+    if range(forms[k]) is .Some((_, _, from)) { forms[k][from..forms[k].len()].trim() } else { forms[k].clone() }
+}
+
+/// `{2} …` or `[2,*] …`: from how many to how many, and where the text starts.
+fn range(f: str) -> Option<(u64, u64, u64)> {
+    if f.starts_with("{") {
+        let end = f.find("}") ?? return .None
+        let n = std.num.parse_u64(f[1..end].trim()) ?? return .None
+        return .Some((n, n, end + 1))
+    }
+    if !f.starts_with("[") { return .None }
+    let end = f.find("]") ?? return .None
+    let ends = f[1..end].clone().split(",")
+    if ends.len() != 2 { return .None }
+    let lo = if ends[0].trim() == "*" { 0 } else { std.num.parse_u64(ends[0].trim()) ?? return .None }
+    let hi = if ends[1].trim() == "*" { std.u64.MAX } else { std.num.parse_u64(ends[1].trim()) ?? return .None }
+    .Some((lo, hi, end + 1))
+}
+
+/// Puts what is passed in place of `{name}`, `{0}` and Laravel's `:name`. `{'@'}` is a plain `@`.
+pub fn fill(text: str, p: Passed) -> str {
+    let b = std.bytes.of_str(text).view_of()
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < b.len {
+        if b[i] == '{' {
+            let end = std.bytes.find_byte(b, i, b.len, '}')
+            let name = std.text.from_utf8_lossy(b[i + 1..std.num.max(end, i + 1)]).trim()
+            if end < b.len {
+                let quote = name.len() > 2 && name.starts_with("'") && name.ends_with("'")
+                let put: Option<str> = if quote { .Some(name[1..name.len() - 1].clone()) } else { p.find(name) }
+                if put is .Some(s) { for c in std.bytes.of_str(s) { out.push(c) }; i = end + 1; continue }
+            }
+        } else if b[i] == ':' && !p.named.is_empty() {
+            let end = i + 1
+            while end < b.len && wordy(b[end]) && b[end] != '$' && b[end] < 0x80 { end += 1 }
+            let name = std.text.from_utf8_lossy(b[i + 1..end])
+            let said = p.find(name)
+            if said.is_none() { said = p.find(name.lower()) }
+            if said is .Some(s) { for c in std.bytes.of_str(s) { out.push(c) }; i = end; continue }
+        }
+        out.push(b[i])
+        i += 1
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn Passed.find(p: Passed, name: str) -> Option<str> { if p.named.view_of().find_index({ x => x.0 == name }) is .Some(i) { .Some(p.named[i].1.clone()) } else { .None } }
+
+/// What `<i18n-t keypath="…">` passes: `:plural`, and its slots by their names. `k` is where `keypath` stands.
+fn slots(b: [u8], k: u64) -> Passed {
+    let p = Passed {}
+    let open = k
+    while open > 0 && b[open] != '<' { if k - open > FAR { return p }; open -= 1 }
+    let room = b[0..std.num.min(open + FAR, b.len)]
+    let end = open + 1
+    while end < room.len && (wordy(room[end]) || room[end] == '-') { end += 1 }
+    let name = std.text.from_utf8_lossy(room[open + 1..end])
+    let body = tag_end(room, end)
+    for word in [":plural=", "v-bind:plural="] { if bolt.doc.find(room[0..body], std.bytes.of_str(word).view_of(), open) is .Some(at) {
+        let q = at + word.len()
+        if q < body && room[at - 1] <= ' ' { let stop = quoted(room, q); if stop > q + 2 { p.counted(room[q + 1..stop - 1]) } }
+    } }
+    if name.is_empty() || room[body - 1] == '/' { return p }
+    let close = bolt.doc.find(room, std.bytes.of_str("</$name").view_of(), body) ?? return p
+    let i = body
+    while bolt.doc.find(room[0..close], std.bytes.of_str("<template").view_of(), i) is .Some(at) {
+        let from = tag_end(room, at)
+        let stop = bolt.doc.find(room[0..close], std.bytes.of_str("</template").view_of(), from) ?? break
+        let head = std.text.from_utf8_lossy(room[at..from])
+        i = stop + 1
+        let mark = head.find("#") ?? (head.find("v-slot:") ?? continue) + 6
+        let to = mark + 1
+        while to < head.len() && (wordy(head.byte(to)) || head.byte(to) == '-') { to += 1 }
+        let text = spoken(room[std.num.min(from + 1, stop)..stop])
+        if !text.is_empty() { p.put(head[mark + 1..to].clone(), text) }
+    }
+    p
+}
+
+/// The bracket that closes a tag, from inside of it.
+fn tag_end(b: [u8], from: u64) -> u64 {
+    let i = from
+    while i < b.len && b[i] != '>' { i = if b[i] == '"' || b[i] == '\'' { quoted(b, i) } else { i + 1 } }
+    std.num.min(i, b.len - 1)
+}
+
+/// The text of a piece of template, without its tags: `{{ name }}` as `{name}`.
+fn spoken(b: [u8]) -> str {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < b.len {
+        if b[i] == '<' { i = tag_end(b, i) + 1; continue }
+        if at(b, i, "{{") {
+            let end = bolt.doc.find(b, std.bytes.of_str("}}").view_of(), i) ?? b.len
+            for c in std.bytes.of_str(stands(b[i + 2..end])) { out.push(c) }
+            i = end + 2
+            continue
+        }
+        out.push(if b[i] < ' ' { ' ' } else { b[i] })
+        i += 1
+    }
+    std.text.join([w.clone() for w in std.text.from_utf8_lossy(out.view_of()).split(" ") if !w.is_empty()], " ")
+}

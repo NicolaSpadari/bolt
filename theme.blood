@@ -1,0 +1,60 @@
+namespace bolt.theme
+
+/// `styles[i]` is the color of the syntax style `names[i]`; `players` tell people and commits apart.
+pub struct Theme { ui: Map<str, ui.Color> = Map.new(), pub names: Vec<str> = [], pub styles: Vec<ui.Color> = [], pub players: Vec<ui.Color> = [], pub caret: ui.Color = ui.Color.clear(), pub selection: ui.Color = ui.Color.clear() }
+
+pub struct Bad { pub why: str }
+
+pub fn load(bytes: [u8]) -> Theme fails { Bad } {
+    let root = std.json.Value.parse_bytes(bytes) catch { std.json.Bad { .. } => fail Bad { why: "The theme is not valid JSON" } }
+    let t = Theme {}
+    let .Some(themes) = root.get_view("themes") else { fail Bad { why: "The theme file has no themes" } }
+    let .Some(first) = themes.at_view(0) else { fail Bad { why: "The theme file has no themes" } }
+    let .Some(style) = first.get_view("style") else { fail Bad { why: "The theme has no style" } }
+    each(style) { key, v => if (color(v.as_str() ?? "")) is .Some(c) { let _ = t.ui.insert(key.clone(), c) } }
+    if style.get_view("players") is .Some(players) {
+        let i: u64 = 1
+        while players.at_view(i) is .Some(p) { if p.get_view("cursor") is .Some(c) { if color(c.as_str() ?? "") is .Some(x) { t.players.push(x) } }; i += 1 }
+        if players.at_view(0) is .Some(me) {
+            if me.get_view("cursor") is .Some(c) { t.caret = color(c.as_str() ?? "") ?? t.caret }
+            if me.get_view("selection") is .Some(c) { t.selection = color(c.as_str() ?? "") ?? t.selection }
+        }
+    }
+    let .Some(syntax) = style.get_view("syntax") else { return t }
+    each(syntax) { key, v =>
+        let .Some(hex) = v.get_view("color") else { return }
+        let c = color(hex.as_str() ?? "") ?? return
+        t.names.push(key.clone())
+        t.styles.push(c)
+    }
+    t
+}
+
+priv fn each(v: std.json.Value, f: (str, std.json.Value) -> () from {}) {
+    match v {
+        .Object { keys, values } => for i in 0..keys.len() { f(keys[i], values[i]) }
+        _ => ()
+    }
+}
+
+/// `#rrggbb` or `#rrggbbaa`.
+pub fn color(s: str) -> Option<ui.Color> {
+    if s.len() != 7 && s.len() != 9 || s.byte(0) != '#' { return .None }
+    let n: u32 = 0
+    for i in 1..s.len() { n = n * 16 + (digit(s.byte(i)) ?? return .None) }
+    if s.len() == 7 { .Some(ui.Color.from_rgb(n, 1.0)) } else { .Some(ui.Color.from_rgb(n / 256, (n % 256).to_f32() / 255.0)) }
+}
+
+priv fn digit(c: u8) -> Option<u32> {
+    if c >= '0' && c <= '9' { return .Some((c - '0').to_u32()) }
+    if c >= 'a' && c <= 'f' { return .Some((c - 'a').to_u32() + 10) }
+    if c >= 'A' && c <= 'F' { return .Some((c - 'A').to_u32() + 10) }
+    .None
+}
+
+pub fn Theme.get(t: Theme, key: str) -> ui.Color { t.ui.get_cloned(key) ?? ui.Color.srgb(255, 0, 255, 1.0) }
+
+/// The color of a syntax style by its name.
+pub fn Theme.named(t: Theme, name: str, plain: ui.Color) -> ui.Color { if t.names.view_of().find_index({ n => n == name }) is .Some(i) { t.styles[i] } else { plain } }
+
+pub fn Theme.style(t: Theme, k: u8, plain: ui.Color) -> ui.Color { if k == 0 { plain } else { t.styles[k.to_u64() - 1] } }

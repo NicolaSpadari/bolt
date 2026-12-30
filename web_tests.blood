@@ -1,0 +1,39 @@
+/// Files taken from a server of this Mac.
+namespace bolt.web_tests
+
+/// `/ok` is a small file, `/moved` leads there, `/long` never ends and `/slow` never starts.
+const SERVER: str = "const s = require('http').createServer((q, r) => { if (q.url === '/ok') r.end('fine'); else if (q.url === '/moved') { r.writeHead(302, { location: '/ok' }); r.end() } else if (q.url === '/long') { const b = Buffer.alloc(1e6); const go = () => { while (r.write(b)); }; r.on('drain', go); go() } else if (q.url !== '/slow') { r.writeHead(404); r.end('no') } }).listen(0, '127.0.0.1', () => console.log(s.address().port))"
+
+test "what is there comes, the rest is empty, and closing waits for nothing" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live } {
+        let node = bolt.node.find() ?? ""
+        let (pid, input, output) = bolt.program.spawn(node, ["-e", SERVER], [], "/")?.parts()
+        defer { let _ = std.sys.ProcSys.kill(0 - pid, std.sys.SIGKILL); let st = std.sys.SpawnStatus { value: 0 }; let _ = try std.sys.ProcSys.wait(pid, mut st, 0) }
+        let _ = try std.os.close(move input)
+        let said: Vec<u8> = []
+        let _ = try said.read_from_fd_upto(output, 100)
+        let _ = try std.os.close(move output)
+        let home = "http://127.0.0.1:${(std.text.from_utf8_slice(said.view_of()) ?? "").trim()}"
+        let mail = bolt.mail.Mail.open<bolt.mail.News>()?
+        let web = bolt.web.Web.new()
+        for name in ["ok", "moved", "gone", "long"] { web.ask(mail, [], "$home/$name") }
+        web.ask(mail, [], "file:///etc/hosts")
+        let got: Vec<str> = []
+        let stop = std.perf.now_ns() + 20_000_000_000
+        while got.len() < 5 && std.perf.now_ns() < stop {
+            let polled = std.os.poll_batch(mail.fd(), 1)
+            let _ = try std.os.Libc.poll(mut polled, std.ffi.CNfds.from_u64(1), 200)
+            let news: Vec<bolt.mail.News> = []
+            mail.take(mut news)
+            for n in news { if n is .Fetched { url, data } { got.push("${std.path.file_name(url) ?? ""} ${std.text.from_utf8_lossy(data.view_of())}") } }
+        }
+        got.sort()
+        for _ in 0..6 { web.ask(mail, [], "$home/slow") }
+        let from = std.perf.now_ns()
+        bolt.web.Web.close(move web)
+        let took = std.perf.now_ns() - from
+        mail.close()
+        assert got == ["gone ", "hosts ", "long ", "moved fine", "ok fine"]
+        assert took < 2_000_000_000
+    }
+}

@@ -1,0 +1,163 @@
+/// What the servers show around the caret: the other uses of its symbol, and a sign when something can be done there. The rules are Bolt's.
+namespace bolt.app
+
+/// How long the caret rests before its symbol is asked about, and before what can be done there is; after an edit both wait as the problems do.
+const USES_NS: u64 = 75_000_000
+const SIGN_NS: u64 = 250_000_000
+
+/// The symbol a question is about: the file, the version of its text, and where its word is.
+@derive(Eq)
+struct Subject { path: str = "", version: u64 = 0, lo: u64 = 0, hi: u64 = 0 }
+
+/// `spots` are in the text of `path` and follow its edits; the ones of the last answer stay until the next. `due` is when to ask, zero is never.
+pub struct Uses { pub spots: Vec<bolt.semantic.Token> = [], pub path: str = "", about: Subject = Subject {}, due: u64 = 0, token: u64 = 0, left: u64 = 0 }
+
+/// `line` is where the sign stands.
+pub struct Sign { pub line: Option<u64> = .None, about: Subject = Subject {}, due: u64 = 0, token: u64 = 0, left: u64 = 0 }
+
+/// The sign needs as many columns free, and goes this many lines away for them.
+const SIGN_COLS: u64 = 4
+const SIGN_FAR: u64 = 8
+const SIGN_W: f32 = 17.0
+
+/// What `Uses.spots` have for a style.
+pub const READ: u8 = 1
+pub const WRITTEN: u8 = 2
+
+/// Notes that the caret is elsewhere, or in another text. Every turn.
+fn App.watch_caret(mut a: App) {
+    let t = a.files[a.here()]
+    if t.picture.is_some() || t.is_ghost() || t.is_new() || t.lang.is_empty() || a.on_page(a.pane) { a.uses = Uses {}; a.sign = Sign {}; return }
+    let c = t.doc.main()
+    let now = std.perf.now_ns()
+    let w = t.doc.word_at(c.head)
+    let word = Subject { path: t.path.clone(), version: t.doc.version, lo: w.lo(), hi: w.hi() }
+    if a.uses.path != word.path { a.uses = Uses { path: word.path.clone() } }
+    // A blank has no uses, and neither has more than one word.
+    if w.lo() >= t.doc.text.len() || bolt.doc.class(t.doc.text.bytes[w.lo()]) != 1 || !c.is_empty() && (c.lo() < w.lo() || c.hi() > w.hi()) { a.uses = Uses { path: move word.path } } else if a.uses.about != word {
+        a.uses.due = now + (if a.uses.about.version == word.version || a.uses.about.version == 0 { USES_NS } else { PULL_NS })
+        a.uses.about = move word
+        a.uses.token = 0
+    }
+    let spot = Subject { path: t.path.clone(), version: t.doc.version, lo: c.lo(), hi: c.hi() }
+    if a.sign.about != spot { a.sign = Sign { about: move spot, due: now + SIGN_NS } }
+}
+
+/// Asks what it is time to ask. Every turn.
+pub fn App.tick_traces(mut a: App) {
+    if a.files.is_empty() { return }
+    let now = std.perf.now_ns()
+    let i = a.here()
+    if a.uses.due > 0 && now >= a.uses.due {
+        a.uses.due = 0
+        a.flush(i)
+        let d = a.files[i].doc
+        let line = d.text.line_of(d.main().head)
+        let col = d.text.col16(d.main().head)
+        a.questions += 1
+        a.uses.token = a.questions
+        a.uses.left = 0
+        for s in mut a.servers { if s.speaks(a.files[i].lang) && s.open.contains(a.files[i].path) && s.uses(a.files[i].path, line, col, a.questions) { a.uses.left += 1 } }
+    }
+    if a.sign.due > 0 && now >= a.sign.due {
+        a.sign.due = 0
+        a.questions += 1
+        a.sign.token = a.questions
+        a.sign.left = a.send_actions(a.questions)
+    }
+}
+
+pub fn App.next_trace(a: App) -> Option<u64> { if a.uses.due > 0 && a.sign.due > 0 { .Some(std.num.min(a.uses.due, a.sign.due)) } else if a.uses.due + a.sign.due > 0 { .Some(a.uses.due + a.sign.due) } else { .None } }
+
+/// The first server that knows some says them all: in a Vue file two know the same ones.
+fn App.take_uses(mut a: App, token: u64, list: Vec<bolt.lsp.Use>) {
+    if token == 0 || token != a.uses.token { return }
+    a.uses.left -= 1
+    if list.is_empty() && a.uses.left > 0 { return }
+    a.uses.token = 0
+    let i = a.files.view_of().find_index({ t => t.path == a.uses.path }) ?? return
+    if a.files[i].doc.version != a.uses.about.version { return }
+    let t = a.files[i].doc.text
+    a.uses.spots = [bolt.semantic.Token { from: t.at16(u.at.line, u.at.col).to_u32(), to: t.at16(u.at.end_line, u.at.end_col).to_u32(), style: if u.write { WRITTEN } else { READ } } for u in list]
+    a.uses.spots.sort_by { x, y => x.from.cmp(y.from) }
+}
+
+/// Something was offered at the caret, or not.
+fn App.take_sign(mut a: App, token: u64, any: bool) {
+    if token != a.sign.token || a.files.is_empty() { return }
+    a.sign.left -= 1
+    if any { a.sign.token = 0; a.sign.line = a.sign_line() } else if a.sign.left == 0 { a.sign.line = .None }
+}
+
+/// The line of the caret, when the sign has room before its text; else the nearest that has, above before below.
+fn App.sign_line(a: App) -> Option<u64> {
+    let t = a.files[a.here()]
+    let d = t.doc
+    let here = d.text.line_of(d.main().head)
+    if d.text.line_start(here) == d.text.line_end(here) || a.folded(a.pane, here) { return .None }
+    if d.main().head - d.text.line_start(here) > 0 && a.has_room(here, false) { return .Some(here) }
+    for k in 1..=SIGN_FAR {
+        if k <= here { if a.has_room(here - k, true) { return .Some(here - k) } }
+        if here + k < d.text.lines() { if a.has_room(here + k, true) { return .Some(here + k) } }
+    }
+    .None
+}
+
+fn App.has_room(a: App, line: u64, blank: bool) -> bool {
+    let d = a.files[a.here()].doc
+    if bolt.fold.covers(a.panes[a.pane].tabs[a.panes[a.pane].active].folds.hidden, line) { return false }
+    let ink: Option<u64> = .None
+    d.cells(line) { at, _, col, _ => if d.text.bytes[at] == ' ' || d.text.bytes[at] == '\t' { true } else { ink = .Some(col); false } }
+    if ink is .Some(col) { col >= SIGN_COLS } else { blank }
+}
+
+/// Where the sign is on the window, while the text has the keyboard.
+fn App.sign_box(a: App) -> Option<ui.Rect> {
+    let line = a.sign.line?
+    if !(a.seat is .Text) || a.panes[a.pane].tabs[a.panes[a.pane].active].diff { return .None }
+    let f = a.frame()
+    let (top, left) = a.scrolled(a.pane)
+    let y = f.text.y + a.line_y(a.pane, line) - top + (a.settings.line_height - SIGN_W) / 2.0
+    if left > 0.0 || y < f.text.y || y + SIGN_W > f.text.y + f.text.h { return .None }
+    .Some(ui.Rect { x: f.text.x + f.gutter + 1.5, y, w: SIGN_W, h: SIGN_W })
+}
+
+/// What stands in the text of file `t` moves with its edits: the uses, and what is wrong.
+fn App.follow_traces(mut a: App, t: u64) {
+    for s in a.files[t].doc.splices {
+        if a.uses.path == a.files[t].path { bolt.semantic.follow(mut a.uses.spots, s.edit.start, s.edit.old_end, s.text) }
+        for p in mut a.files[t].problems { p.at = moved_span(p.at, s) }
+    }
+}
+
+/// What is typed at an edge of it is not part of it.
+pub fn moved_span(at: bolt.lsp.Span, s: bolt.doc.Splice) -> bolt.lsp.Span {
+    let (row, old, new) = (s.edit.start_at.row.to_u64(), s.edit.old_end_at.row.to_u64(), s.edit.new_end_at.row.to_u64())
+    let units: u64 = if new == row { s.from16 } else { 0 }
+    let from = s.text.len()
+    while from > 0 && s.text[from - 1] != '\n' { from -= 1 }
+    for b in s.text.view_of()[from..s.text.len()] { if b & 0xC0 != 0x80 { units += if b >= 0xF0 { 2 } else { 1 } } }
+    let (line, col) = moved_place(at.line, at.col, (row, s.from16), (old, s.to16), (new, units), false)
+    let (end_line, end_col) = moved_place(at.end_line, at.end_col, (row, s.from16), (old, s.to16), (new, units), true)
+    if end_line < line || end_line == line && end_col < col { bolt.lsp.Span { line, col, end_line: line, end_col: col } } else { bolt.lsp.Span { line, col, end_line, end_col } }
+}
+
+fn moved_place(line: u64, col: u64, from: (u64, u64), old: (u64, u64), new: (u64, u64), last: bool) -> (u64, u64) {
+    if line < from.0 || line == from.0 && (col < from.1 || last && col == from.1) { return (line, col) }
+    if line > old.0 { return (line - old.0 + new.0, col) }
+    if line == old.0 && col >= old.1 { return (new.0, col - old.1 + new.1) }
+    if last { from } else { new }
+}
+
+/// Fades the code that is of no use, over the colors of the text.
+fn App.fade(a: App, i: u64, mut out: bolt.syntax.Paint) {
+    let t = a.files[i].doc.text
+    let end = out.from + out.styles.len()
+    if !a.settings.problems { return }
+    for p in a.files[i].problems {
+        if !p.faded { continue }
+        for k in std.num.max(t.at16(p.at.line, p.at.col), out.from)..std.num.max(std.num.min(t.at16(p.at.end_line, p.at.end_col), end), out.from) {
+            if out.styles[k - out.from] < bolt.semantic.FADED { out.styles[k - out.from] = out.styles[k - out.from] + bolt.semantic.FADED }
+        }
+    }
+}

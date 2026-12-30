@@ -1,0 +1,63 @@
+/// The symbols that the real servers tell; run `npm ci` in `servers` first.
+namespace bolt.outline_tests
+
+fn typed(mut a: bolt.app.App, text: str) needs { bolt.syntax.Sitter } {
+    a.finder.field.set(text)
+    a.refresh_finder()
+    a.peek()
+}
+
+fn labels(a: bolt.app.App) -> str { std.text.join(["${l.depth}${l.label}" for l in a.finder.lines], " ") }
+
+test "symbols of a file, of a component and of the project" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live } {
+        if !std.sys.Fs.exists("servers/node_modules")? { return }
+        let t = std.r#test.TempDir.with_prefix("bolt")?
+        let link = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.path.resolve(link)?
+        std.sys.write_text("$dir/tsconfig.json", "{\"include\":[\"*\"]}")?
+        std.sys.write_text("$dir/a.ts", "export class Guest {\n    name = ''\n    greet() { return this.name }\n}\n${"\n".repeat(200)}export function lastOne() {}\n")?
+        std.sys.write_text("$dir/b.vue", "<script setup lang=\"ts\">\nfunction choose() {}\n</script>\n\n<template><p @click=\"choose\">x</p></template>\n")?
+        let theme = bolt.theme.load(std.sys.Fs.read("assets/themes/bolt_dark.json")?)?
+        let engine = bolt.syntax.Engine.new("assets/languages", theme.names)
+        let a = bolt.app.App { theme: move theme, engine: move engine, root: dir.clone() }
+        a.open("$dir/a.ts")?
+        let mail = bolt.mail.Mail.open<bolt.mail.News>()?
+        defer bolt.mail.Mail.close(move mail)
+        let l = bolt.servers.Links.new()
+        defer bolt.servers.Links.close(move l)
+        let told = bolt.servers_tests.wait(mut a, mut l, mail, { a => !a.files[0].symbols.is_empty() })
+        a.jump(3, 6)
+        let bar = std.text.join([c.0.clone() for c in a.crumbs(0)], "/")
+        bolt.app.update(mut a, .Run(.Symbols))
+        // The files of the project come later, and change nothing here.
+        a.take_files([])
+        let all = labels(a)
+        let picked = a.finder.lines[a.finder.pick].label.clone()
+        typed(mut a, "@last")
+        let peeked = a.peeked
+        let far = a.panes[0].tabs[0].top > 0.0
+        bolt.app.update(mut a, .Pressed(.Escape))
+        let back = a.panes[0].tabs[0].top == 0.0 && a.peeked.is_none() && a.files[0].doc.text.line_of(a.files[0].doc.main().head) == 2
+        bolt.app.update(mut a, .Run(.Symbols))
+        typed(mut a, "@last")
+        bolt.app.update(mut a, .Pressed(.Enter))
+        let row = a.files[0].doc.text.line_of(a.files[0].doc.main().head)
+        a.open("$dir/b.vue")?
+        let vue = bolt.servers_tests.wait(mut a, mut l, mail, { a => !a.files[1].symbols.is_empty() })
+        let parts = std.text.join(["${s.depth}${s.name}:${s.kind}" for s in a.files[1].symbols], " ")
+        bolt.app.update(mut a, .Run(.Globals))
+        typed(mut a, "#greet")
+        let found = bolt.servers_tests.wait(mut a, mut l, mail, { a => !a.finder.lines.is_empty() })
+        let lines = std.text.join(["${x.label} ${x.detail}" for x in a.finder.lines], "|")
+        assert told && far && back && vue && found
+        assert bar == "Guest/greet"
+        assert all == "0Guest 1name 1greet 0lastOne"
+        assert picked == "greet"
+        assert peeked == .Some(204)
+        assert row == 204
+        assert parts.contains("choose")
+        assert lines == "greet() Guest  a.ts"
+    }
+}

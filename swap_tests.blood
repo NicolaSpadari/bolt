@@ -1,0 +1,61 @@
+namespace bolt.swap_tests
+
+fn doc(s: str) -> bolt.doc.Doc { bolt.doc.Doc.new(std.bytes.of_str(s)) }
+
+/// `bed` shows as ten columns, `ph:x` as an icon of two.
+fn swaps(d: bolt.doc.Doc) -> Vec<bolt.swap.Swap> {
+    let out: Vec<bolt.swap.Swap> = []
+    let b = d.text.bytes.view_of()
+    for (what, look, w) in [("bed", bolt.swap.Look.Value, 10u64), ("ph:x", bolt.swap.Look.Icon, 2), ("gone", bolt.swap.Look.Missing, 0)] {
+        let at: u64 = 0
+        while bolt.doc.find(b, std.bytes.of_str(what), at) is .Some(k) { at = k + what.len(); out.push(bolt.swap.Swap { from: k, to: at, look, w }) }
+    }
+    out.sort_by { x, y => x.from.cmp(y.from) }
+    out
+}
+
+test "columns with a label, an icon and a missing key" {
+    let d = doc("t('bed') è\nt('gone') ph:x!\n\tplain bed bed")
+    let s = swaps(d)
+    // Before, inside and after the label: `t('` is 3 columns, the label 10.
+    assert [bolt.swap.col_of(d, s, false, at) for at in [0u64, 3, 4, 6, 8, 9, 11]] == [0u64, 3, 3, 13, 15, 16, 17]
+    assert bolt.swap.col_of(d, s, false, 4, .End) == 13
+    assert [bolt.swap.col_of(d, s, true, at) for at in [0u64, 3, 4, 6, 8]] == [0u64, 3, 4, 6, 8]
+    // A click on the first half of the label is before the key, on the other half after it.
+    assert [bolt.swap.at_col(d, s, false, 0, c) for c in [2u64, 3, 7, 8, 13, 14, 99]] == [2u64, 3, 3, 6, 6, 7, 11]
+    assert [bolt.swap.under(d, s, false, 0, c) ?? 99 for c in [2u64, 3, 12, 13, 16, 17]] == [2u64, 3, 3, 6, 9, 99]
+    let l = d.text.line_start(1)
+    // A missing key keeps its columns, the icon takes 2; with the caret there its name follows it.
+    assert [bolt.swap.col_of(d, s, false, l + at) for at in [3u64, 5, 7, 10, 12, 14, 15]] == [3u64, 5, 7, 10, 10, 12, 13]
+    assert [bolt.swap.col_of(d, s, true, l + at) for at in [9u64, 10, 11, 14, 15]] == [9u64, 12, 13, 16, 17]
+    assert [bolt.swap.at_col(d, s, true, 1, c) - l for c in [9u64, 10, 11, 12, 13]] == [9u64, 10, 10, 10, 11]
+}
+
+test "there and back, for every byte that shows" {
+    let d = doc("a bed\tph:x gone 日本 bed ph:x ph:x\nbedbed\n\nnothing here\nbed")
+    let s = swaps(d)
+    for bare in [false, true] { for line in 0..d.text.lines() {
+        let next: u64 = 0
+        let good = true
+        bolt.swap.cells(d, s, bare, line) { at, len, col, w, _ =>
+            // Every cell starts where the one before it ends.
+            good = good && col == next && (len == 0 || bolt.swap.col_of(d, s, bare, at) == col && bolt.swap.at_col(d, s, bare, line, col) == at && bolt.swap.under(d, s, bare, line, col) == .Some(at))
+            next = col + w
+            true
+        }
+        assert good && bolt.swap.col_of(d, s, bare, d.text.line_end(line)) == next
+    } }
+    // Without swaps it is the text's own.
+    for at in 0..d.text.len() { if d.whole(at) == at { assert bolt.swap.col_of(d, [], false, at) == d.col_of(at) } }
+}
+
+test "swaps follow the edits" {
+    let d = doc("bed bed bed")
+    let s = swaps(d)
+    bolt.swap.follow(mut s, 0, 0, 2)
+    assert [x.from for x in s] == [2u64, 6, 10]
+    // Typing at its end leaves a label, inside of it does not.
+    bolt.swap.follow(mut s, 5, 5, 6)
+    bolt.swap.follow(mut s, 8, 9, 8)
+    assert [(x.from, x.to) for x in s] == [(2u64, 5u64), (10, 13)]
+}

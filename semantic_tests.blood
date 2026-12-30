@@ -1,0 +1,100 @@
+/// Colors from the language servers; run `npm ci` in `servers` first.
+namespace bolt.semantic_tests
+
+const NAMES: [str; 4] = ["variable", "constant", "function", "tag.component.jsx"]
+fn names() -> Vec<str> { [n.clone() for n in NAMES] }
+fn legend() -> bolt.semantic.Legend { bolt.semantic.Legend { types: ["variable", "function", "string"], mods: ["declaration", "readonly"] } }
+
+/// The text of each token and its style.
+fn words(t: bolt.text.Text, all: Vec<bolt.semantic.Token>, names: Vec<str>) -> str {
+    std.text.join(["${std.text.from_utf8_slice(t.bytes.view_of()[x.from.to_u64()..x.to.to_u64()]) ?? "?"}:${names[x.style.to_u64() - 1]}" for x in all], " ")
+}
+
+test "numbers become places, past wide characters, and a type without a color is left out" {
+    let t = bolt.text.Text.new(std.bytes.of_str("a 😀é b\n\n  foo('x') c"))
+    // On the first line b is after five UTF-16 units and a space.
+    let data: Vec<u32> = [0, 0, 1, 0, 0, 0, 6, 1, 0, 2, 2, 2, 3, 1, 0, 0, 4, 3, 2, 0, 0, 5, 1, 0, 3]
+    assert words(t, bolt.semantic.read(t, data, legend(), names()), names()) == "a:variable b:constant foo:function c:constant"
+}
+
+test "types and modifiers have VS Code's colors" {
+    let of = ["variable", "variable.builtin", "constant", "property", "type", "type.class", "function.method"]
+    let all: Vec<str> = [n.clone() for n in of]
+    for x in [("variable", "readonly", "constant"), ("variable", "defaultLibrary", "variable.builtin"), ("property", "readonly", "property"), ("class", "", "type.class"), ("interface", "declaration", "type"), ("method", "defaultLibrary", "function.method")] {
+        assert all[bolt.semantic.style(all, x.0, [x.1.clone()]).to_u64() - 1] == x.2
+    }
+    assert bolt.semantic.style(all, "namespace", []) == 0
+}
+
+test "changes are put in the numbers told before" {
+    let old: Vec<u32> = [1, 2, 3, 4, 5, 6]
+    let cuts: Vec<bolt.semantic.Cut> = [bolt.semantic.Cut { start: 4, gone: 0, data: [9] }, bolt.semantic.Cut { start: 1, gone: 2, data: [7, 8, 7] }]
+    assert bolt.semantic.patched(old, cuts) == .Some([1, 7, 8, 7, 4, 9, 5, 6])
+    assert bolt.semantic.patched(old, [bolt.semantic.Cut { start: 5, gone: 2, data: [] }]).is_none()
+}
+
+/// Where the tokens of `foo bar` go when `start..end` becomes `with`.
+fn moved(start: u32, end: u32, with: str) -> str {
+    let t = bolt.text.Text.new(std.bytes.of_str("foo bar"))
+    let all: Vec<bolt.semantic.Token> = [bolt.semantic.Token { from: 0, to: 3, style: 1 }, bolt.semantic.Token { from: 4, to: 7, style: 3 }]
+    bolt.semantic.follow(mut all, start, end, std.bytes.of_str(with))
+    t.edit(start.to_u64(), end.to_u64(), std.bytes.of_str(with))
+    words(t, all, names())
+}
+
+test "tokens follow the edits" {
+    assert moved(3, 3, "x") == "foox:variable bar:function"
+    assert moved(3, 3, ".") == "foo:variable bar:function"
+    assert moved(4, 4, "x") == "foo:variable xbar:function"
+    assert moved(4, 4, "x.") == "foo:variable bar:function"
+    assert moved(1, 1, "--") == "f--oo:variable bar:function"
+    assert moved(1, 1, "\n") == "f:variable bar:function"
+    assert moved(0, 4, "") == "bar:function"
+    assert moved(2, 5, "") == "fo:variable ar:function"
+    assert moved(0, 7, "new") == ""
+}
+
+/// The style on screen of the first place of `word`.
+fn color(a: bolt.app.App, word: str) -> str {
+    let at = (std.text.from_utf8_slice(a.files[0].doc.text.bytes.view_of()) ?? "").find(word) ?? return "not there"
+    let p = a.panes[0].tabs[0].paint
+    if at - p.from >= p.styles.len() || p.styles[at - p.from] % bolt.semantic.FADED == 0 { "" } else { a.theme.names[(p.styles[at - p.from] % bolt.semantic.FADED).to_u64() - 1].clone() }
+}
+
+test "the colors of a Vue file come from its server, stay while typing and can be turned off" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live } {
+        if !std.sys.Fs.exists("servers/node_modules")? { return }
+        let t = std.r#test.TempDir.with_prefix("bolt")?
+        let link = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.path.resolve(link)?
+        bolt.symbols_tests.project(dir)?
+        std.sys.write_text("$dir/a.vue", "<script setup lang=\"ts\">\nconst fixed = 1\nlet loose = fixed\nfunction go(what: number) { return what }\n</script>\n\n<template>\n  <p>{{ go(loose) }}</p>\n</template>\n")?
+        let theme = bolt.theme.load(std.sys.Fs.read("assets/themes/bolt_dark.json")?)?
+        let engine = bolt.syntax.Engine.new("assets/languages", theme.names)
+        let a = bolt.app.App { settings: bolt.settings.Settings { autosave: false }, theme: move theme, engine: move engine, root: dir.clone() }
+        a.open("$dir/a.vue")?
+        let mail = bolt.mail.Mail.open<bolt.mail.News>()?
+        defer bolt.mail.Mail.close(move mail)
+        let l = bolt.servers.Links.new()
+        defer bolt.servers.Links.close(move l)
+        bolt.app.update(mut a, .Read)
+        let bare = color(a, "fixed")
+        assert bare != "constant"
+        assert bolt.servers_tests.wait(mut a, mut l, mail, { a => color(a, "fixed") == "constant" })
+        assert color(a, "loose") == "variable" && color(a, "what: ") == "variable.parameter" && color(a, "go(what") == "function"
+        // Before the server answers again.
+        a.files[0].doc.carets = [bolt.doc.Caret.at(0)]
+        a.files[0].doc.insert("\n", 0)
+        a.files[0].doc.carets = [bolt.doc.Caret.at((std.text.from_utf8_slice(a.files[0].doc.text.bytes.view_of()) ?? "").find("fixed = 1")? + 5)]
+        a.files[0].doc.insert("2", 0)
+        bolt.app.update(mut a, .Read)
+        assert color(a, "fixed2") == "constant" && color(a, "what: ") == "variable.parameter"
+        assert bolt.servers_tests.wait(mut a, mut l, mail, { a => a.files[0].tinted == .Some(a.files[0].doc.version) })
+        a.settings.semantic = false
+        bolt.app.update(mut a, .Read)
+        assert color(a, "fixed2") == bare
+        a.settings.semantic = true
+        assert bolt.servers_tests.wait(mut a, mut l, mail, { a => color(a, "fixed2") == "constant" })
+    }
+}

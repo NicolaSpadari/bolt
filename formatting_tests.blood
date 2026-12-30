@@ -1,0 +1,173 @@
+/// Formatting by the real servers; run `npm ci` in `servers` first.
+namespace bolt.formatting_tests
+
+fn content(a: bolt.app.App) -> str { std.text.from_utf8_slice(a.files[0].doc.text.bytes.view_of()) ?? "" }
+
+/// Opens `name` with `text`, the caret or the selection where `|` is, and formats it with `cmd`. Answers the text, with the carets in it, and
+/// whether one step back gives the first text.
+fn formatted(name: str, text: str, cmd: bolt.app.Cmd, settings: bolt.settings.Settings = bolt.settings.Settings {}, more: Vec<(str, str)> = []) -> (str, str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Threads, std.os.Libc, bolt.syntax.Sitter } fails { std.sys.IoError, std.sys.Nonzero, bolt.theme.Bad, std.os.Errno } {
+    let t = std.r#test.TempDir.with_prefix("bolt")?
+    let link = t.path().clone()
+    defer std.r#test.TempDir.close_quiet(move t)
+    let dir = std.path.resolve(link)?
+    if name.ends_with(".ts") || name.ends_with(".vue") { bolt.symbols_tests.project(dir)? } else if !more.is_empty() {
+        // Stylelint alone: with Tailwind in the project CSS has another server.
+        std.sys.Fs.make_dir_all("$dir/node_modules")?
+        let _ = std.sys.Process.run(std.sys.Command { args: ["-s", std.path.resolve("servers/node_modules/stylelint")?, "$dir/node_modules/stylelint"], ..std.sys.command("/bin/ln") })?
+    }
+    for f in more { std.sys.write_text("$dir/${f.0}", f.1)? }
+    let parts = text.split("|")
+    std.sys.write_text("$dir/$name", std.text.join(parts, ""))?
+    let theme = bolt.theme.load(std.sys.Fs.read("assets/themes/bolt_dark.json")?)?
+    let engine = bolt.syntax.Engine.new("assets/languages", theme.names)
+    let a = bolt.app.App { settings: settings.clone(), theme: move theme, engine: move engine, root: dir.clone() }
+    a.open("$dir/$name")?
+    let mail = bolt.mail.Mail.open<bolt.mail.News>()?
+    defer bolt.mail.Mail.close(move mail)
+    let l = bolt.servers.Links.new()
+    defer bolt.servers.Links.close(move l)
+    let before = content(a)
+    let from = parts[0].len()
+    a.files[0].doc.carets = [bolt.doc.Caret { anchor: from, head: if parts.len() > 2 { from + parts[1].len() } else { from } }]
+    let _ = bolt.servers_tests.wait(mut a, mut l, mail, { a => !a.servers.is_empty() && !a.servers.view_of().any({ s => s.phase is .Starting }) })
+    // What a server registers by itself comes a little later.
+    let _ = bolt.servers_tests.wait_for(mut a, mut l, mail, { _ => false }, 700)
+    bolt.app.update(mut a, .Run(cmd))
+    let _ = bolt.servers_tests.wait_for(mut a, mut l, mail, { a => content(a) != before || !a.toasts.is_empty() }, 8000)
+    if !a.toasts.is_empty() { return (a.toasts.items()[0].title.clone(), "") }
+    let after = content(a)
+    let c = a.files[0].doc.main()
+    let marked = "${after[0..c.lo()]}|${after[c.lo()..after.len()]}"
+    let _ = a.files[0].doc.undo()
+    (marked, "${content(a) == before}")
+}
+
+test "each server formats its files, and the caret stays on its text" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live } {
+        if !std.sys.Fs.exists("servers/node_modules")? { return }
+        // The sample project has Stylelint too, which formats Vue files.
+        let settings = bolt.settings.read("{\"[vue]\": { \"editor.defaultFormatter\": \"Vue.volar\" }}")?
+        let wrong: Vec<str> = []
+        for x in [
+            ("a.css", ".a{color:|red}\n.b{ margin : 0 }\n", ".a {\n\tcolor: |red\n}\n\n.b {\n\tmargin: 0\n}\n"),
+            ("a.scss", ".a{.b{color:|red}}\n", ".a {\n\t.b {\n\t\tcolor: |red\n\t}\n}\n"),
+            ("a.html", "<div><p>o|ne</p>\n</div>\n", "<div>\n\t<p>o|ne</p>\n</div>\n"),
+            ("a.json", "{\"a\":1,\"b\":[|2]}\n", "{\n\t\"a\": 1,\n\t\"b\": [\n\t\t|2\n\t]\n}\n"),
+            ("a.yaml", "a:   1\nb:    [|2]\n", "a: 1\nb: [|2]\n"),
+            ("a.ts", "const a = { b:1 }\nfoo( a|,2 )\n", "const a = { b: 1 }\nfoo(a|, 2)\n"),
+            ("a.vue", "<script setup lang=\"ts\">\nconst a = { b:1| }\n</script>\n\n<template>\n\t\t\t<p>{{ a }}</p>\n</template>\n", "<script setup lang=\"ts\">\nconst a = { b: 1| }\n</script>\n\n<template>\n\t<p>{{ a }}</p>\n</template>\n"),
+        ] {
+            let got = formatted(x.0, x.1, .Format, settings)?
+            if got.0 != x.2 || got.1 != "true" { wrong.push("${x.0}: ${got.0} ${got.1}") }
+        }
+        assert std.text.join(wrong, "\n") == ""
+    }
+}
+
+test "only what is selected, or the line of the caret" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live } {
+        if !std.sys.Fs.exists("servers/node_modules")? { return }
+        let one = formatted("a.ts", "foo( 1 )\nfo|o( 2 )\nfoo( 3 )\n", .FormatPart)?
+        assert one.0 == "foo( 1 )\nfo|o(2)\nfoo( 3 )\n"
+        let some = formatted("a.ts", "foo( 1 )\n|foo( 2 )\nfoo( 3 )|\nfoo( 4 )\n", .FormatPart)?
+        assert some.0 == "foo( 1 )\n|foo(2)\nfoo(3)\nfoo( 4 )\n"
+    }
+}
+
+test "where two servers format, the settings say which" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live } {
+        if !std.sys.Fs.exists("servers/node_modules")? { return }
+        let text = ".a{color:|red}\n"
+        let more: Vec<(str, str)> = [(".stylelintrc.json", "{\"rules\":{\"color-no-invalid-hex\":true}}")]
+        assert formatted("a.css", text, .Format, bolt.settings.Settings {}, more)?.0.contains("There are multiple formatters for 'CSS' files")
+        let s = bolt.settings.read("{\"[css][scss]\": { \"editor.defaultFormatter\": \"vscode.css-language-features\" }}")?
+        assert formatted("a.css", text, .Format, s, more)?.0 == ".a {\n\tcolor: |red\n}\n"
+        assert formatted("a.ts", "|\n", .Format, bolt.settings.read("{\"editor.defaultFormatter\": \"esbenp.prettier-vscode\"}")?)?.0.contains("'esbenp.prettier-vscode' is configured as formatter but not available")
+    }
+}
+
+test "with Tailwind the usual CSS server formats, starts only for that and does nothing else" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live } {
+        if !std.sys.Fs.exists("servers/node_modules/tailwindcss")? { return }
+        let t = std.r#test.TempDir.with_prefix("bolt")?
+        let link = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.path.resolve(link)?
+        std.sys.Fs.make_dir_all("$dir/node_modules")?
+        let _ = std.sys.Process.run(std.sys.Command { args: ["-s", std.path.resolve("servers/node_modules/tailwindcss")?, "$dir/node_modules/tailwindcss"], ..std.sys.command("/bin/ln") })?
+        std.sys.write_text("$dir/a.css", "@import \"tailwindcss\";\n@theme{--color-a:red;--spacing-b:calc(var(--spacing)*2)}\n@custom-variant dark (&:where(.dark, .dark *));\n@utility tab{tab-size:4}\n.a{@apply px-2 hover:bg-white/50 w-[calc(100%-1px)] !important;@variant dark{color:theme(--color-a)}}\n@layer base{h1{@apply text-xl}}\n@tailwind utilities;\n")?
+        let theme = bolt.theme.load(std.sys.Fs.read("assets/themes/bolt_dark.json")?)?
+        let engine = bolt.syntax.Engine.new("assets/languages", theme.names)
+        let a = bolt.app.App { settings: bolt.settings.read("{\"[css]\": {\"editor.formatOnSave\": true}}")?, theme: move theme, engine: move engine, root: dir.clone() }
+        a.open("$dir/a.css")?
+        let mail = bolt.mail.Mail.open<bolt.mail.News>()?
+        defer bolt.mail.Mail.close(move mail)
+        let l = bolt.servers.Links.new()
+        defer bolt.servers.Links.close(move l)
+        assert bolt.servers_tests.wait(mut a, mut l, mail, { a => a.servers.len() == 3 && !a.servers.view_of().any({ s => s.phase is .Starting }) })
+        let k = a.servers.view_of().find_index({ s => s.name == "css-format" }) ?? 0
+        assert a.servers[k].phase is .Asleep
+        let before = content(a)
+        bolt.app.update(mut a, .Run(.Format))
+        assert bolt.servers_tests.wait(mut a, mut l, mail, { a => a.formats.is_empty() })
+        assert content(a) == "@import \"tailwindcss\";\n\n@theme {\n\t--color-a: red;\n\t--spacing-b: calc(var(--spacing)*2)\n}\n\n@custom-variant dark (&:where(.dark, .dark *));\n\n@utility tab {\n\ttab-size: 4\n}\n\n.a {\n\t@apply px-2 hover:bg-white/50 w-[calc(100%-1px)] !important;\n\n\t@variant dark {\n\t\tcolor: theme(--color-a)\n\t}\n}\n\n@layer base {\n\th1 {\n\t\t@apply text-xl\n\t}\n}\n\n@tailwind utilities;\n"
+        // It knows nothing of `@theme`: what it finds wrong is not told.
+        let _ = bolt.servers_tests.wait_for(mut a, mut l, mail, { _ => false }, 1500)
+        assert a.files[0].problems.is_empty()
+        let _ = a.files[0].doc.undo()
+        assert content(a) == before
+        assert !a.servers[k].pulls && !a.servers[k].lists && !a.servers[k].acts
+        // Started again with the others it sleeps until the next time, also when that is a save.
+        a.restart = true
+        assert bolt.servers_tests.wait(mut a, mut l, mail, { a => a.servers[1].phase is .Asleep && a.servers[0].phase is .Ready })
+        a.save(.Stay)
+        assert bolt.servers_tests.wait(mut a, mut l, mail, { a => a.effects.view_of().any({ e => e is .Finish(_) }) })
+        assert content(a).contains("\n@theme {\n\t--color-a: red;")
+        assert a.toasts.is_empty()
+    }
+}
+
+test "formatting on saving comes after the fixes, and the file is written once" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live } {
+        if !std.sys.Fs.exists("servers/node_modules/eslint")? { return }
+        let t = std.r#test.TempDir.with_prefix("bolt")?
+        let link = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.path.resolve(link)?
+        bolt.symbols_tests.project(dir)?
+        std.sys.write_text("$dir/eslint.config.mjs", "import ts from 'typescript-eslint'\nexport default [{ files: ['**/*.ts'], languageOptions: { parser: ts.parser }, rules: { 'prefer-const': 'error' } }]\n")?
+        std.sys.write_text("$dir/a.ts", "let a = [ 1,2 ]\nexport { a }\n")?
+        let theme = bolt.theme.load(std.sys.Fs.read("assets/themes/bolt_dark.json")?)?
+        let engine = bolt.syntax.Engine.new("assets/languages", theme.names)
+        let a = bolt.app.App { settings: bolt.settings.read("{\"[typescript]\": {\"editor.formatOnSave\": true}}")?, theme: move theme, engine: move engine, root: dir.clone() }
+        a.open("$dir/a.ts")?
+        let mail = bolt.mail.Mail.open<bolt.mail.News>()?
+        defer bolt.mail.Mail.close(move mail)
+        let l = bolt.servers.Links.new()
+        defer bolt.servers.Links.close(move l)
+        assert bolt.servers_tests.wait(mut a, mut l, mail, { a => a.files[0].problems.view_of().any({ p => p.code == "prefer-const" }) && !a.files[0].symbols.is_empty() })
+        a.files[0].doc.insert("\n", 0)
+        a.save(.Stay)
+        assert bolt.servers_tests.wait(mut a, mut l, mail, { a => a.effects.view_of().any({ e => e is .Finish(_) }) })
+        let finished: u64 = 0
+        for e in std.mem.take(mut a.effects) { if e is .Finish(p) { a.finish(p); finished += 1 } }
+        assert finished == 1
+        assert std.sys.Fs.read_text("$dir/a.ts")? == "\nconst a = [1, 2]\nexport { a }\n"
+        assert !a.files[0].doc.is_dirty() && a.saves.is_empty() && a.formats.is_empty()
+        // Off for the rest, as in VS Code.
+        assert !bolt.settings.Settings {}.formats("css")
+    }
+}
+
+test "a new text becomes the smallest changes" {
+    let old = "a{color:red}\nb { x: 1 }\nend"
+    let new = "a {\n  color: red\n}\nb { x: 1 }\nend\n"
+    let made = bolt.app.least(std.bytes.of_str(old), [bolt.doc.Patch { from: 0, to: old.len(), text: std.bytes.of_str(new) }])
+    for p in made { assert p.to == p.from }
+    let d = bolt.doc.Doc.new(std.bytes.of_str(old))
+    d.carets = [bolt.doc.Caret.at(old.find("red")?)]
+    d.apply(move made, .None, true)
+    assert (std.text.from_utf8_slice(d.text.bytes) ?? "") == new
+    assert d.main().head == new.find("red")?
+    assert bolt.app.least(std.bytes.of_str(old), [bolt.doc.Patch { from: 2, to: 7, text: std.bytes.of_str("color") }]).is_empty()
+}

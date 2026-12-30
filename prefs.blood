@@ -1,0 +1,118 @@
+/// The one table of the settings: the page, its search and what it writes all come from here. What `bolt.settings` reads has a line in it.
+namespace bolt.prefs
+
+/// `Switch` writes the two words of `words`, `Choice` one of them. `File` is for what has to be written by hand: the settings, or the keys.
+@derive(Copy, Eq)
+pub enum Kind { Switch, Choice, Number { least: f32, most: f32, whole: bool }, Text, File { keys: bool } }
+
+/// `key` has a `/` before a name inside of an object. `words` are what is written, `names` what is shown, on first.
+pub struct Pref { pub section: str, pub key: str, pub title: str, pub about: str, pub kind: Kind, pub words: str = "true|false", pub names: str = "" }
+
+pub const TABLE: [Pref; 30] = [
+    Pref { section: "Font", key: "editor.fontFamily", title: "Font Family", about: "The font of code: \"Lilex\", which comes with Bolt, or any installed one.", kind: .Text }
+    Pref { section: "Font", key: "editor.fontSize", title: "Font Size", about: "In points.", kind: .Number { least: 6.0, most: 60.0, whole: false } }
+    Pref { section: "Font", key: "editor.lineHeight", title: "Line Height", about: "In points. It follows the size of the font until it is set.", kind: .Number { least: 6.0, most: 120.0, whole: false } }
+    Pref { section: "Editor", key: "editor.tabSize", title: "Tab Size", about: "The columns of a tab, in files that don't show how they are indented. The project's .editorconfig comes first.", kind: .Number { least: 1.0, most: 16.0, whole: true } }
+    Pref { section: "Editor", key: "editor.insertSpaces", title: "Insert Spaces", about: "Indent with spaces instead of tabs, in the same files.", kind: .Switch }
+    Pref { section: "Editor", key: "editor.lineNumbers", title: "Line Numbers", about: "Show the numbers of the lines.", kind: .Switch, words: "on|off" }
+    Pref { section: "Editor", key: "editor.wordWrap", title: "Word Wrap", about: "Show long lines on more rows. Markdown always does, unless \"[markdown]\" says otherwise.", kind: .Switch, words: "on|off" }
+    Pref { section: "Editor", key: "editor.semanticHighlighting.enabled", title: "Semantic Highlighting", about: "Use the colors that only a language server knows, such as those of a constant.", kind: .Switch }
+    Pref { section: "Editor", key: "editor.inlayHints.enabled", title: "Inlay Hints", about: "Show the types and the names of parameters that nobody wrote.", kind: .Switch, words: "on|off" }
+    Pref { section: "Editor", key: "editor.parameterHints.enabled", title: "Signature Help", about: "Show the parameters of a function while its arguments are typed.", kind: .Switch }
+    Pref { section: "Editor", key: "problems.visibility", title: "Problems in the Text", about: "Underline what is wrong, and mark it in the explorer.", kind: .Switch }
+    Pref { section: "Editor", key: "toolbar/selections_menu", title: "Selections Menu", about: "Show the button with the commands for selections, over the text.", kind: .Switch }
+    Pref { section: "Files", key: "files.autoSave", title: "Autosave", about: "Save a file when the keyboard leaves it.", kind: .Switch, words: "onFocusChange|off" }
+    Pref { section: "Files", key: "editor.codeActionsOnSave/source.fixAll", title: "Fix on Save", about: "Apply the fixes of the linters: on every save, only on the ones made by hand, or never.", kind: .Choice, words: "always|explicit|never", names: "Always|Explicit|Never" }
+    Pref { section: "Files", key: "editor.formatOnSave", title: "Format on Save", about: "Format a file after the fixes.", kind: .Switch }
+    Pref { section: "Files", key: "files.trimTrailingWhitespace", title: "Trim Trailing Whitespace", about: "Take away the spaces at the end of lines when saving, but in Markdown. The project's .editorconfig comes first.", kind: .Switch }
+    Pref { section: "Files", key: "files.insertFinalNewline", title: "Insert Final Newline", about: "Leave one line break at the end when saving. The project's .editorconfig comes first.", kind: .Switch }
+    Pref { section: "Languages", key: "[css]", title: "Settings of a Language", about: "Formatting on save, the formatter (\"editor.defaultFormatter\") and word wrap can be set for one language, under \"[css]\".", kind: .File { keys: false } }
+    Pref { section: "Languages", key: "editor.defaultFormatter", title: "Default Formatter", about: "Who formats where more than one can, by its name in VS Code, such as \"dbaeumer.vscode-eslint\".", kind: .Text }
+    Pref { section: "Git", key: "git.blame.editorDecoration.enabled", title: "Inline Blame", about: "Show who wrote the line of the cursor, and when.", kind: .Switch }
+    Pref { section: "Status Bar", key: "global_lsp_settings/button", title: "Language Servers Button", about: "Show how the language servers are. A click tells more.", kind: .Switch }
+    Pref { section: "Status Bar", key: "diagnostics.button", title: "Diagnostics Button", about: "Show how many problems there are. A click opens their panel.", kind: .Switch }
+    Pref { section: "Terminal", key: "terminal.external.osxExec", title: "External Terminal", about: "The application that opens on the folder of the project.", kind: .Text }
+    Pref { section: "Markdown", key: "limit_content_width", title: "Limit Content Width", about: "The preview is at most 800 points wide.", kind: .Switch }
+    Pref { section: "Translations and Icons", key: "i18n/enabled", title: "Translations", about: "Show translations in place of their keys.", kind: .Switch }
+    Pref { section: "Translations and Icons", key: "i18n/locale", title: "Locale", about: "The language of the translations.", kind: .Text }
+    Pref { section: "Translations and Icons", key: "i18n/max_length", title: "Longest Translation", about: "Longer ones are cut, in characters.", kind: .Number { least: 2.0, most: 400.0, whole: true } }
+    Pref { section: "Translations and Icons", key: "i18n/projects", title: "Folders and Functions", about: "More folders with labels (\"paths\") and names of what reads them (\"functions\"), for all projects or for one (\"projects\").", kind: .File { keys: false } }
+    Pref { section: "Translations and Icons", key: "iconify", title: "Iconify Icons", about: "Show icons in place of their names, from the project's own packages.", kind: .Switch }
+    Pref { section: "Keymap", key: "keybindings.json", title: "Keyboard Shortcuts", about: "The keys of the commands, with the names they have in VS Code.", kind: .File { keys: true } }
+]
+
+/// The value in use, as a word: not yet JSON.
+pub fn value(s: bolt.settings.Settings, key: str) -> str {
+    match key {
+        "editor.fontFamily" => s.font.clone()
+        "editor.fontSize" => shown(s.font_size)
+        "editor.lineHeight" => shown(s.line_height)
+        "editor.tabSize" => "${s.tab}"
+        "editor.insertSpaces" => "${s.spaces}"
+        "editor.lineNumbers" => if s.numbers { "on" } else { "off" }
+        "editor.wordWrap" => if s.wraps("-") { "on" } else { "off" }
+        "editor.semanticHighlighting.enabled" => "${s.semantic}"
+        "editor.inlayHints.enabled" => if s.hints { "on" } else { "off" }
+        "editor.parameterHints.enabled" => "${s.auto_hint}"
+        "problems.visibility" => "${s.problems}"
+        "toolbar/selections_menu" => "${s.selections}"
+        "files.autoSave" => if s.autosave { "onFocusChange" } else { "off" }
+        "editor.codeActionsOnSave/source.fixAll" => match s.fix { .Always => "always", .Explicit => "explicit", .Never => "never" }
+        "editor.formatOnSave" => "${s.formats("")}"
+        "files.trimTrailingWhitespace" => "${s.trim}"
+        "files.insertFinalNewline" => "${s.last_break}"
+        "editor.defaultFormatter" => s.formatter("")
+        "git.blame.editorDecoration.enabled" => "${s.blame}"
+        "global_lsp_settings/button" => "${s.servers}"
+        "diagnostics.button" => "${s.count}"
+        "terminal.external.osxExec" => s.console.clone()
+        "limit_content_width" => "${s.limit_page}"
+        "i18n/enabled" => "${s.i18n.enabled}"
+        "i18n/locale" => s.i18n.locale.clone()
+        "i18n/max_length" => "${s.i18n.max_length}"
+        "iconify" => "${s.iconify}"
+        _ => ""
+    }
+}
+
+/// `14.0` as `14`.
+priv fn shown(n: f32) -> str { let t = "$n"; if t.ends_with(".0") { t[0..t.len() - 2].clone() } else { t } }
+
+/// What was typed, when it can be the value: a number inside its limits.
+pub fn Pref.take(p: Pref, typed: str) -> Option<str> {
+    let t = typed.trim().clone()
+    let .Number { least, most, whole } = p.kind else { return .Some(move t) }
+    let n = (std.num.parse_f64(t.replace(",", ".")) ?? return .None).to_f32()
+    if !(n >= -1000000.0 && n <= 1000000.0) { return .None }
+    n = std.num.clamp(n, least, most)
+    .Some(shown(if whole { std.f32.round(n) } else { std.f32.round(n * 100.0) / 100.0 }))
+}
+
+/// As it is written in the file.
+pub fn Pref.json(p: Pref, word: str) -> str { if p.kind is .Number { .. } || p.words == "true|false" && !(p.kind is .Text) { word.clone() } else { std.json.encode(word) } }
+
+/// Whether every word of what is searched is in what the page says of it, or in its name in the file.
+pub fn Pref.fits(p: Pref, query: str) -> bool {
+    let all = "${p.section} ${p.title} ${p.about} ${p.key}".lower()
+    for w in query.lower().split(" ") { if !all.contains(w) { return false } }
+    true
+}
+
+pub enum Stored { Done, Broken, Failed }
+
+/// Writes a value, as JSON, in the user's settings; an empty one takes it away. A file with a mistake is left as it is, one that isn't there is made.
+pub fn store(config: str, key: str, value: str) -> Stored needs { std.sys.Fs, std.os.Libc } {
+    let path = "$config/settings.json"
+    // A link stays a link: its target is replaced.
+    let real = std.path.resolve(path) ?? path.clone()
+    let text = std.sys.Fs.read_text(real) catch { std.sys.IoError { .. } => "", Malformed { .. } => "" }
+    let there = std.sys.Fs.exists(real) ?? true
+    if there && text.is_empty() { let disk = std.sys.Fs.stat(real) catch { std.sys.IoError { .. } => return .Failed }; if disk.len > 0 { return .Broken } }
+    if text.trim().is_empty() { text = bolt.settings.EMPTY_SETTINGS }
+    let new = (if value.is_empty() { bolt.jsonc.remove(text, key) } else { bolt.jsonc.set(text, key, value) }) ?? return .Broken
+    try {
+        std.sys.Fs.make_dir_all(config)?
+        std.os.save_atomic(real, std.bytes.of_str(new))?
+        .Done
+    } catch { std.sys.IoError { .. } => .Failed, std.os.Errno { .. } => .Failed }
+}

@@ -1,0 +1,70 @@
+namespace bolt.page_tests
+
+/// Every character is 10 wide.
+fn laid(text: str, w: f32) -> bolt.page.Sheet {
+    let blocks = bolt.page.read(text)
+    for b in mut blocks { if b.kind is .Code { b.rows = [[bolt.hover.Piece { text: l.clone(), code: true }] for l in b.code.split("\n")] } }
+    bolt.page.lay(blocks, text.split("\n").len(), w, bolt.page.Sizes { base: 14.0, line: 22.0, code: 20.0 }, { p => [(i + 1).to_f32() * 10.0 for i in 0..std.text.str_width(p.text)] }, { path => if path == "a.png" { .Some((400.0, 100.0)) } else { .None } })
+}
+
+fn shown(l: bolt.hover.Line) -> str { std.text.join([b.piece.text.clone() for b in l.bits], "") }
+
+fn count(s: bolt.page.Sheet, k: bolt.page.Shape) -> u64 { let n: u64 = 0; for x in s.shapes { if x.0 == k { n += 1 } }; n }
+
+test "lists count, nest, end and have tasks" {
+    let s = laid("1. one\n2. two\n   - in\n\n- [x] done\n- [ ] not\n\nafter", 600.0)
+    assert [shown(l) for l in s.lines] == ["1. ", "one", "2. ", "two", "• ", "in", "done", "not", "after"]
+    assert s.lines[1].bits[0].x == 28.0 && s.lines[5].bits[0].x == 56.0 && s.lines[8].bits[0].x == 0.0
+    assert count(s, .Tick(true)) == 1 && count(s, .Tick(false)) == 1
+}
+
+test "a point of the page is a place in its text, and what is between two of them can be copied" {
+    let s = laid("Some **bold** words here\n\n- one\n\n| a | b |\n| --- | --- |\n| x | yè z |\n\n```\nl1\nl2\n```\n", 150.0)
+    assert s.plain == "Some bold words here\n• one\na\tb\nx\tyè z\nl1\nl2\n"
+    // The first paragraph breaks after `bold`.
+    assert s.at(0.0, 5.0) == 0 && s.at(500.0, 5.0) == 10 && s.at(24.0, 27.0) == 12 && s.at(-50.0, -50.0) == 0
+    // The cells of a row are side by side; `è` is two bytes.
+    let row = s.lines.view_of().find_index({ l => shown(l) == "yè z" }) ?? 0
+    let l = s.lines[row]
+    assert s.at(l.bits[0].x + 21.0, l.y + 3.0) == s.starts[row] + 3
+    assert s.at(l.bits[0].x - 21.0, l.y + 3.0) < s.starts[row]
+    assert s.span(row, s.starts[row] + 1, s.starts[row] + 3) == .Some((l.bits[0].x + 10.0, 10.0))
+    assert s.span(0, 5, 15) == .Some((50.0, 50.0)) && s.span(1, 5, 15) == .Some((0.0, 50.0)) && s.span(1, 21, 24) == .None
+    let (lo, hi) = s.paragraph(12)
+    assert s.plain[lo..hi] == "Some bold words here"
+}
+
+test "a table gives its columns the room they need" {
+    let s = laid("| a | long name |\n| --- | ---: |\n| x | y |\n| z |\n", 600.0)
+    assert [shown(l) for l in s.lines] == ["a", "long name", "x", "y", "z"]
+    // The second column is to the right.
+    assert s.lines[3].bits[0].x > s.lines[1].bits[0].x + 70.0
+    assert s.lines[0].bits[0].piece.bold && !s.lines[2].bits[0].piece.bold
+    assert count(s, .Strong) == 1 && count(s, .Line) == 1
+    assert bolt.page.columns([50.0, 500.0, 300.0], 450.0) == [50.0, 200.0, 200.0]
+}
+
+test "headings, quotes, code, images and HTML" {
+    let s = laid("---\nt: 1\n---\n# Big `one`\n\n> said\n> ~~not~~\n\n```ts {1}\nlet a\n```\n\n![x](a.png) and ![gone](b.png)\n\n<p align=\"center\">\n  <img src='a.png' width=\"200\"><br>\n  <a href=\"https://a.b\">go</a>\n</p>\n<!-- no -->\n", 300.0)
+    let all = std.text.join([shown(l) for l in s.lines], "|")
+    assert all.starts_with("t: 1|Big one|said not|let a| and gone|") && all.contains("go") && !all.contains("no -->")
+    assert [h.0.clone() for h in s.heads] == ["big-one"]
+    assert count(s, .Bar) == 1 && count(s, .Code) == 2
+    assert s.shots.len() == 2 && s.shots[0].at.w == 300.0 && s.shots[0].at.h == 75.0 && s.shots[1].at.w == 200.0
+    assert bolt.page.read("```ts {1}\nx\n```")[0].lang == "ts"
+}
+
+test "images go side by side while they fit, and one of the web that is not there is a link" {
+    let s = laid("![x](a.png) ![x](a.png)\n![x](a.png)\n\nafter ![logo](https://a.b/c.png) [![in](http://a.b/d.png)](https://e.f)", 900.0)
+    assert [i.at for i in s.shots] == [ui.Rect { x: 0.0, y: 0.0, w: 400.0, h: 100.0 }, ui.Rect { x: 404.0, y: 0.0, w: 400.0, h: 100.0 }, ui.Rect { x: 0.0, y: 100.0, w: 400.0, h: 100.0 }]
+    assert s.lines.len() == 1 && s.lines[0].y == 216.0
+    assert [b.piece.url.clone() for b in s.lines[0].bits if b.piece.ink is .Link] == ["https://a.b/c.png", "https://e.f"]
+}
+
+test "a line of the text and its place on the page lead to each other" {
+    let s = laid("# a\n\nb\n\n```\n1\n2\n3\n```\n\nc\n", 600.0)
+    assert s.y_of(0.0) == 0.0 && s.line_at(0.0) == 0.0
+    let last = 0.0
+    for k in 1..11 { let y = s.y_of(k.to_f32()); assert y >= last && std.f32.abs(s.line_at(y) - k.to_f32()) < 0.01; last = y }
+    assert s.y_of(10.0) == s.lines[s.lines.len() - 1].y
+}

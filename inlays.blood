@@ -1,0 +1,89 @@
+/// What the servers add to the text: samples of its colors, and hints about types and parameters when the settings want them. They are swaps, see
+/// `bolt.swap`, and follow the edits like the others until new ones come.
+namespace bolt.app
+
+/// Two cells for a sample.
+const SAMPLE_W: u64 = 2
+/// How long the hints wait after an edit and after scrolling, as in Bolt.
+const HINTS_NS: u64 = 700_000_000
+const HINTS_SCROLL_NS: u64 = 50_000_000
+
+@derive(Copy)
+/// Of a file: the lines whose hints were asked, for which version of the text, and when to ask.
+pub struct Hinted { asked: Option<(u64, u64, u64)> = .None, due: u64 = 0 }
+
+fn App.ask_colors(mut a: App, i: u64) { for s in mut a.servers { if s.speaks(a.files[i].lang) && s.open.contains(a.files[i].path) { s.colors_of(a.files[i].path, a.files[i].doc.version) } } }
+
+/// Puts what server `k` adds in place of what it had added: its colors, or its hints.
+fn App.put_added(mut a: App, i: u64, k: u64, colors: bool, added: Vec<bolt.swap.Swap>) {
+    let shown: Vec<bolt.swap.Swap> = [s.clone() for s in a.files[i].tags.swaps if !s.look.added()]
+    let all: Vec<bolt.swap.Swap> = [s.clone() for s in a.files[i].tags.swaps if s.look.added() && (s.server != k || s.look is .Color != colors)]
+    for s in added { if !all.view_of().any({ o => o.from == s.from && o.look is .Color && colors }) { all.push(s.clone()) } }
+    a.files[i].tags.swaps = bolt.swap.weave(shown, all)
+    a.files[i].tags.stamp += 1
+}
+
+fn App.take_colors(mut a: App, k: u64, path: str, version: u64, list: Vec<bolt.lsp.Swatch>) {
+    let i = a.files.view_of().find_index({ t => t.path == path }) ?? return
+    if a.files[i].doc.version != version { return }
+    let t = a.files[i].doc.text
+    a.put_added(i, k, true, [bolt.swap.Swap { from: t.at16(s.at.line, s.at.col), to: t.at16(s.at.end_line, s.at.end_col), look: .Color, w: SAMPLE_W, text: s.color.clone(), server: k } for s in list if s.at.line == s.at.end_line && s.at.col < s.at.end_col])
+}
+
+fn App.take_tips(mut a: App, k: u64, path: str, version: u64, list: Vec<bolt.lsp.Tip>) {
+    let i = a.files.view_of().find_index({ t => t.path == path }) ?? return
+    if a.files[i].doc.version != version || !a.rules(i).hints { return }
+    let t = a.files[i].doc.text
+    a.put_added(i, k, false, [{ let at = t.at16(s.line, s.col); bolt.swap.Swap { from: at, to: at, look: if s.param { .Param } else { .Type }, w: std.text.str_width(s.text), text: s.text.clone(), server: k } } for s in list if s.line < t.lines()])
+}
+
+/// The lines whose hints file `i` needs: those on screen, in any pane.
+fn App.hint_lines(a: App, i: u64) -> Option<(u64, u64)> {
+    let out: Option<(u64, u64)> = .None
+    for p in 0..a.panes.len() {
+        let t = a.panes[p].tabs[a.panes[p].active]
+        if t.file != i || t.page.is_some() { continue }
+        let (first, last) = a.visible(a.frame_of(p))
+        out = .Some(if out is .Some((x, y)) { (std.num.min(x, first), std.num.max(y, last)) } else { (first, last) })
+    }
+    out
+}
+
+/// Notes when the hints on screen are to be asked. Every turn.
+fn App.want_tips(mut a: App) {
+    let now = std.perf.now_ns()
+    for i in 0..a.files.len() {
+        if !a.rules(i).hints {
+            if a.files[i].hinted.asked.is_some() { a.files[i].hinted = Hinted {}; a.files[i].tags.stamp += 1; a.files[i].tags.swaps.retain { s => !(s.look is .Type | .Param) } }
+            continue
+        }
+        if a.files[i].hinted.due > 0 || a.files[i].is_ghost() || a.files[i].is_new() { continue }
+        let (first, last) = a.hint_lines(i) ?? continue
+        let wait = if a.files[i].hinted.asked is .Some((version, from, to)) { if version != a.files[i].doc.version { HINTS_NS } else if first < from || last > to { HINTS_SCROLL_NS } else { continue } } else { 1 }
+        a.files[i].hinted.due = now + wait
+    }
+}
+
+/// With a screen above and one below, for scrolling. Every turn.
+pub fn App.tick_tips(mut a: App) {
+    let now = std.perf.now_ns()
+    for i in 0..a.files.len() {
+        if a.files[i].hinted.due == 0 || now < a.files[i].hinted.due { continue }
+        a.files[i].hinted.due = 0
+        let (first, last) = a.hint_lines(i) ?? continue
+        a.flush(i)
+        a.files[i].hinted.due = 0
+        let version = a.files[i].doc.version
+        let page = last - first + 1
+        let from = first - std.num.min(page, first)
+        let to = std.num.min(last + page, a.files[i].doc.text.lines() - 1)
+        a.files[i].hinted.asked = .Some((version, from, to))
+        for s in mut a.servers { if s.speaks(a.files[i].lang) && s.open.contains(a.files[i].path) { s.tips(a.files[i].path, version, from, to + 1) } }
+    }
+}
+
+pub fn App.next_tips(a: App) -> Option<u64> {
+    let least: Option<u64> = .None
+    for t in a.files { if t.hinted.due > 0 { least = .Some(std.num.min(least ?? t.hinted.due, t.hinted.due)) } }
+    least
+}

@@ -1,0 +1,38 @@
+namespace lab
+
+test "git HEAD changes are seen, node_modules are not" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live } {
+        let dir = std.r#test.TempDir.with_prefix("lab")?
+        defer { let _ = try std.r#test.TempDir.close(move dir) }
+        let root = std.path.resolve(dir.path())?
+        std.sys.Fs.make_dir_all("$root/.git/objects")?
+        std.sys.Fs.make_dir_all("$root/node_modules")?
+        let m = Mail.open<Found>()?
+        defer Mail.close(move m)
+        let stop = Stop.new()
+        defer Stop.close(move stop)
+        let eye = Eye { root: root.clone(), stop: stop.share(), post: m.post()? }
+        let t = thread(move eye, { move e => watch_loop(move e) }, { move e => {
+            let Eye { root: _, stop, post } = move e
+            Stop.close(move stop)
+            Post.close(move post)
+        } })
+        let batch = std.os.poll_batch(m.fd(), 1)
+        let _ = try std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), 300)
+        let early: Vec<Found> = []
+        m.take(mut early)
+        let _ = try std.sys.write_text("$root/node_modules/z", "x")
+        let _ = try std.sys.write_text("$root/.git/HEAD", "x")
+        let began = std.perf.now_ns()
+        let _ = try std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), 5000)
+                let ms = (std.perf.now_ns() - began) / 1_000_000
+        let got: Vec<Found> = []
+        m.take(mut got)
+        stop.set()
+        for g in got { if g is .Changed { paths } { for p in paths { std.sys.Stdio.eprintln(p[root.len()..p.len()]) } } }
+        if move t is .Some(h) { std.sys.Thread.join(move h) }
+        std.sys.Stdio.eprintln("event after $ms ms")
+        assert got.len() == 1
+        assert got[0] is .Changed { paths } && paths.view_of().any({ p => p.ends_with(".git/HEAD") })
+    }
+}

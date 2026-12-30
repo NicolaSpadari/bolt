@@ -1,0 +1,48 @@
+namespace bolt.iconify_tests
+
+fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "")?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+const PH: str = """
+{ "prefix": "ph", "width": 10, "height": 10,
+  "icons": { "bed": { "body": "<path fill=\\"currentColor\\" d=\\"M0 0h5v5H0z\\"/>" }, "wide": { "body": "<g/>", "width": 20, "left": -5 },
+    "cut": { "body": "<mask id=\\"a\\"><path fill=\\"#fff\\" d=\\"M5 0h5v10H5z\\"/></mask><path fill=\\"currentColor\\" mask=\\"url(#a)\\" d=\\"M0 0h10v5H0z\\"/>" },
+    "clip": { "body": "<defs><clipPath id=\\"a\\"><path d=\\"M0 5h10v5H0z\\"/></clipPath></defs><path fill=\\"currentColor\\" clip-path=\\"url(#a)\\" d=\\"M0 0h5v10H0z\\"/>" } },
+  "aliases": { "sofa": { "parent": "bed", "hFlip": true }, "deep": { "parent": "sofa", "rotate": 1 }, "loop": { "parent": "loop" } } }
+"""
+
+/// Where the ink is, in quarters: top left, top right, bottom left, bottom right.
+fn ink(pixels: Vec<u8>) -> str {
+    let out = ""
+    for (x, y) in [(5u64, 5u64), (15, 5), (5, 15), (15, 15)] { let k = (y * 20 + x) * 4; out.push(if pixels.len() == 1600 && pixels[k + 3] > 200 { "${pixels[k]}," } else { "-," }) }
+    out
+}
+
+test "names of icons, from the nearest packages" {
+    provide { std.sys.Host, bolt.iconify.Canvas } {
+        let got: Vec<str> = []
+        let bad = false
+        try {
+            let t = std.r#test.TempDir.with_prefix("bolt")?
+            let dir = t.path().clone()
+            defer std.r#test.TempDir.close_quiet(move t)
+            put("$dir/node_modules/@iconify-json/ph/icons.json", PH)?
+            put("$dir/node_modules/@iconify/json/json/ph-light.json", "{\"icons\": {\"bed\": {\"body\": \"<g/>\"}}}")?
+            put("$dir/app/node_modules/@iconify-json/ph/icons.json", PH.replace("\"wide\"", "\"near\""))?
+            let all = bolt.iconify.collections("$dir/app/a.vue")
+            got.push(std.text.join([c.prefix.clone() for c in all], " "))
+            let shelf = bolt.iconify.Shelf {}
+            let text = "ph:bed 'i-ph:bed' \"i-ph-sofa\" i-ph-light-bed ph:near ph:wide ph:none xx:bed /ph:bed ph:bed: a-ph:bed Ph:bed i-ph- i- i-ph:a:b (ph:deep)"
+            let b = std.bytes.of_str(text)
+            for (from, to, c, name) in bolt.iconify.scan(b, all, mut shelf) { got.push("${std.text.from_utf8_lossy(b.view_of()[from..to])}>${c.prefix}:$name") }
+            for name in ["bed", "sofa", "deep", "loop", "none", "cut", "clip"] {
+                let doc = shelf.document(all[1], name, "#0a0000") ?? ""
+                got.push("$name ${ink(bolt.iconify.draw(doc, 20))}")
+            }
+        } catch { std.sys.IoError { .. } => bad = true }
+        assert !bad
+        assert got == ["ph-light ph", "ph:bed>ph:bed", "i-ph:bed>ph:bed", "i-ph-sofa>ph:sofa", "i-ph-light-bed>ph-light:bed", "ph:near>ph:near", "ph:deep>ph:deep", "bed 10,-,-,-,", "sofa -,10,-,-,", "deep -,-,-,10,", "loop -,-,-,-,", "none -,-,-,-,", "cut -,10,-,-,", "clip -,-,10,-,"]
+    }
+}

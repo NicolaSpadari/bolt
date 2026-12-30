@@ -1,0 +1,136 @@
+/// The rules of the labels, on small projects.
+namespace bolt.label_tests
+
+fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "")?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+/// What shows for the keys of a text: `key=label`, or `key?` for a missing one.
+fn seen(text: str, path: str, s: bolt.label.Settings) -> Vec<str> needs { std.sys.Fs } {
+    let own = s.of(path, "/home")
+    let files = bolt.label.sources(path, own)
+    let shelf = bolt.label.Shelf {}
+    shelf.fill(files)
+    let b = std.bytes.of_str(text)
+    let out: Vec<str> = []
+    for w in bolt.label.scan(b, own, shelf, files) { out.push(if w.look is .Missing { "${w.key}?" } else { "${std.text.from_utf8_lossy(b.view_of()[w.from..w.to])}=${w.text}" }) }
+    out
+}
+
+fn on_disk(body: |str| -> Vec<str> fails E) -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, E } {
+    let t = std.r#test.TempDir.with_prefix("bolt")?
+    let dir = t.path().clone()
+    defer std.r#test.TempDir.close_quiet(move t)
+    body(dir)?
+}
+
+const EN: str = """
+{ "main": { "close": "Close", "bye": "Bye {name}", "many": "one thing | {count} things", "three": "none | one | {n} of them", "list": "{0} and {1}", "long": "A text that is quite a bit longer than what fits in the row", "two": "a\\nb", "mail": "me{'@'}x", "deep": ["x", 5, null] },
+  "flat.key": "Flat", "main.empty": "" }
+"""
+
+test "which calls, which keys" {
+    provide { std.sys.Host } {
+        let got = on_disk() { dir =>
+            put("$dir/package.json", "{}")?
+            put("$dir/i18n/locales/en.json", "\u{FEFF}$EN")?
+            put("$dir/src/a/B.vue", "")?
+            let file = "$dir/src/a/B.vue"
+            let s = bolt.label.Settings { functions: ["$$lang"], max_length: 10 }
+            seen("""
+            t('main.close') $$t("flat.key") this.$$t(`main.close`) i18n.global.t(
+                'main.close',
+            ) x.te('main.close') $$lang('main.close')
+            emit('main.close') get('main.close') t(key) t(`main.$${x}`) t('main.' + x) t('main') t('main.deep') t('main.deep.0') t('main.deep.1') t('main.deep.2') t('main.empty')
+            t('main.gone') t('main.long') t('main.two')
+            <i18n-t keypath="main.close"/> <i18n-t :keypath="main.close"/>
+            """, file, s)
+        } ?? []
+        assert got == ["main.close=Close", "flat.key=Flat", "main.close=Close", "main.close=Close", "main.close=Close", "main.close=Close", "main.deep.0=x", "main.deep.1=5", "main.gone?", "main.long=A text th…", "main.two=a b", "main.close=Close"]
+    }
+}
+
+test "what is passed, and how many" {
+    provide { std.sys.Host } {
+        let got = on_disk() { dir =>
+            put("$dir/package.json", "{}")?
+            put("$dir/locales/en.json", EN)?
+            seen("""
+            t('main.bye', { name: user.name }) t('main.bye', { name: 'Ada' }) t('main.bye', { name }) t('main.bye', { ...rest, 'name': f(a, b) }) t('main.bye')
+            t('main.list', [a, "b"]) t('main.mail')
+            t('main.many') t('main.many', 1) t('main.many', 7) t('main.many', items.length) t('main.many', { count: x }, 2)
+            t('main.three', 0) t('main.three', 1) t('main.three', 5)
+            <i18n-t keypath="main.bye" tag="p"><template #name><b>{{ who }}</b></template></i18n-t>
+            <i18n-t keypath="main.many" :plural="n > 1 ? 1 : 2" />
+            """, "$dir/a.vue", bolt.label.Settings {})
+        } ?? []
+        assert [g[g.find("=")? + 1..g.len()].clone() for g in got] == ["Bye {user.name}", "Bye Ada", "Bye {name}", "Bye {f(a, b)}", "Bye {name}", "{a} and b", "me@x", "one thing | {count} things", "one thing", "7 things", "{items.length} things", "{x} things", "none", "one", "5 of them", "Bye {who}", "{n > 1 ? 1 : 2} things"]
+    }
+}
+
+test "Laravel: PHP arrays, its names and its plurals, the settings of a project" {
+    provide { std.sys.Host } {
+        let got = on_disk() { dir =>
+            put("$dir/front/package.json", "{}")?
+            put("$dir/back/resources/lang/en/main.php", """
+            <?php
+            // return ['no' => 'x'];
+            return [
+                'close' => 'Close', # yes
+                "hi" => "Hi :name, it\\'s \\"you\\"",
+                'inner' => array('a' => 'It\\'s A', 'b' => ['c' => 'C'],),
+                'sum' => 'a' . 'b', 'made' => trans('x', ['y']), Some::KEY => 'z', "with $$var" => 1, 'in' => "a $$b",
+                'num' => -3, 'off' => false,
+                'n' => '{0} None|{1} One|[2,*] :count of them',
+                'plain' => 'apple|apples',
+                'last' => 'Last'
+            ];
+            """)?
+            let s = bolt.label.Settings { projects: [bolt.label.Extra { root: "$dir/front", paths: ["$dir/back/resources/lang"], functions: ["$$lang"] }] }
+            let text = """
+            $$lang('main.close') __('main.hi', ['name' => $$user->name]) __('main.hi', ['name' => 'Ada']) @lang('main.inner.a') Lang::get('main.inner.b.c') trans('main.inner.b')
+            __('main.sum') __('main.made') __('main.in') __('main.num') __('main.off') __('main.none') __('main') __('main.last')
+            trans_choice('main.n', 0) trans_choice('main.n', 1) trans_choice('main.n', 12) trans_choice('main.n', $$n) trans_choice('main.plain', 1) trans_choice('main.plain', 3)
+            """
+            let out = seen(text, "$dir/front/src/a.js", s)
+            // Another project has no labels at all: nothing is said to be missing.
+            put("$dir/other/package.json", "{}")?
+            out.push("${seen(text, "$dir/other/a.js", s).len()}")
+            out
+        } ?? []
+        assert [g[(g.find("=") ?? g.len() - 1) + 1..g.len()].clone() for g in got] == ["Close", "Hi {$$user->name}, it's \"you\"", "Hi Ada, it's \"you\"", "It's A", "C", "-3", "", "Last", "None", "One", "12 of them", "{$$n} of them", "apple", "apples", ""]
+    }
+}
+
+test "files by locale, the first one wins, changes are read again" {
+    provide { std.sys.Host } {
+        let got = on_disk() { dir =>
+            put("$dir/composer.json", "{}")?
+            put("$dir/lang/it/main.json", "{\"a\": \"cartella\", \"x.y\": \"piatta\"}")?
+            put("$dir/lang/it.json", "{\"main.a\": \"file\", \"b\": \"file\"}")?
+            put("$dir/more/translations_it.json", "{\"b\": \"altro\", \"c\": \"altro\"}")?
+            let s = bolt.label.Settings { locale: "it", paths: ["$dir/more"] }
+            let files = bolt.label.sources("$dir/a.php", s)
+            let shelf = bolt.label.Shelf {}
+            let out: Vec<str> = []
+            let text = std.bytes.of_str("__('main.a') __('main.x.y') __('b') __('c')")
+            for change in ["", "{\"c\": \"cambiato\"}", "{\"c\": \"camb"] {
+                if !change.is_empty() { put("$dir/more/translations_it.json", change)? }
+                shelf.fill(files)
+                out.push(std.text.join([w.text.clone() for w in bolt.label.scan(text, s, shelf, files)], " "))
+            }
+            out
+        } ?? []
+        // Half a file, caught while it was being written, changes nothing.
+        assert got == ["cartella piatta file altro", "cartella piatta file cambiato", "cartella piatta file cambiato"]
+    }
+}
+
+test "what is broken or cut short does no harm" {
+    let shelf = bolt.label.Shelf {}
+    let files: Vec<bolt.label.Source> = [bolt.label.Source { path: "x" }]
+    for text in ["t(", "t('", "t('a", "t('a'", "t('a',", "t('a', {", "t('a', [b", "<i18n-t keypath=\"a\"", "keypath=\"a\"", "<i18n-t keypath=\"a\"><template #x>{{ y", "keypath="] { let _ = bolt.label.scan(std.bytes.of_str(text), bolt.label.Settings {}, shelf, files) }
+    for text in ["", "return", "return [", "return ['a", "return ['a' =>", "return ['a' => [", "return ['a' => 'b' }", "return ['a' => $${", "\"", "return [\"a\\"] { let _ = bolt.label.read_php(std.bytes.of_str(text)) }
+    assert bolt.label.read_php(std.bytes.of_str("<?php return array('a' => 1);")).texts.len() == 1
+}

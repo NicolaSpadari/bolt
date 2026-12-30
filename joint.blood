@@ -1,0 +1,109 @@
+/// Changes made to several files at once, such as a rename: one undo takes them all back, open files and closed ones. The rules and the
+/// words are VS Code's.
+namespace bolt.app
+
+/// One file of such a change, as it was and as it became.
+pub struct Both { pub path: str, pub before: Vec<u8>, pub after: Vec<u8> }
+
+pub struct Joint { id: u64, pub label: str, pub files: Vec<Both> }
+
+/// How many of these changes are remembered.
+const JOINTS: u64 = 20
+
+fn App.joined(a: App, id: u64) -> Option<u64> { if id == 0 { .None } else { a.joints.view_of().find_index({ j => j.id == id }) } }
+
+/// The same, when it is of several files.
+fn App.joint(a: App, id: u64) -> Option<u64> { let k = a.joined(id)?; if a.joints[k].files.len() > 1 { .Some(k) } else { .None } }
+
+/// Undoes or redoes in the active file. When the step is part of a change to several files, undoing asks and redoing goes on in all.
+fn App.step_back(mut a: App, back: bool) {
+    let t = a.here()
+    if a.joint(a.files[t].doc.joint(back)) is .Some(_) {
+        if back { a.ask = .Some(.Everywhere) } else { a.undo_all(false) }
+        return
+    }
+    let _ = if back { a.files[t].doc.undo() } else { a.files[t].doc.redo() }
+}
+
+/// The change that the question is about.
+pub fn App.asked_joint(a: App) -> Option<(str, u64)> {
+    let k = a.joint(a.files[a.here()].doc.joint(true))?
+    .Some((a.joints[k].label.clone(), a.joints[k].files.len()))
+}
+
+/// Takes the change back in the active file alone; from now on its files are on their own.
+fn App.undo_here(mut a: App) {
+    let t = a.here()
+    if a.joint(a.files[t].doc.joint(true)) is .Some(k) { let _ = a.joints.try_remove(k) }
+    let _ = a.files[t].doc.undo()
+    a.after()
+}
+
+fn App.undo_all(mut a: App, back: bool) {
+    let t = a.here()
+    if a.joint(a.files[t].doc.joint(back)) is .Some(k) { a.undo_joint(k, back) }
+}
+
+fn App.undo_joint(mut a: App, k: u64, back: bool) {
+    let changed: Vec<str> = []
+    let shut: Vec<Both> = []
+    for f in a.joints[k].files {
+        if a.files.view_of().find_index({ t => t.path == f.path }) is .Some(i) {
+            let is_now = if back { f.after } else { f.before }
+            if a.files[i].doc.joint(back) != a.joints[k].id && a.files[i].doc.raw().view_of() != is_now.view_of() { changed.push(a.files[i].name.clone()) }
+        } else { shut.push(if back { Both { path: f.path.clone(), before: f.after.clone(), after: f.before.clone() } } else { Both { path: f.path.clone(), before: f.before.clone(), after: f.after.clone() } }) }
+    }
+    if !changed.is_empty() { a.cannot_undo(k, back, changed); return }
+    // The closed ones first: if one has changed on disk, nothing is touched.
+    if shut.is_empty() { a.undo_open(a.joints[k].id, back) } else { a.asks.push(.Swap { id: a.joints[k].id, back, files: shut }) }
+}
+
+fn App.cannot_undo(mut a: App, k: u64, back: bool, names: Vec<str>) {
+    a.warn("Could not ${if back { "undo" } else { "redo" }} '${a.joints[k].label}' across all files because changes were made to ${std.text.join(names, ", ")}")
+    // The next time the active file goes alone.
+    let _ = a.joints.try_remove(k)
+}
+
+/// The closed files are done, or `changed` are the ones that stopped it.
+pub fn App.take_swapped(mut a: App, id: u64, back: bool, changed: Vec<str>) {
+    let k = a.joined(id) ?? return
+    if !changed.is_empty() { a.cannot_undo(k, back, changed); return }
+    a.undo_open(id, back)
+}
+
+fn App.undo_open(mut a: App, id: u64, back: bool) {
+    let k = a.joined(id) ?? return
+    for f in a.joints[k].files.clone() {
+        let i = a.files.view_of().find_index({ t => t.path == f.path }) ?? continue
+        let clean = !a.files[i].doc.is_dirty()
+        if a.files[i].doc.joint(back) == id { let _ = if back { a.files[i].doc.undo() } else { a.files[i].doc.redo() } } else { a.files[i].doc.become(std.text.from_utf8_slice(if back { f.before } else { f.after }) ?? continue) }
+        a.flush(i)
+        if clean { a.effects.push(.Plain(f.path.clone())) }
+    }
+    a.note = "${if back { "Undid" } else { "Redid" }} '${a.joints[k].label}' in ${count(a.joints[k].files.len(), "file")}"
+    if !a.files.is_empty() { a.lit_at = a.now; a.reveal() }
+}
+
+/// The closed files of a change were written: they are part of it too.
+pub fn App.take_rewritten(mut a: App, id: u64, done: Vec<Both>, failed: Vec<str>) {
+    if !failed.is_empty() { a.warn("Can't change ${std.text.join([std.path.file_name(p) ?? p.clone() for p in failed], ", ")}") }
+    if a.joints.view_of().find_index({ j => j.id == id }) is .Some(k) { for f in done { a.joints[k].files.push(f.clone()) } }
+}
+
+/// A file that is opened after it was changed while closed can take the change back too, as in VS Code: unless something else has touched it.
+fn App.recall(mut a: App, i: u64) {
+    let k = a.joints.len()
+    while k > 0 {
+        k -= 1
+        let n = a.joints[k].files.view_of().find_index({ f => f.path == a.files[i].path }) ?? continue
+        let f = a.joints[k].files[n]
+        if f.after.view_of() != a.files[i].doc.raw().view_of() { return }
+        let text = std.text.from_utf8_slice(f.after) ?? return
+        a.files[i].doc = bolt.doc.Doc.new(f.before.clone(), a.settings.tab, a.settings.spaces)
+        a.files[i].doc.become(text)
+        a.files[i].doc.join(a.joints[k].id)
+        a.files[i].doc.splices.clear()
+        a.files[i].doc.saved = a.files[i].doc.stamp()
+        return
+    }
+}

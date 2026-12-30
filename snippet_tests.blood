@@ -1,0 +1,39 @@
+namespace bolt.snippet_tests
+
+fn shown(s: str) -> str {
+    let p = bolt.snippet.read(s, "  ", "    ")
+    "${p.text}|${std.text.join(["${h.n}:${h.lo}-${h.hi}" for h in p.holes], " ")}"
+}
+
+test "a snippet is plain text and places" {
+    assert shown(r"a: $1;") == "a: ;|1:3-3 0:4-4"
+    assert shown(r"f(${1:x}, ${2|one,two|})$0") == "f(x, one)|1:2-3 2:5-8 0:9-9"
+    assert shown(r"${1:a${2:b}c} $1") == "abc |1:0-3 2:1-2 1:4-4 0:4-4"
+    assert shown("{\n\t$$1\n}") == "{\n      \n  }|1:8-8 0:12-12"
+    assert shown(r"\$x \} $NAME${NAME:è} ${1/(.*)/x/} $") == "$$x } è  $$|1:8-8 0:10-10"
+}
+
+test "Tab goes through the places, and the same number is written once" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            std.sys.write_text("$dir/a.txt", "--")?
+            let a = bolt.files_tests.app(dir)
+            a.open("$dir/a.txt")?
+            a.fill(1, 1, r"<$1>$2</$1>")
+            let out: Vec<str> = []
+            for c in ["b", "i"] { a.typed(c); a.settle() }
+            out.push(bolt.app_tests.text(a))
+            bolt.files_tests.key(mut a, .Tab)
+            a.typed("x")
+            a.settle()
+            bolt.files_tests.key(mut a, .Tab)
+            a.typed("!")
+            a.settle()
+            out.push(bolt.app_tests.text(a))
+            bolt.files_tests.key(mut a, .Tab)
+            out.push("${bolt.app_tests.text(a).contains("!-")}")
+            out
+        }?
+        assert got == ["-<bi></bi>-", "-<bi>x</bi>!-", "false"]
+    }
+}

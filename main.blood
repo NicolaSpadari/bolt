@@ -1,0 +1,662 @@
+namespace bolt
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, bolt.desk.Menus, bolt.syntax.Sitter, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live, std.tasks.PoolTasks, pty.PtySys, bolt.probe.Meter, bolt.shells.Whereabouts, bolt.iconify.Canvas } { run() }
+}
+
+/// The one of `package.blood`: a test compares them.
+pub const VERSION: str = "0.1.0"
+
+/// What runs beside a window: the servers and the threads of its project.
+linear struct Work { links: bolt.servers.Links, mail: bolt.mail.Mail<bolt.mail.News>, scout: bolt.scout.Scout, watcher: bolt.watcher.Watcher, reader: bolt.repo.Keeper, doer: bolt.repo.Keeper, scholar: bolt.repo.Keeper, shells: bolt.shells.Shells, searcher: bolt.search.Searcher, clerk: bolt.clerk.Clerk, web: bolt.web.Web }
+
+priv fn Work.start(mut a: bolt.app.App, home: str) -> Work needs { bolt.iconify.Canvas, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, std.sys.ProcSys, std.sys.Threads, std.tasks.Tasks } fails { std.os.Errno } {
+    let mail = bolt.mail.Mail.open<bolt.mail.News>()?
+    let scout = bolt.scout.Scout.start("$home/assets/explorer", mail) catch { std.os.Errno { code } => { mail.close(); fail std.os.Errno { code } } }
+    let watcher = bolt.watcher.Watcher.start(a.root, mail) catch { std.os.Errno { code } => { scout.close(); mail.close(); fail std.os.Errno { code } } }
+    let ask = "$home/assets/git/askpass"
+    let reader = bolt.repo.Keeper.start(bolt.servers.environment(), ask, mail) catch { std.os.Errno { code } => { watcher.close(); scout.close(); mail.close(); fail std.os.Errno { code } } }
+    let doer = bolt.repo.Keeper.start(bolt.servers.environment(), ask, mail) catch { std.os.Errno { code } => { reader.close(); watcher.close(); scout.close(); mail.close(); fail std.os.Errno { code } } }
+    let scholar = bolt.repo.Keeper.start(bolt.servers.environment(), ask, mail) catch { std.os.Errno { code } => { doer.close(); reader.close(); watcher.close(); scout.close(); mail.close(); fail std.os.Errno { code } } }
+    let searcher = bolt.search.Searcher.start("$home/assets/explorer", mail) catch { std.os.Errno { code } => { scholar.close(); doer.close(); reader.close(); watcher.close(); scout.close(); mail.close(); fail std.os.Errno { code } } }
+    let clerk = bolt.clerk.Clerk.start(std.sys.Env.var("HOME") ?? "", mail) catch { std.os.Errno { code } => { searcher.close(); scholar.close(); doer.close(); reader.close(); watcher.close(); scout.close(); mail.close(); fail std.os.Errno { code } } }
+    a.pipe = mail.fd()
+    Work { links: bolt.servers.Links.new(), mail: move mail, scout: move scout, watcher: move watcher, reader: move reader, doer: move doer, scholar: move scholar, shells: bolt.shells.Shells.new(), searcher: move searcher, clerk: move clerk, web: bolt.web.Web.new() }
+}
+
+/// What nobody has to wait for when a window closes: the watcher alone looks up every half second.
+linear struct Rest { links: bolt.servers.Links, mail: bolt.mail.Mail<bolt.mail.News>, watcher: bolt.watcher.Watcher, reader: bolt.repo.Keeper, scholar: bolt.repo.Keeper, searcher: bolt.search.Searcher, clerk: bolt.clerk.Clerk, web: bolt.web.Web }
+
+priv fn Rest.close(move r: Rest) needs { std.sys.ProcSys, std.os.Libc } {
+    let Rest { links, mail, watcher, reader, scholar, searcher, clerk, web } = move r
+    web.close()
+    searcher.close()
+    links.close()
+    clerk.close()
+    reader.close()
+    scholar.close()
+    watcher.close()
+    mail.close()
+}
+
+/// Waits only for what writes files; the thread it gives back ends the rest.
+priv fn Work.close(move w: Work) -> Option<std.sys.Thread<()>> needs { std.sys.ProcSys, std.os.Libc, pty.PtySys, std.sys.Threads } {
+    let Work { links, mail, scout, watcher, reader, doer, scholar, shells, searcher, clerk, web } = move w
+    links.break_all()
+    shells.close()
+    doer.close()
+    scout.close()
+    let rest = Rest { links: move links, mail: move mail, watcher: move watcher, reader: move reader, scholar: move scholar, searcher: move searcher, clerk: move clerk, web: move web }
+    bolt.program.thread(move rest, { move r => Rest.close(move r) }, { move r => Rest.close(move r) })
+}
+
+priv fn shell(d: bolt.desk.Desk, menu: i32, mut sh: ui.app.Shell<u64, bolt.app.Msg>) {
+    for a in d.apps {
+        let win = a.win
+        // `tabbed` leaves Cmd+W to us: it closes a tab.
+        sh.window_with(win, bolt.desk.title(a), ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: a.want_w, h: a.want_h }, initial_origin: if a.want_at is .Some((x, y)) { .Some(ui.app.Point { x, y }) } else { .None }, min: .Some(ui.Size { w: 400.0, h: 300.0 }), tabbed: true } })
+        sh.on_close(.In(win, .Close))
+        sh.on_change({ i => .In(win, .Window(i)) })
+        if a.focused { sh.at("blink$win", a.next_blink(), .Blink) }
+        if a.next_linting() is .Some(at) { sh.at("lint$win", at, .Blink) }
+        if a.next_trace() is .Some(at) { sh.at("trace$win", at, .Blink) }
+        if a.next_tips() is .Some(at) { sh.at("tips$win", at, .Blink) }
+        if a.next_hover() is .Some(at) { sh.at("hover$win", at, .Blink) }
+        if a.next_tab_tip() is .Some(at) { sh.at("tab$win", at, .Blink) }
+        if a.next_byline() is .Some(at) { sh.at("byline$win", at, .Blink) }
+        if a.next_labels() is .Some(at) { sh.at("labels$win", at, .Blink) }
+        if a.next_bar() is .Some(at) { sh.at("bar$win", at, .Blink) }
+        if a.next_page() is .Some(at) { sh.at("page$win", at, .Blink) }
+        if a.next_toast() is .Some(at) { sh.at("toast$win", at, .Blink) }
+        if a.source.since is .Some(_) { sh.at("git$win", a.now + 33_000_000, .Blink) }
+        if a.next_hunt() is .Some(at) { sh.at("hunt$win", at, .Blink) }
+        if a.next_pull() is .Some(at) { sh.at("pull$win", at, .Blink) }
+        if a.next_frame() is .Some(at) { sh.at("frame$win", at, .Blink) }
+        if a.spring is .Some((_, at)) { sh.at("spring$win", at, .Blink) }
+        sh.fd(a.pipe, .Read)
+        for fd in a.terms.fds { sh.fd(fd, .Read) }
+        if a.next_guess() is .Some(at) { sh.at("guess$win", at, .Blink) }
+        if a.next_shell() is .Some(at) { sh.at("shell$win", at, .Blink) }
+    }
+    sh.on_quit(.QuitAll)
+    sh.fd(menu, .Read)
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } => "", Malformed { .. } => "" }
+}
+
+/// Files in the app's own folders are written whole or not at all; a failure costs only what they remember.
+priv fn write(path: str, text: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(path)?)?
+        std.os.save_atomic(path, std.bytes.of_str(text))?
+        true
+    } catch { std.sys.IoError { .. } => false, NotFound { .. } => false, std.os.Errno { .. } => false }
+}
+
+/// Reads settings and keys. True when the text on screen has to be measured again.
+priv fn configure(mut a: bolt.app.App) -> bool needs { std.sys.Fs } {
+    let was = "${a.settings.font} ${a.settings.font_size}"
+    let text = if a.config.is_empty() { "" } else { read("${a.config}/settings.json") }
+    let old = a.settings.clone()
+    a.settings = if text.trim().is_empty() { bolt.settings.Settings {} } else { bolt.settings.read(text) catch { std.json.Bad { .. } => { a.warn("settings.json has a mistake: it is not used"); bolt.settings.Settings {} } } }
+    a.note_prefs(text)
+    // What was turned on and off from the menus stays so until the file says something else.
+    if text == a.settings_text { a.settings.keep_switches(old) }
+    a.settings_text = text
+    // Only the probe has no settings: what somebody types in its window by mistake must never get to the disk by itself.
+    if a.config.is_empty() { a.settings.autosave = false }
+    if a.grow != 0.0 {
+        let size = std.num.clamp(a.settings.font_size + a.grow, 6.0, 60.0)
+        a.settings.line_height = std.f32.round(a.settings.line_height * size / a.settings.font_size)
+        a.settings.font_size = size
+    }
+    let keys = if a.config.is_empty() { "" } else { read("${a.config}/keybindings.json") }
+    a.keys = if keys.trim().is_empty() { [] } else { bolt.settings.read_keys(keys) catch { std.json.Bad { .. } => { a.warn("keybindings.json has a mistake: it is not used"); [] } } }
+    "${a.settings.font} ${a.settings.font_size}" != was
+}
+
+/// True when all that is unsaved is on the disk.
+priv fn keep_session(mut a: bolt.app.App, shells: bolt.shells.Shells, state: str) -> bool needs { std.sys.Fs, std.os.Libc, bolt.shells.Whereabouts } {
+    shells.note_cwds(mut a)
+    if !a.keeps { return a.unsaved() == 0 }
+    let s = a.remember()
+    if !write(bolt.session.place(state, if a.root.is_empty() { a.den } else { a.root }), std.json.encode(s)) { return a.unsaved() == 0 }
+    a.holds = !s.drafts.is_empty()
+    s.drafts.len() == a.unsaved()
+}
+
+/// Nothing is left to ask: the window waits for the others, or goes away.
+priv fn part(mut a: bolt.app.App, quitting: bool, state: str) needs { std.sys.Fs } {
+    if quitting { a.kept_as = a.unsaved_now(); a.leaving = .Ready; return }
+    a.closed_window = true
+    if a.root.is_empty() && a.keeps { let _ = try std.sys.Fs.remove(bolt.session.place(state, a.den)) }
+}
+
+/// Reads where the window stands.
+priv fn look_at_window(mut a: bolt.app.App, mut r: ui.app.Runner<u64, bolt.app.Msg>) needs { ui.WindowHost, bolt.desk.Menus } {
+    a.look_at_window = false
+    let at: [f32; 4] = [0.0; 4]
+    let _ = r.with_window(a.win) { mut sh => if sh.panel_origin() is .Some((x, y)) { at[0] = x; at[1] = y } }
+    let how = bolt.desk.Menus.frame(mut at)
+    if how == 0 { return }
+    a.full = how == 2
+    if at[2] < 1.0 { return }
+    a.spot = .Some((at[0], at[1]))
+    if a.full { a.want_w = at[2]; a.want_h = at[3] }
+}
+
+/// What a key writes with Option held.
+priv fn sign(code: i32, shift: i32) -> str needs { bolt.desk.Menus } {
+    let room: [u8; 16] = [0; 16]
+    let n = bolt.desk.Menus.sign(code, shift, mut room)
+    (std.text.from_utf8_slice(room[0..n]) ?? "").clone()
+}
+
+priv fn face(a: bolt.app.App, home: str) -> str { if a.settings.font == "Lilex" { "$home/assets/fonts/Lilex-Regular.ttf" } else { a.settings.font.clone() } }
+
+/// What all the windows use.
+struct Shared { home: str, state: str, theme: bolt.theme.Theme }
+
+/// A window on the project in `root`, as it was left; without a project it is an empty one, or the one of that name. With `over` the project takes the
+/// place of what is in that window.
+priv fn open_window(mut d: bolt.desk.Desk, mut works: Vec<Work>, sh: Shared, root: str, over: Option<u64> = .None) -> bool needs { bolt.desk.Menus, bolt.iconify.Canvas, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, bolt.syntax.Sitter, std.os.Libc, std.sys.ProcSys, std.sys.Threads, std.tasks.Tasks } {
+    if over.is_none() { d.last += 1 }
+    let den = if root.starts_with(bolt.session.EMPTY) { root.clone() } else if root.is_empty() { d.new_den() } else { "" }
+    let named = !root.is_empty() || over.is_some()
+    let root = if den.is_empty() { root.clone() } else { "" }
+    let a = bolt.app.App { win: over ?? d.last, den: den.clone(), keeps: !sh.state.is_empty(), theme: sh.theme.clone(), engine: bolt.syntax.Engine.new("${sh.home}/assets/languages", sh.theme.names), config: d.config.clone(), projects: d.projects.clone() }
+    if !sh.state.is_empty() { a.habits = std.json.decode<bolt.app.Habits>(read("${sh.state}/commands.json")) catch { std.json.Bad { .. } => bolt.app.Habits {} } }
+    let _ = configure(mut a)
+    a.start(root)
+    a.heed_project()
+    if !sh.state.is_empty() && !root.is_empty() {
+        d.projects.retain { p => p != root }
+        let _ = try d.projects.insert(0, root.clone())
+        let _ = write("${sh.state}/projects.json", std.json.encode(d.projects))
+        for o in mut d.apps { o.projects = d.projects.clone() }
+        a.projects = d.projects.clone()
+    }
+    if !sh.state.is_empty() && named {
+        let path = bolt.session.place(sh.state, if den.is_empty() { root } else { den })
+        let text = read(path)
+        let left = try std.json.decode<bolt.session.Session>(text)
+        if left is .Ok(s) { a.restore(s) } else if !text.is_empty() {
+            // It is about to be replaced, and could have unsaved texts.
+            let _ = write("$path.broken", text)
+        }
+    }
+    if a.spot is .Some((x, y)) {
+        let at: [f32; 4] = [x, y, a.want_w, a.want_h]
+        if bolt.desk.Menus.fit(mut at) { a.want_at = .Some((at[0], at[1])); a.want_w = at[2]; a.want_h = at[3] }
+    }
+    let w = Work.start(mut a, sh.home) catch { std.os.Errno { .. } => return false }
+    works.push_linear(move w)
+    d.front = a.win
+    d.apps.push(move a)
+    true
+}
+
+/// Shows the project in `root`: in the window that has it, in `from` when that one is empty, else in a new one.
+priv fn open_project(mut d: bolt.desk.Desk, mut works: Vec<Work>, sh: Shared, from: u64, root: str) needs { bolt.iconify.Canvas, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, bolt.syntax.Sitter, std.os.Libc, std.sys.ProcSys, std.sys.Threads, std.tasks.Tasks, bolt.desk.Menus } {
+    if d.apps.view_of().find_index({ a => a.root == root }) is .Some(i) { bolt.desk.Menus.raise(std.bytes.of_str(bolt.desk.title(d.apps[i]))); return }
+    if !(std.sys.Fs.exists(root) ?? false) { d.apps[from].warn("$root is not there any more"); return }
+    let empty = d.apps[from].root.is_empty() && d.apps[from].files.is_empty()
+    if open_window(mut d, mut works, sh, root) && empty { d.apps[from].closed_window = true }
+    note_windows(d, sh)
+}
+
+/// Shows the project in `root` in place of the one in window `i`. When that one can't be put away as it is, without losing or interrupting anything, the new one
+/// gets a window of its own.
+priv fn move_window(mut d: bolt.desk.Desk, i: u64, shells: bolt.shells.Shells, root: str, state: str) -> bool needs { std.sys.Fs, std.os.Libc, bolt.shells.Whereabouts } {
+    if d.apps.view_of().any({ a => a.root == root }) || !(std.sys.Fs.exists(root) ?? false) { return false }
+    d.apps[i].save_quietly()
+    // A window without a project isn't found again.
+    if d.apps[i].root.is_empty() && !d.apps[i].files.is_empty() || d.apps[i].busy() || !keep_session(mut d.apps[i], shells, state) { return false }
+    d.apps[i].bound = root.clone()
+    true
+}
+
+/// Remembers which projects are open, for the next start.
+priv fn note_windows(d: bolt.desk.Desk, sh: Shared) needs { std.sys.Fs, std.os.Libc } {
+    let roots = d.standing()
+    if !sh.state.is_empty() && !roots.is_empty() { let _ = write("${sh.state}/windows.json", std.json.encode(roots)) }
+}
+
+/// The first argument is the project folder, the others are files; without any, the projects open last time. `BOLT_HOME` holds
+/// `assets` and `servers`; an app in a bundle has its own.
+priv fn run() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Process, ui.WindowHost, bolt.desk.Menus, bolt.syntax.Sitter, std.os.Libc, std.sys.ProcSys, std.sys.Threads, std.tasks.Tasks, pty.PtySys, bolt.probe.Meter, bolt.shells.Whereabouts, bolt.iconify.Canvas } {
+    let began = std.perf.now_ns()
+    std.sys.Process.ignore_sigpipe()
+    let home = std.path.resolve(std.sys.Env.var("BOLT_HOME") ?? bolt.desk.resources() ?? ".") ?? "."
+    let theme = try { bolt.theme.load(std.sys.Fs.read("$home/assets/themes/bolt_dark.json")?)? } catch {
+        std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("Can't read $path"); return 1 }
+        bolt.theme.Bad { why } => { std.sys.Stdio.eprintln(why); return 1 }
+    }
+    // The probe has no settings and no session, unless they are given.
+    let probing = std.sys.Env.var("BOLT_PROBE").is_some()
+    let user = std.sys.Env.var("HOME") ?? "."
+    let state = std.sys.Env.var("BOLT_STATE") ?? if probing { "" } else { "$user/Library/Application Support/bolt-blood" }
+    let sh = Shared { home: home.clone(), state: state.clone(), theme: move theme }
+    let d = bolt.desk.Desk { config: std.sys.Env.var("BOLT_CONFIG") ?? if probing { "" } else { "$user/.config/bolt-blood" } }
+    // What starts with two dashes is for `pkg/ui`: `--headless-daemon` draws without a window.
+    let args: Vec<str> = [x.clone() for x in std.os.args() if !x.starts_with("--")]
+    let roots: Vec<str> = []
+    if !args.is_empty() { roots.push(std.path.resolve(args[0]) catch { std.sys.IoError { .. } => args[0].clone() }) }
+    if !state.is_empty() {
+        d.projects = std.json.decode<Vec<str>>(read("$state/projects.json")) catch { std.json.Bad { .. } => [] }
+        // What was in a window without a project can't be found in any other way: it opens again also beside what was asked for.
+        let asked = !roots.is_empty()
+        for p in std.json.decode<Vec<str>>(read("$state/windows.json")) catch { std.json.Bad { .. } => [] } { if p.starts_with(bolt.session.EMPTY) || !asked && (std.sys.Fs.exists(p) ?? false) { roots.push(p.clone()) } }
+    }
+    if roots.is_empty() { roots.push("") }
+    let works: Vec<Work> = Vec.new_linear()
+    let late: Vec<std.sys.Thread<()>> = Vec.new_linear()
+    for root in roots { let _ = open_window(mut d, mut works, sh, root) }
+    let (wake, tell) = bolt.mail.pipe_pair() catch { std.os.Errno { .. } => { close_all(move works, mut late); join(move late); return 1 } }
+    let _ = try { std.os.set_nonblocking(wake)?; std.os.set_nonblocking(tell)? }
+    let menu = wake.borrow().raw_fd()
+    for i in 1..std.num.max(args.len(), 1) {
+        d.apps[0].open(std.path.resolve(args[i]) ?? args[i].clone()) catch { std.sys.IoError { path, .. } => d.apps[0].warn("Can't open $path") }
+    }
+    let probe = bolt.probe.Probe { shot: std.sys.Env.var("BOLT_PROBE") ?? "", at: std.sys.Env.var("BOLT_PROBE_AT") ?? "", ask: std.sys.Env.var("BOLT_PROBE_ASK") ?? "", clicks: std.sys.Env.var("BOLT_PROBE_CLICK") ?? "", wait_s: std.num.parse_u64(std.sys.Env.var("BOLT_PROBE_WAIT") ?? "4") ?? 4 }
+    let drew: Vec<u64> = []
+    let updated: Vec<u64> = []
+    let worked: Vec<u64> = []
+    bolt.desk.Menus.repeat_keys()
+    bolt.desk.Menus.take_urls()
+    let r = ui.app.Runner.open<u64, bolt.app.Msg>()
+    let font = if d.apps.is_empty() { "" } else { face(d.apps[0], home) }
+    r.font(bolt.view.FACE_CODE, font)
+    r.font(bolt.view.FACE_FILES, "$home/assets/icons/material.ttf")
+    r.font(bolt.view.FACE_ICONS, "$home/assets/icons/lucide.ttf")
+    r.font(bolt.view.FACE_ITALIC, "/System/Library/Fonts/SFNSItalic.ttf")
+    let live = !d.apps.is_empty()
+    let shown = false
+    while live && r.next(mut d, { s, mut sh => shell(s, menu, mut sh) }, { win, s, mut v =>
+        let from = std.perf.now_ns()
+        if s.index(win) is .Some(i) { bolt.view.draw(s.apps[i], mut v) }
+        drew.push(std.perf.now_ns() - from)
+    }, { mut s, move m, mut c =>
+        let again = m is .In(_, .Window(_)) || m is .Answer(_) || m is .Chosen(_) || m is .Run(_) || m is .RunIn(_, _)
+        let from = std.perf.now_ns()
+        let work = bolt.probe.Meter.worked_ns()
+        s.update(move m)
+        if s.focus() is .Some((win, f, pane)) { if again || s.focus() != s.given { c.focus(bolt.view.focus_id(f, pane)) } }
+        s.given = s.focus()
+        updated.push(std.perf.now_ns() - from)
+        worked.push(bolt.probe.Meter.worked_ns() - work)
+    }) {
+        if !shown {
+            shown = true
+            if !probe.shot.is_empty() { std.sys.Stdio.eprintln("first window ${(std.perf.now_ns() - began) / 1_000_000} ms") }
+            bolt.desk.Menus.start(tell.borrow().raw_fd())
+            bolt.desk.Menus.hold_edges()
+            bolt.desk.Menus.take_drops()
+            bolt.desk.Menus.watch_frames()
+            bolt.desk.menus(d.apps[0])
+        }
+        if heed(mut d, menu) is .Some(win) { r.invalidate(win); r.wake_now() }
+        let i: u64 = 0
+        while i < d.apps.len() {
+            // Each window's threads are taken out of the list while they are used, and put back at its end.
+            let .Some(w) = works.try_remove(0) else { break }
+            tend(mut d, i, mut w, mut works, mut r, sh)
+            works.push_linear(move w)
+            i += 1
+        }
+        // An answer of a server can move the keyboard too: to the field of a new name, to a list.
+        if d.focus() != d.given { if d.focus() is .Some((win, f, pane)) {
+            d.given = d.focus()
+            let _ = r.send(mut d, win, .Blink, { mut _, move _, mut c => c.focus(bolt.view.focus_id(f, pane)) })
+            r.invalidate(win)
+            r.wake_now()
+        } }
+        if d.quitting {
+            if d.quit() { live = false } else if d.apps.view_of().any({ a => !a.effects.is_empty() }) { r.wake_now() }
+        }
+        i = 0
+        while i < d.apps.len() {
+            if d.apps[i].bound.is_empty() { i += 1; continue }
+            let root = std.mem.take(mut d.apps[i].bound)
+            let win = d.apps[i].win
+            if !open_window(mut d, mut works, sh, root, .Some(win)) { d.apps[i].warn("Can't open $root"); i += 1; continue }
+            let k = d.apps.len() - 1
+            d.apps[k].take_place(d.apps[i].clone_place())
+            d.apps[k].settle()
+            for id in d.apps[i].images() { let _ = r.with_window(win) { mut sh => sh.release_image(id) } }
+            for p in mut d.apps[i].terms.panes { for t in mut p.terms { let _ = r.with_window(win) { mut sh => t.state.release_gpu_media(mut sh) } } }
+            for t in mut d.apps[i].files { t.tree.close() }
+            let _ = d.apps.try_remove(i)
+            if works.try_remove(i) is .Some(w) { if Work.close(move w) is .Some(t) { late.push_linear(move t) } }
+            d.given = .None
+            note_windows(d, sh)
+            r.invalidate(win)
+            r.wake_now()
+        }
+        i = 0
+        while i < d.apps.len() {
+            if !d.apps[i].closed_window { i += 1; continue }
+            for t in mut d.apps[i].files { t.tree.close() }
+            let _ = d.apps.try_remove(i)
+            if works.try_remove(i) is .Some(w) { if Work.close(move w) is .Some(t) { late.push_linear(move t) } }
+            if d.apps.is_empty() { live = false } else { note_windows(d, sh) }
+            r.wake_now()
+        }
+        if probe.shot.is_empty() { drew.clear(); updated.clear(); worked.clear() } else if live { let k = d.at_front(); live = probe.step(mut d.apps[k], mut r, drew, updated, worked) && live }
+    }
+    if d.quitting { note_windows(d, sh) }
+    r.close()
+    close_all(move works, mut late)
+    // The system ends the threads faster than they do.
+    if d.again { bolt.desk.Menus.restart() }
+    bolt.probe.Meter.end()
+    join(move late)
+    for a in mut d.apps { for t in mut a.files { t.tree.close() } }
+    let _ = try std.os.close(move wake)
+    let _ = try std.os.close(move tell)
+    0
+}
+
+priv fn close_all(move works: Vec<Work>, mut late: Vec<std.sys.Thread<()>>) needs { std.sys.ProcSys, std.os.Libc, pty.PtySys, std.sys.Threads } {
+    Vec.drain_with(move works) { move w => if Work.close(move w) is .Some(t) { late.push_linear(move t) } }
+}
+
+priv fn join(move late: Vec<std.sys.Thread<()>>) { Vec.drain_with(move late) { move t => std.sys.Thread.join(move t) } }
+
+/// Takes what was chosen in the menu bar and in the panel that picks folders, and files dragged in. Answers with the window to draw again.
+priv fn heed(mut d: bolt.desk.Desk, menu: i32) -> Option<u64> needs { bolt.desk.Menus, bolt.syntax.Sitter, std.sys.Fs, std.os.Libc } {
+    let junk: [u8; 64] = [0; 64]
+    let _ = try std.os.Libc.read(menu, mut junk)
+    let shown: Option<u64> = .None
+    loop {
+        let tag = bolt.desk.Menus.take()
+        if tag == -1 || d.apps.is_empty() { break }
+        if tag == -3 { d.receive(); continue }
+        if tag == -5 { shown = d.drag_in(); continue }
+        if tag == -6 { for a in mut d.apps { a.look_at_window = true }; shown = .Some(d.front); continue }
+        let i = d.at_front()
+        if tag >= 0 { if bolt.app.tagged(tag) is .Some(c) { if d.apps[i].ask.is_none() { bolt.app.update(mut d.apps[i], .Run(c)) } }; continue }
+        let room: Vec<u8> = Vec.filled(4096, 0)
+        let n = bolt.desk.Menus.picked(mut room)
+        let path = std.text.from_utf8_slice(room.view_of()[0..n]) ?? ""
+        if tag == -4 { for a in mut d.apps { if a.saving.is_some() { a.save_to(path); a.settle(); break } }; continue }
+        if path.is_empty() { continue }
+        let found = try std.sys.Fs.stat(path)
+        let dir = if found is .Ok(s) { s.kind is .Dir } else { false }
+        d.apps[i].effects.push(if dir { .Move(path) } else { .Open { path, keep: true, line: 0, col: 0 } })
+    }
+    shown
+}
+
+/// What the shells on screen need from the window: their images. And where text is being written, for the system's input methods:
+/// without it the characters made with Option, `@` and `[` on many keyboards, and the accents are not there.
+priv fn paint_shells(mut a: bolt.app.App, mut r: ui.app.Runner<u64, bolt.app.Msg>) needs { ui.WindowHost } {
+    let win = a.win
+    for t in mut a.terms.gone { let _ = r.with_window(win) { mut sh => t.state.release_gpu_media(mut sh) } }
+    a.terms.gone.clear()
+    if a.panel.open && a.terms.shown && !a.terms.panes.is_empty() { for p in mut a.terms.panes { for t in mut p.terms {
+        if t.state.has_pending_media_sync() { let _ = r.with_window(win) { mut sh => t.state.sync_gpu_media(mut sh) }; r.invalidate(win) }
+    } } }
+    let at = a.writing_at()
+    // A field that has the keyboard has told its own place.
+    if at.is_some() || a.terms.writing && a.focus() is .Main { let _ = r.with_window(win) { mut sh => { let _ = sh.set_ime_cursor(if at is .Some(x) { ui.ImeCursor.at(x, 0, 0) } else { ui.ImeCursor.inactive() }) } } }
+    a.terms.writing = at.is_some()
+}
+
+/// One window's turn: what `update` left to do, and what its threads and servers say.
+priv fn tend(mut d: bolt.desk.Desk, i: u64, mut w: Work, mut works: Vec<Work>, mut r: ui.app.Runner<u64, bolt.app.Msg>, sh: Shared) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, ui.WindowHost, bolt.desk.Menus, bolt.syntax.Sitter, std.os.Libc, std.sys.ProcSys, std.sys.Threads, std.tasks.Tasks, pty.PtySys, bolt.shells.Whereabouts, bolt.iconify.Canvas } {
+    let win = d.apps[i].win
+    d.apps[i].wall = (std.sys.Clock.wall().ns / 1_000_000_000).to_u64()
+    if !d.apps[i].measured && r.is_open(win) {
+        let size = d.apps[i].settings.font_size
+        let cell: f32 = 0.0
+        let _ = r.with_window(win) { mut sh => cell = sh.measure_text("0000000000", size, bolt.view.FACE_CODE, "") / 10.0 }
+        d.apps[i].cell = cell
+        let small: Vec<f32> = []
+        let _ = r.with_window(win) { mut sh => for c in 32u32..127 { let s = ""; std.text.push_char(mut s, std.text.Char(c)); small.push(sh.measure_text(s, bolt.view.SMALL, ui.FACE_REGULAR, "")) } }
+        d.apps[i].small = move small
+        d.apps[i].tree.wide = -1.0
+        d.apps[i].measured = true
+        d.apps[i].settle()
+        r.invalidate(win)
+    }
+    if d.apps[i].look_at_window && r.is_open(win) {
+        let was = d.apps[i].full
+        look_at_window(mut d.apps[i], mut r)
+        if d.apps[i].full != was { r.invalidate(win); r.wake_now() }
+        if std.mem.replace(mut d.apps[i].want_full, false) && !d.apps[i].full { let _ = r.send(mut d, win, .Blink, { mut _, move _, mut c => c.fullscreen() }) }
+    }
+    if w.shells.tend(mut d.apps[i]) { r.invalidate(win); r.wake_now() }
+    paint_shells(mut d.apps[i], mut r)
+    while !d.apps[i].effects.is_empty() { for e in move std.mem.take(mut d.apps[i].effects) {
+        r.invalidate(win)
+        match move e {
+            .Open { path, keep, line, col } => {
+                d.apps[i].open(path, keep) catch { std.sys.IoError { .. } => d.apps[i].warn("Can't open $path") }
+                d.apps[i].jump(line, col)
+            }
+            .Recheck => d.apps[i].recheck()
+            .Copy(s) => { let _ = r.with_window(win) { mut sh => { let _ = sh.clipboard_write(s) } }; for a in mut d.apps { a.outside = false } }
+            .PasteFiles => { let files = bolt.desk.copied_files(); if files.is_empty() { d.apps[i].outside = false; d.apps[i].paste_file() } else { d.apps[i].paste_outside(files) } }
+            .DragOut(paths) => bolt.desk.Menus.drag_out(std.bytes.of_str(std.text.join(paths, "\0")))
+            .Paste => {
+                let got: Option<str> = .None
+                let _ = r.with_window(win) { mut sh => got = sh.clipboard_read() }
+                if got is .Some(s) {
+                    // It may come from another window.
+                    if d.apps.view_of().find_index({ a => a.copied.text == s }) is .Some(k) { if k != i { d.apps[i].copied = d.apps[k].copied.clone() } }
+                    d.apps[i].paste(s)
+                }
+            }
+            .Save(next) => d.apps[i].save(next)
+            .SaveAs(next) => if d.apps[i].saving.is_none() {
+                let t = d.apps[i].here()
+                let path = d.apps[i].files[t].path.clone()
+                bolt.desk.Menus.name(std.bytes.of_str(d.apps[i].files[t].name), std.bytes.of_str(if d.apps[i].files[t].is_new() { d.apps[i].root.clone() } else { std.path.parent(path) ?? "" }))
+                d.apps[i].saving = .Some((path, next))
+            }
+            .Overwrite(next) => d.apps[i].overwrite(next)
+            .Revert(next) => d.apps[i].revert(next)
+            .Keep(path) => d.apps[i].keep(path)
+            .Goto { path, at } => {
+                d.apps[i].open(path, false) catch { std.sys.IoError { .. } => d.apps[i].warn("Can't open $path") }
+                if d.apps[i].shows(path) { d.apps[i].arrive(at) }
+            }
+            .Plain(path) => d.apps[i].keep(path, true)
+            .Forget(root) => {
+                d.projects.retain { p => p != root }
+                for a in mut d.apps { a.projects = d.projects.clone() }
+                if !sh.state.is_empty() { let _ = write("${sh.state}/projects.json", std.json.encode(d.projects)) }
+            }
+            .Browse(url) => d.apps[i].asks.push(.Browse(url))
+            .Finish(path) => d.apps[i].finish(path)
+            .Output(text) => {
+                let path = "${std.sys.Env.var("TMPDIR") ?? "/tmp"}/bolt-git-output.txt".replace("//", "/")
+                if write(path, text) { d.apps[i].effects.push(.Open { path, keep: true, line: 0, col: 0 }) }
+            }
+            .Log { name, text } => {
+                let path = "${std.sys.Env.var("TMPDIR") ?? "/tmp"}/bolt-$name.log".replace("//", "/")
+                if write(path, text) { d.apps[i].effects.push(.Open { path, keep: true, line: text.lines().len(), col: 0 }); d.apps[i].effects.push(.Recheck) }
+            }
+            .Config(keys) => {
+                let path = "${d.config}/${if keys { "keybindings.json" } else { "settings.json" }}"
+                if read(path).is_empty() { let _ = write(path, if keys { bolt.settings.EMPTY_KEYS } else { bolt.settings.EMPTY_SETTINGS }) }
+                d.apps[i].effects.push(.Open { path, keep: true, line: 0, col: 0 })
+            }
+            .Set(key, value) => if !d.config.is_empty() {
+                let path = "${d.config}/settings.json"
+                // As in VS Code: what is being written by hand is not written over.
+                if d.apps.view_of().any({ a => a.files.view_of().any({ t => t.path == path && t.doc.is_dirty() }) }) { d.apps[i].warn("settings.json has changes that aren't saved: save them first") } else { match bolt.prefs.store(d.config, key, value) {
+                    .Done => { d.apps[i].effects.push(.Configure); for a in mut d.apps { a.effects.push(.Recheck) } }
+                    .Broken => d.apps[i].warn("settings.json has a mistake: it was not changed")
+                    .Failed => d.apps[i].warn("Can't write settings.json")
+                } }
+            }
+            .Configure => {
+                let calm = bolt.desk.Menus.calm()
+                let outside = !bolt.desk.copied_files().is_empty()
+                for a in mut d.apps { a.calm = calm; a.outside = outside }
+                let other = false
+                for a in mut d.apps { if configure(mut a) { a.measured = false; other = true; r.invalidate(a.win) } }
+                if other { let spec = face(d.apps[i], sh.home); r.font(bolt.view.FACE_CODE, spec); r.wake_now() }
+                bolt.desk.menus(d.apps[i])
+                // The keys with Option, wherever the letters are.
+                let format = sign(3, 1)
+                for a in mut d.apps { a.format_sign = format.clone(); a.signed.clear() }
+                for (code, shift, c) in [(0i32, 1i32, bolt.app.Cmd.BlockComment), (34, 1, .LineEnds), (31, 1, .Organize), (6, 0, .WordWrap)] {
+                    let said = sign(code, shift)
+                    if !said.is_empty() { for a in mut d.apps { a.signed.push((said.clone(), c)) } }
+                }
+            }
+            .Remember => {
+                look_at_window(mut d.apps[i], mut r)
+                let _ = keep_session(mut d.apps[i], w.shells, sh.state)
+                if d.apps[i].root.is_empty() && !d.apps[i].files.is_empty() { note_windows(d, sh) }
+            }
+            .Habits => {
+                let h = d.apps[i].habits.clone()
+                for a in mut d.apps { a.habits = h.clone() }
+                if !sh.state.is_empty() { let _ = write("${sh.state}/commands.json", std.json.encode(h)) }
+            }
+            .Pick => bolt.desk.Menus.pick(true)
+            .Look(path) => bolt.desk.Menus.look(std.bytes.of_str(path))
+            .Drop { paths, goal } => d.apps[i].open_dropped(paths, goal)
+            .About => bolt.desk.Menus.about(std.bytes.of_str("Version $VERSION"))
+            .Folder(root) => open_project(mut d, mut works, sh, i, root)
+            .Window => { let _ = open_window(mut d, mut works, sh, "") }
+            .QuitAll => d.quitting = true
+            .Restart => { d.quitting = true; d.again = true }
+            .OfProject(tasks) => {
+                let path = "${d.apps[i].root}/.zed/${if tasks { "tasks.json" } else { "settings.json" }}"
+                if !(std.sys.Fs.exists(path) ?? true) { let _ = write(path, if tasks { bolt.settings.EMPTY_TASKS } else { bolt.settings.EMPTY_PROJECT }) }
+                d.apps[i].effects.push(.Open { path, keep: true, line: 0, col: 0 })
+            }
+            .Quit => {
+                look_at_window(mut d.apps[i], mut r)
+                let _ = keep_session(mut d.apps[i], w.shells, sh.state)
+                part(mut d.apps[i], d.quitting, sh.state)
+            }
+            .Away => {
+                look_at_window(mut d.apps[i], mut r)
+                d.apps[i].save_quietly()
+                if keep_session(mut d.apps[i], w.shells, sh.state) { part(mut d.apps[i], d.quitting, sh.state) } else {
+                    d.apps[i].ask = .Some(.Unsaved(.Quit))
+                    bolt.desk.Menus.raise(std.bytes.of_str(bolt.desk.title(d.apps[i])))
+                }
+            }
+            .Move(root) => if !move_window(mut d, i, w.shells, root, sh.state) { open_project(mut d, mut works, sh, i, root) }
+        }
+        d.apps[i].settle()
+    } }
+    // A text that was saved, or thrown away, must not come back.
+    if d.apps[i].holds && d.apps[i].unsaved() == 0 { let _ = keep_session(mut d.apps[i], w.shells, sh.state) }
+    if d.apps[i].files.view_of().any({ t => t.w == 0.0 }) {
+        let widths: Vec<f32> = []
+        for t in d.apps[i].files {
+            let wide: f32 = 0.0
+            let _ = r.with_window(win) { mut sh =>
+                wide = bolt.app.TAB_EXTRA + sh.measure_text(t.label, bolt.view.LABEL, ui.FACE_REGULAR, "")
+                if !t.hint.is_empty() { wide += 5.0 + sh.measure_text(t.hint, bolt.view.SMALL, ui.FACE_REGULAR, "") }
+            }
+            widths.push(wide)
+        }
+        for k in 0..widths.len() { d.apps[i].files[k].w = widths[k] }
+        r.invalidate(win)
+    }
+    for k in 0..d.apps[i].files.len() {
+        let .Some(p) = d.apps[i].files[k].picture else { continue }
+        if p.pixels.is_empty() { continue }
+        let old = p.image
+        let new: Option<ui.ImageId> = .None
+        let _ = r.with_window(win) { mut sh =>
+            new = .Some(if old is .Some(id) { sh.replace_image(id, p.pixels, p.w, p.h) } else { sh.upload_image(p.pixels, p.w, p.h) })
+        }
+        d.apps[i].files[k].picture = .Some(bolt.app.Picture { w: p.w, h: p.h, image: new, next_at: p.next_at, colors: p.colors.clone() })
+    }
+    for id in std.mem.take(mut d.apps[i].unused) { let _ = r.with_window(win) { mut sh => sh.release_image(id) } }
+    if d.apps[i].wants_images() {
+        let _ = r.with_window(win) { mut sh => d.apps[i].hang(mut sh) }
+        r.invalidate(win)
+        r.wake_now()
+    }
+    if d.apps[i].hover.open && !d.apps[i].hover.laid {
+        let asked = d.apps[i].read_hover()
+        let widths: Vec<f32> = []
+        let _ = r.with_window(win) { mut sh => for w in asked { widths.push(sh.measure_text(w.0, w.1, w.2, "")) } }
+        if widths.len() == asked.len() { d.apps[i].lay_hover(widths) }
+        r.invalidate(win)
+    }
+    if d.apps[i].byline_waits() {
+        let asked = d.apps[i].read_byline()
+        let widths: Vec<f32> = []
+        let _ = r.with_window(win) { mut sh => for w in asked { widths.push(sh.measure_text(w.0, w.1, w.2, "")) } }
+        if widths.len() == asked.len() { d.apps[i].lay_byline(widths) }
+        r.invalidate(win)
+    }
+    if d.apps[i].about_waits() {
+        let asked = d.apps[i].read_about()
+        let widths: Vec<f32> = []
+        let _ = r.with_window(win) { mut sh => for w in asked { widths.push(sh.measure_text(w.0, w.1, w.2, "")) } }
+        if widths.len() == asked.len() { d.apps[i].lay_about(widths) }
+        r.invalidate(win)
+    }
+    for p in 0..d.apps[i].panes.len() {
+        if !d.apps[i].page_waits(p) { continue }
+        let asked = d.apps[i].read_page(p)
+        let widths: Vec<f32> = []
+        let _ = r.with_window(win) { mut sh => for w in asked { widths.push(sh.measure_text(w.0, w.1, w.2, "")) } }
+        d.apps[i].lay_page(p, asked, widths)
+        r.invalidate(win)
+    }
+    for k in 0..d.apps[i].pages.shots.len() {
+        let p = d.apps[i].pages.shots[k].1
+        if p.pixels.is_empty() { continue }
+        let old = p.image
+        let id: Option<ui.ImageId> = .None
+        let _ = r.with_window(win) { mut sh => id = .Some(if old is .Some(id) { sh.replace_image(id, p.pixels, p.w, p.h) } else { sh.upload_image(p.pixels, p.w, p.h) }) }
+        d.apps[i].pages.shots[k].1 = bolt.app.Picture { w: p.w, h: p.h, image: id, next_at: p.next_at, scale: p.scale }
+        r.invalidate(win)
+    }
+    let foot = d.apps[i].footing()
+    if foot != d.apps[i].source.foot {
+        let widths: Vec<f32> = []
+        let _ = r.with_window(win) { mut sh => for f in foot { widths.push(if f.1.is_empty() { 0.0 } else { 4.0 + sh.measure_text(f.1, bolt.view.SMALL, ui.FACE_REGULAR, "") }) } }
+        if widths.len() == foot.len() { d.apps[i].source.foot = move foot; d.apps[i].source.foot_w = move widths; r.invalidate(win) }
+    }
+    if d.apps[i].hint_waits() {
+        let asked = d.apps[i].read_hint()
+        let widths: Vec<f32> = []
+        let _ = r.with_window(win) { mut sh => for s in asked { widths.push(sh.measure_text(s.0, s.1, s.2, "")) } }
+        if widths.len() == asked.len() { d.apps[i].lay_hint(widths) }
+        r.invalidate(win)
+    }
+    d.apps[i].fit_tabs()
+    for dir in std.mem.take(mut d.apps[i].tree.asks) { w.scout.ask(.Dir(dir.clone())) }
+    w.watcher.want(d.apps[i].followed())
+    for ask in move std.mem.take(mut d.apps[i].asks) { w.scout.ask(move ask) }
+    for ask in move std.mem.take(mut d.apps[i].reads) { w.reader.ask(move ask) }
+    for ask in move std.mem.take(mut d.apps[i].acts) { w.doer.ask(move ask) }
+    for ask in move std.mem.take(mut d.apps[i].studies) { w.scholar.ask(move ask) }
+    for job in move std.mem.take(mut d.apps[i].hunt.asks) { w.searcher.ask(move job) }
+    for ask in move std.mem.take(mut d.apps[i].labels.asks) { w.clerk.ask(move ask) }
+    while d.apps[i].next_fetch() is .Some(url) { w.web.ask(w.mail, bolt.servers.environment(), url) }
+    if std.mem.replace(mut d.apps[i].typing, false) { bolt.desk.Menus.hide_pointer() }
+    let cursor = d.apps[i].cursor()
+    if cursor != d.apps[i].shown_cursor {
+        d.apps[i].shown_cursor = cursor
+        let _ = r.with_window(win) { mut sh => { let _ = sh.set_cursor(cursor) } }
+    }
+    let news: Vec<bolt.mail.News> = []
+    w.mail.take(mut news)
+    if !news.is_empty() {
+        for n in move news { bolt.servers.hear(mut d.apps[i], mut w.links, move n) }
+        d.apps[i].settle()
+        r.invalidate(win)
+        r.wake_now()
+    }
+    bolt.servers.attach(mut d.apps[i], mut w.links, w.mail, "${sh.home}/servers")
+    bolt.servers.flush(mut d.apps[i], w.links)
+    if !d.apps[i].effects.is_empty() { r.wake_now() }
+}

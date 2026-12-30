@@ -1,0 +1,202 @@
+/// The lists of the finder: their buttons, with the mouse and with the keys; and the commit over the author of a line.
+namespace bolt.picker_tests
+
+fn hit(mut a: bolt.app.App, d: bolt.app.Deed) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.ProcSys, bolt.syntax.Sitter } {
+    for p in a.presses() { if p.deed == d { bolt.source_tests.click(mut a, p.at); return } }
+    assert false
+}
+
+/// The pointer on line `i`.
+fn over(mut a: bolt.app.App, i: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.ProcSys, bolt.syntax.Sitter } {
+    let r = a.finder_list()
+    bolt.source_tests.send(mut a, .Move, r.x + 40.0, r.y + a.finder.starts[i] - a.finder.top + 10.0, ui.Mods {})
+}
+
+fn lines(a: bolt.app.App) -> str { std.text.join(["${if l.head.is_empty() { "" } else { "[${l.head}] " }}${l.label}${if l.tag.is_empty() { "" } else { " ${l.tag}" }}" for l in a.finder.lines], ", ") }
+
+fn deeds(a: bolt.app.App) -> str { std.text.join([p.text.clone() for p in a.presses() if !p.keys.is_empty()], " ") }
+
+test "the list of the branches, from the status bar: groups, filter, a new one, deleting" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, bolt.syntax.Sitter } {
+        let seen = bolt.repo.with_repo() { top =>
+            let dir = bolt.repo.begin(top)?
+            let _ = bolt.repo.git_in(dir, ["push", "-q", "-u", "origin", "main"])?
+            let _ = bolt.repo.git_in(dir, ["push", "-q", "origin", "main:theirs"])?
+            let _ = bolt.repo.git_in(dir, ["remote", "set-head", "origin", "main"])?
+            let _ = bolt.repo.git_in(dir, ["checkout", "-q", "-b", "mine"])?
+            bolt.repo.put("$dir/a.ts", "mine\n")?
+            let _ = bolt.repo.git_in(dir, ["commit", "-q", "-am", "my own"])?
+            let _ = bolt.repo.git_in(dir, ["checkout", "-q", "main"])?
+            let a = bolt.source_tests.app(dir)
+            bolt.source_tests.listen(mut a)
+            a.source.foot = a.footing()
+            a.source.foot_w = [30.0 for _ in a.source.foot]
+            let out: Vec<str> = []
+            bolt.source_tests.click(mut a, a.foot_rects()[1])
+            let r = a.finder_frame()
+            // It stands on the status bar.
+            out.push("${r.x == a.foot_rects()[1].x} ${r.y + r.h < a.h - bolt.app.STATUS_H} ${lines(a)} | ${deeds(a)} | ${a.finder.lines[0].lit}")
+            hit(mut a, .Only)
+            out.push(lines(a))
+            bolt.app.update(mut a, .Press(.Only))
+            bolt.app.update(mut a, .Press(.Only))
+            // What isn't merged is asked about, with the list below; the list then has one less.
+            over(mut a, 1)
+            hit(mut a, .Erase(1))
+            out.push("${a.finder.open} ${if a.source.doubt is .Some(d) { d.text.clone() } else { "" }}")
+            bolt.app.update(mut a, .Pressed(.Enter))
+            out.push("${a.ask.is_some()}")
+            bolt.app.update(mut a, .Answer(.Yes))
+            bolt.source_tests.listen(mut a)
+            out.push("${a.finder.open} ${lines(a)}")
+            over(mut a, 1)
+            hit(mut a, .Erase(1))
+            out.push(if a.source.doubt is .Some(d) { d.text.clone() } else { "" })
+            bolt.app.update(mut a, .Pressed(.Escape))
+            out.push("${a.ask.is_some()} ${a.finder.open}")
+            a.finder.field.set("new one")
+            a.refresh_finder()
+            out.push("${lines(a)} | ${a.finder.lines[0].sub} | ${deeds(a)}")
+            bolt.app.update(mut a, .Pressed(.Enter))
+            bolt.source_tests.listen(mut a)
+            out.push("${a.finder.open} ${a.source.state.branch} '${a.source.state.upstream}'")
+            bolt.source_tests.done(mut a)
+            out
+        }?
+        assert seen == [
+            "true true [Local Branches] main, mine, [Remote Branches] origin/theirs | Switch | true",
+            "[Local Branches] main, mine",
+            "true The branch \"mine\" is not fully merged. Delete anyway?",
+            "true",
+            "true [Local Branches] main, [Remote Branches] origin/theirs",
+            "Are you sure you want to delete the remote branch \"origin/theirs\"? It is deleted for everybody.",
+            "false true",
+            "Create Branch: \"new-one\"… | Based off main | Create Create New From: origin/main",
+            "false new-one ''",
+        ]
+    }
+}
+
+test "the stashes stand beside the branches, with what can be done to each" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, bolt.syntax.Sitter } {
+        let seen = bolt.repo.with_repo() { top =>
+            let dir = bolt.repo.begin(top)?
+            let a = bolt.source_tests.app(dir)
+            bolt.source_tests.listen(mut a)
+            let out: Vec<str> = []
+            for t in ["one\n", "two\n"] { bolt.repo.put("$dir/a.ts", t)?; let _ = bolt.repo.git_in(dir, ["stash", "push", "-q", "-m", t.trim()])? }
+            a.run(.GitCheckout)
+            bolt.source_tests.listen(mut a)
+            hit(mut a, .Shelves)
+            out.push("${lines(a)} | ${deeds(a)}")
+            over(mut a, 0)
+            hit(mut a, .Erase(0))
+            bolt.app.update(mut a, .Answer(.Yes))
+            bolt.source_tests.listen(mut a)
+            out.push(lines(a))
+            bolt.app.update(mut a, .Press(.View(0)))
+            bolt.source_tests.listen(mut a)
+            out.push(lines(a))
+            a.run(.GitCheckout)
+            bolt.app.update(mut a, .Press(.Shelves))
+            bolt.source_tests.listen(mut a)
+            bolt.app.update(mut a, .Press(.Pop(0)))
+            bolt.source_tests.listen(mut a)
+            out.push("${a.finder.open} ${std.sys.Fs.read_text("$dir/a.ts")?.trim()} ${bolt.repo.stashes(dir).len()}")
+            bolt.source_tests.done(mut a)
+            out
+        }?
+        assert seen == ["#0: two, #1: one | Apply Pop View Drop", "#0: one", "a.ts", "false one 0"]
+    }
+}
+
+test "the commit of a line shows over its author, and leads on" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, bolt.syntax.Sitter } {
+        let seen = bolt.repo.with_repo() { top =>
+            let dir = bolt.repo.begin(top)?
+            let _ = bolt.repo.git_in(dir, ["remote", "set-url", "origin", "git@github.com:o/r.git"])?
+            bolt.repo.put("$dir/b.ts", "x\n")?
+            let _ = bolt.repo.git_in(dir, ["add", "."])?
+            let _ = bolt.repo.git_in(dir, ["commit", "-q", "-m", "add b (#7)", "-m", "because"])?
+            let a = bolt.source_tests.app(dir)
+            bolt.source_tests.listen(mut a)
+            a.effects.push(.Open { path: "$dir/b.ts", keep: true, line: 1, col: 1 })
+            bolt.source_tests.listen(mut a)
+            let out: Vec<str> = []
+            let oid = bolt.repo.git_in(dir, ["rev-parse", "HEAD"])?.trim()
+            let .Some((at, _)) = a.blamed(a.frame()) else { return ["no blame"] }
+            bolt.source_tests.send(mut a, .Move, at.x + 5.0, at.y + 5.0, ui.Mods {})
+            a.tick_byline()
+            out.push("${a.byline.open} ${a.next_byline().is_some()} ${a.cursor() is .Pointer}")
+            // A click doesn't wait.
+            bolt.source_tests.send(mut a, .Down { button: .Left, clicks: 1 }, at.x + 5.0, at.y + 5.0, ui.Mods {})
+            a.tick_byline()
+            bolt.source_tests.listen(mut a)
+            let widths: Vec<f32> = [w.0.len().to_f32() * 7.0 for w in a.read_byline()]
+            a.lay_byline(widths)
+            out.push(if a.byline_of() is .Some(t) { "${t.message.replace("\n", "/")} ${a.byline.lines.len()}" } else { "" })
+            out.push(std.text.join([b.2.clone() for b in a.byline_buttons()], "|").replace(oid[0..7], "SHA"))
+            for k in [3u64, 0, 1] {
+                let r = a.byline_buttons()[k].1
+                bolt.app.update(mut a, .Input(ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: r.x + 3.0, y: r.y + 3.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 1200.0, h: 800.0 }, mods: ui.Mods {}, time_ns: 0 }))
+                for e in std.mem.take(mut a.effects) { match e { .Browse(url) => out.push(url.replace(oid, "OID")), .Copy(s) => out.push("${s == oid}"), _ => () } }
+            }
+            out.push("${a.permalink() ?? ""}".replace(oid, "OID"))
+            let files = a.byline_buttons()[2].1
+            bolt.source_tests.click(mut a, files)
+            out.push("${a.byline.open} ${lines(a)}")
+            bolt.source_tests.done(mut a)
+            out
+        }?
+        assert seen == ["false true true", "add b (#7)//because 2", "||SHA|#7", "https://github.com/o/r/pull/7", "https://github.com/o/r/commit/OID", "true", "https://github.com/o/r/blob/OID/b.ts#L1", "false b.ts"]
+    }
+}
+
+test "the pull request in the first line of a message" {
+    for (said, base, url) in [("fix (#12)", "https://github.com/o/r", "https://github.com/o/r/pull/12"), ("fix (#1) and (#2)\n\nsee (#3)", "https://github.com/o/r", "https://github.com/o/r/pull/2"), ("fix (!4)", "https://gitlab.com/o/r", "https://gitlab.com/o/r/-/merge_requests/4"), ("fix (#a)", "https://github.com/o/r", ""), ("fix\n(#5)", "https://github.com/o/r", "")] {
+        assert (if bolt.app.pull_of(said, base) is .Some((_, u)) { u } else { "" }) == url
+    }
+}
+
+test "the column of the authors: beside each line, its commit on the pointer, its files on a click" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, bolt.syntax.Sitter } {
+        let seen = bolt.repo.with_repo() { top =>
+            let dir = bolt.repo.begin(top)?
+            bolt.repo.put("$dir/b.ts", "x\ny\n")?
+            let _ = bolt.repo.git_in(dir, ["add", "."])?
+            let _ = bolt.repo.git_in(dir, ["commit", "-q", "-m", "add b"])?
+            let a = bolt.source_tests.app(dir)
+            a.settings.blame = false
+            bolt.source_tests.listen(mut a)
+            a.effects.push(.Open { path: "$dir/b.ts", keep: true, line: 1, col: 1 })
+            bolt.source_tests.listen(mut a)
+            let out: Vec<str> = []
+            let oid = bolt.repo.git_in(dir, ["rev-parse", "HEAD"])?.trim()
+            let narrow = a.frame().gutter
+            a.run(.BlameColumn)
+            bolt.source_tests.listen(mut a)
+            let said = a.blame_entry(a.here(), 1) ?? return ["no blame"]
+            out.push("${said.0 == oid[0..7]} ${!said.1.is_empty()} ${a.frame().gutter == narrow + a.blame_w(0)} ${a.blamed(a.frame()).is_none()} ${a.is_on(.BlameColumn) ?? false}")
+            let r = a.blame_cell(a.frame(), 1)
+            bolt.source_tests.send(mut a, .Move, r.x + 5.0, r.y + 5.0, ui.Mods {})
+            out.push("${a.next_byline().is_some()} ${a.cursor() is .Pointer}")
+            a.byline.due = 1
+            a.tick_byline()
+            bolt.source_tests.listen(mut a)
+            let widths: Vec<f32> = [w.0.len().to_f32() * 7.0 for w in a.read_byline()]
+            a.lay_byline(widths)
+            out.push("${a.byline_of().is_some()} ${if a.byline_box() is .Some(b) { std.f32.abs(b.y - r.y - r.h) <= 1.0 || std.f32.abs(b.y + b.h - r.y) <= 1.0 } else { false }}")
+            // What is not in a commit yet has nothing.
+            a.files[a.here()].doc.insert("new\n", 0)
+            a.settle()
+            out.push("${a.blame_entry(a.here(), 0).is_none()} ${a.blame_entry(a.here(), 1).is_some()}")
+            let r = a.blame_cell(a.frame(), 1)
+            bolt.source_tests.send(mut a, .Down { button: .Left, clicks: 1 }, r.x + 5.0, r.y + 5.0, ui.Mods {})
+            bolt.source_tests.listen(mut a)
+            out.push(lines(a))
+            bolt.source_tests.done(mut a)
+            out
+        }?
+        assert seen == ["true true true true true", "true true", "true true", "true true", "b.ts"]
+    }
+}

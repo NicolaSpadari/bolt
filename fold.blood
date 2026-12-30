@@ -1,0 +1,180 @@
+/// Lines hidden under another. What can fold is told by the indentation, with VS Code's rule.
+namespace bolt.fold
+
+/// The lines `from + 1` to `to` hide under `from`.
+@derive(Copy, Eq)
+pub struct Region { pub from: u64, pub to: u64 }
+
+/// `heads` are the ends of the folded lines, as places in the text: they follow the edits. `hidden` are first and last lines, in order; `away` the ones
+/// among them that no fold hides.
+/// `gaps` are rows that are not lines of the text, each before a line, in order. `wraps` are the lines on more rows, `olds` those of the old text.
+pub struct Folds { heads: Vec<u64> = [], pub hidden: Vec<(u64, u64)> = [], pub away: Vec<(u64, u64)> = [], pub gaps: Vec<Gap> = [], pub wraps: bolt.wrap.Wraps = bolt.wrap.Wraps {}, pub olds: bolt.wrap.Wraps = bolt.wrap.Wraps {} }
+
+/// `n` rows before `line`: lines of the old text from `old`, or the buttons of a conflict.
+@derive(Copy, Eq)
+pub struct Gap { pub line: u64, pub n: u64, pub old: Option<u64> = .None }
+
+/// From the first line to the last, outer before inner.
+pub fn regions(t: bolt.text.Text, tab: u64) -> Vec<Region> {
+    let out: Vec<Region> = []
+    // Indentation and the line where the block that has it begins, going up from the end.
+    let open: Vec<(i64, u64)> = [(-1, t.lines())]
+    let line = t.lines()
+    while line > 0 {
+        line -= 1
+        let indent = depth(t, line, tab) ?? continue
+        let last = open[open.len() - 1]
+        if last.0 > indent {
+            while open[open.len() - 1].0 > indent { let _ = open.try_pop() }
+            last = open[open.len() - 1]
+            if last.1 - 1 > line { out.push(Region { from: line, to: last.1 - 1 }) }
+        }
+        if last.0 == indent { let k = open.len() - 1; open[k].1 = line } else { open.push((indent, line)) }
+    }
+    out.reverse()
+    out
+}
+
+/// Nothing for a line without text.
+fn depth(t: bolt.text.Text, line: u64, tab: u64) -> Option<i64> {
+    let at = t.line_start(line)
+    let end = t.line_end(line)
+    let n: u64 = 0
+    while at < end {
+        let b = t.bytes[at]
+        if b == ' ' { n += 1 } else if b == '\t' { n += tab - n % tab } else if b == '\r' { return .None } else { return .Some(n.to_i64()) }
+        at += 1
+    }
+    .None
+}
+
+/// The smallest region around `line`, its first line included, that `fits`.
+pub fn around(all: [Region], line: u64, fits: Region -> bool) -> Option<Region> {
+    let found: Option<Region> = .None
+    for r in all {
+        if r.from > line { break }
+        if r.to >= line && fits(r) { found = .Some(r) }
+    }
+    found
+}
+
+/// The indentation that holds `line`: its column, and the lines that have it. A line that begins a block counts as part of it.
+pub fn holding(all: [Region], t: bolt.text.Text, tab: u64, line: u64) -> Option<(u64, Region)> {
+    let r = around(all, line, { _ => true })?
+    .Some(((depth(t, r.from, tab) ?? 0).to_u64(), Region { from: r.from + 1, to: r.to }))
+}
+
+pub fn starting(all: [Region], line: u64) -> Option<Region> {
+    let i = std.slice.partition_point(all) { r => r.from < line }
+    if i < all.len() && all[i].from == line { .Some(all[i]) } else { .None }
+}
+
+pub fn Folds.has(f: Folds, t: bolt.text.Text, line: u64) -> bool { f.heads.contains(t.line_end(line)) || f.heads.view_of().any({ h => t.line_of(h) == line }) }
+
+pub fn Folds.set(mut f: Folds, t: bolt.text.Text, line: u64, on: bool) {
+    f.heads.retain { h => t.line_of(h) != line }
+    if on { f.heads.push(t.line_end(line)) }
+}
+
+pub fn Folds.clear(mut f: Folds) { f.heads.clear() }
+
+pub fn Folds.lines(f: Folds, t: bolt.text.Text) -> Vec<u64> { [t.line_of(h) for h in f.heads] }
+
+fn Folds.follow(mut f: Folds, from: u64, to: u64, end: u64) { f.heads = [bolt.doc.moved(h, from, to, end) for h in f.heads] }
+
+/// Finds again what is hidden. A line that can't fold any more shows what it hid.
+pub fn Folds.lay(mut f: Folds, t: bolt.text.Text, all: [Region]) {
+    if f.heads.is_empty() && f.away.is_empty() { if !f.hidden.is_empty() { f.hidden.clear(); f.wraps.count([]) }; return }
+    let lines = f.lines(t)
+    lines.sort()
+    f.heads.clear()
+    f.hidden.clear()
+    let done: u64 = 0
+    for line in lines {
+        let r = starting(all, line) ?? continue
+        if f.heads.contains(t.line_end(line)) { continue }
+        f.heads.push(t.line_end(line))
+        if r.to < done { continue }
+        f.hidden.push((r.from + 1, r.to))
+        done = r.to + 1
+    }
+    if !f.away.is_empty() {
+        let all = std.mem.take(mut f.hidden)
+        all.append_move(f.away.clone())
+        all.sort_by { x, y => x.0.cmp(y.0) }
+        for h in all {
+            let k = f.hidden.len()
+            if k > 0 { if h.0 <= f.hidden[k - 1].1 + 1 { f.hidden[k - 1].1 = std.num.max(f.hidden[k - 1].1, h.1); continue } }
+            f.hidden.push(h)
+        }
+    }
+    f.wraps.count(f.hidden)
+}
+
+/// The first row of a line on screen, the gaps before it counted.
+pub fn Folds.row(f: Folds, line: u64) -> u64 {
+    let row = row_of(f.hidden, line) + f.wraps.before(line)
+    for g in f.gaps { if g.line > line { break }; if !covers(f.hidden, g.line) { row += g.n } }
+    row
+}
+
+/// The line at a row; for a row of a gap, the line after it.
+pub fn Folds.line(f: Folds, row: u64) -> u64 {
+    if !f.wraps.all.is_empty() { return f.spot(row).0 }
+    let more: u64 = 0
+    for g in f.gaps {
+        if covers(f.hidden, g.line) { continue }
+        let at = row_of(f.hidden, g.line) + more
+        if row < at { break }
+        if row < at + g.n { return g.line }
+        more += g.n
+    }
+    line_at(f.hidden, row - more)
+}
+
+/// The line at a row, and which of its rows it is.
+pub fn Folds.spot(f: Folds, row: u64) -> (u64, u64) {
+    if f.wraps.all.is_empty() { return (f.line(row), 0) }
+    // The last line that starts at the row or before.
+    let line: u64 = 0
+    let end = f.wraps.lines
+    while line < end { let mid = (line + end) / 2; if f.row(mid) <= row { line = mid + 1 } else { end = mid } }
+    if line == 0 { return (0, 0) }
+    line -= 1
+    for h in f.hidden { if line >= h.0 && line <= h.1 { line = h.0 - 1; break } }
+    let more = row - f.row(line)
+    if more <= f.wraps.more(line) { return (line, more) }
+    // In the gap before the next line that shows.
+    line += 1
+    for h in f.hidden { if line >= h.0 && line <= h.1 { line = h.1 + 1 } }
+    (line, 0)
+}
+
+/// How many rows a text of `lines` lines takes.
+pub fn Folds.rows(f: Folds, lines: u64) -> u64 {
+    let n = row_of(f.hidden, lines - 1) + 1 + f.wraps.before(lines)
+    for g in f.gaps { if !covers(f.hidden, g.line) { n += g.n } }
+    n
+}
+
+pub fn covers(hidden: Vec<(u64, u64)>, line: u64) -> bool { hidden.view_of().any({ h => line >= h.0 && line <= h.1 }) }
+
+/// How many lines show above `line`; a hidden one counts as the one it hides under.
+pub fn row_of(hidden: Vec<(u64, u64)>, line: u64) -> u64 {
+    let gone: u64 = 0
+    for h in hidden {
+        if h.0 > line { break }
+        gone += std.num.min(line, h.1) - h.0 + 1
+    }
+    line - gone
+}
+
+/// The line that shows as number `row`.
+pub fn line_at(hidden: Vec<(u64, u64)>, row: u64) -> u64 {
+    let line = row
+    for h in hidden {
+        if h.0 > line { break }
+        line += h.1 - h.0 + 1
+    }
+    line
+}

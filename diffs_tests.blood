@@ -1,0 +1,210 @@
+/// The bar over the tabs with changes, and the keys that go from one change to the next: against real repositories.
+namespace bolt.diffs_tests
+
+fn key(mut a: bolt.app.App, k: ui.KeyIn, mods: ui.Mods) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.ProcSys, bolt.syntax.Sitter } { bolt.source_tests.send(mut a, .Key { key: k, repeat: false }, 0.0, 0.0, mods) }
+
+fn line(a: bolt.app.App) -> u64 { let d = a.files[a.here()].doc; d.text.line_of(d.main().head) }
+
+/// The buttons, with a `-` before the ones that do nothing now.
+fn bar(a: bolt.app.App) -> str {
+    let b = a.diff_bar(a.pane, a.frame()) ?? return "none"
+    let (plus, minus, _) = b.stat ?? ("", "", 0.0)
+    "$plus$minus ${std.text.join(["${if k.off { "-" } else { "" }}${if k.text.is_empty() { bolt.app.words(k.cmd).0 } else { k.text.clone() }}" for k in b.knobs], ",")}"
+}
+
+fn press(mut a: bolt.app.App, c: bolt.app.Cmd) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.ProcSys, bolt.syntax.Sitter } {
+    for k in a.knobs() { if k.cmd == c { bolt.source_tests.click(mut a, k.at); return } }
+}
+
+fn see(mut a: bolt.app.App, path: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.ProcSys, bolt.syntax.Sitter } {
+    a.effects.push(.Open { path: path.clone(), keep: true, line: 0, col: 0 })
+    bolt.source_tests.listen(mut a)
+    a.seat = .Text
+}
+
+const LONG: str = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n"
+
+/// Two changes far from each other, against the index and the last commit.
+fn long(top: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let dir = bolt.repo.begin(top)?
+    bolt.repo.put("$dir/n.txt", LONG)?
+    let _ = bolt.repo.git_in(dir, ["add", "n.txt"])?
+    let _ = bolt.repo.git_in(dir, ["commit", "-q", "-m", "n"])?
+    bolt.repo.put("$dir/n.txt", LONG.replace("\n4\n", "\nfour\n").replace("\n15\n", "\nfifteen\nmore\n"))?
+    dir
+}
+
+/// What is staged, line by line.
+fn index(dir: str) -> str needs { std.sys.Env, std.sys.Process } {
+    let all = (try { bolt.repo.git_in(dir, ["diff", "--cached", "-U0"])? } catch { _ => "" }).lines()
+    std.text.join([l.clone() for l in all if (l.starts_with("+") || l.starts_with("-")) && !l.starts_with("+++") && !l.starts_with("---")], " ")
+}
+
+test "the bar over a tab with changes stages, goes on and changes what it compares with" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, bolt.syntax.Sitter } {
+        let seen = bolt.repo.with_repo() { top =>
+            let dir = long(top)?
+            let a = bolt.source_tests.app(dir)
+            bolt.source_tests.listen(mut a)
+            see(mut a, "diff:$dir/n.txt")
+            let out: Vec<str> = [bar(a)]
+            press(mut a, .GitStageNext)
+            out.push("${index(dir)}| line ${line(a)} ${bar(a)}")
+            // The tab gives its place to the other side.
+            press(mut a, .DiffBases)
+            let menu = a.context ?? return out
+            out.push(std.text.join(["${l.label} ${l.on ?? false} ${l.off}" for l in a.menu_lines(menu)], ", "))
+            a.context = .None
+            a.run(.DiffBase(2))
+            bolt.source_tests.listen(mut a)
+            out.push("${a.panes[0].tabs.len()} ${a.files[a.here()].name} ${bar(a)}")
+            a.run(.DiffBase(0))
+            bolt.source_tests.listen(mut a)
+            out.push("${a.files[a.here()].name} ${bar(a)}")
+            press(mut a, .GitStageFile)
+            out.push("${index(dir)}| ${bar(a)}")
+            press(mut a, .GitUnstageFile)
+            out.push("${index(dir)}| ${a.source.state.rows.len()}")
+            bolt.source_tests.done(mut a)
+            out
+        }?
+        assert seen == [
+            "+3−2 Show Changes Only,Unstaged,Go to Previous Change,Go to Next Change,Stage,-Unstage,Restore,Stage All,Commit",
+            "-4 +four| line 14 +2−1 Show Changes Only,Unstaged,Go to Previous Change,Go to Next Change,Stage,-Unstage,Restore,Stage All,Commit",
+            "Uncommitted false false, Unstaged true false, Staged false false",
+            "1 n.txt (Index) +1−1 Show Changes Only,Staged,Go to Previous Change,Go to Next Change,-Stage,Unstage,-Restore,Unstage All,Commit",
+            "n.txt (Uncommitted) +3−2 Show Changes Only,Uncommitted,Go to Previous Change,Go to Next Change,-Stage,-Unstage,-Restore,Stage All,Commit",
+            "-4 +four -15 +fifteen +more| +3−2 Show Changes Only,Uncommitted,Go to Previous Change,Go to Next Change,-Stage,-Unstage,-Restore,Unstage All,Commit",
+            "| 1",
+        ]
+    }
+}
+
+test "only the changes, with two lines around" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, bolt.syntax.Sitter } {
+        let seen = bolt.repo.with_repo() { top =>
+            let dir = long(top)?
+            let a = bolt.source_tests.app(dir)
+            bolt.source_tests.listen(mut a)
+            see(mut a, "diff:$dir/n.txt")
+            let shown: Vec<str> = []
+            for _ in 0..2 {
+                press(mut a, .DiffBrief)
+                let f = a.panes[0].tabs[0].folds
+                shown.push(std.text.join(["${h.0}-${h.1}" for h in f.hidden], " "))
+            }
+            // Down from the last line of the first change's surroundings is the first of the next.
+            press(mut a, .DiffBrief)
+            for _ in 0..3 { key(mut a, .Down, ui.Mods {}) }
+            shown.push("${line(a)}")
+            // A line that is gone to shows, with what is near it.
+            a.jump(10, 1)
+            a.settle()
+            shown.push(std.text.join(["${h.0}-${h.1}" for h in a.panes[0].tabs[0].folds.hidden], " "))
+            bolt.source_tests.done(mut a)
+            shown
+        }?
+        assert seen == [
+            "6-11 18-21",
+            "",
+            "12",
+            "6-6 18-21",
+        ]
+    }
+}
+
+test "the keys of the changes in a text" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, bolt.syntax.Sitter } {
+        let seen = bolt.repo.with_repo() { top =>
+            let dir = long(top)?
+            let a = bolt.source_tests.app(dir)
+            bolt.source_tests.listen(mut a)
+            see(mut a, "$dir/n.txt")
+            let cmd = ui.Mods { cmd: true }
+            let both = ui.Mods { cmd: true, opt: true }
+            let shift = ui.Mods { cmd: true, shift: true }
+            key(mut a, .F { n: 8 }, cmd)
+            let out: Vec<str> = ["${bar(a)} ${line(a)}"]
+            key(mut a, .Char { ch: '\'' }, cmd)
+            out.push("${a.panes[0].tabs[0].opened.len()}")
+            key(mut a, .Char { ch: '\'' }, cmd)
+            out.push("${a.panes[0].tabs[0].opened.len()}")
+            // The quotes of an Italian keyboard.
+            key(mut a, .Char { ch: '2' }, shift)
+            out.push("${a.panes[0].tabs[0].opened.len()}")
+            key(mut a, .Char { ch: 'y' }, cmd)
+            out.push("${index(dir)}| ${line(a)}")
+            key(mut a, .F { n: 8 }, shift)
+            a.jump(4, 1)
+            key(mut a, .Char { ch: 'y' }, both)
+            out.push("${index(dir)}|")
+            key(mut a, .Char { ch: 'y' }, both)
+            out.push("${index(dir)}|")
+            key(mut a, .Char { ch: 'y' }, shift)
+            out.push("${index(dir)}| ${line(a)}")
+            key(mut a, .Char { ch: 'z' }, both)
+            out.push("${a.files[a.here()].match_.hunks.len()}")
+            // What git does meanwhile is waited for.
+            a.source.busy = "Pulling…"
+            a.jump(4, 1)
+            key(mut a, .Char { ch: 'y' }, cmd)
+            out.push("${index(dir)}|")
+            bolt.source_tests.done(mut a)
+            out
+        }?
+        assert seen == [
+            "none 3",
+            "1",
+            "0",
+            "2",
+            "-4 +four| 14",
+            "|",
+            "-4 +four|",
+            "| 14",
+            "1",
+            "|",
+        ]
+    }
+}
+
+test "find with the selection, the panel and the whole window by key; the bar of git goes away a little after" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, bolt.syntax.Sitter } {
+        let seen = bolt.repo.with_repo() { top =>
+            let dir = long(top)?
+            let a = bolt.source_tests.app(dir)
+            bolt.source_tests.listen(mut a)
+            see(mut a, "$dir/n.txt")
+            let cmd = ui.Mods { cmd: true }
+            a.files[a.here()].doc.carets = [bolt.doc.Caret { anchor: 0, head: 1 }]
+            key(mut a, .Char { ch: 'e' }, cmd)
+            let out: Vec<str> = ["${a.panes[0].find.what.value} ${a.panes[0].find.hits.len()} ${a.focus() is .Main} ${a.seat is .Text}"]
+            key(mut a, .Char { ch: 'g' }, cmd)
+            out.push("${line(a)}")
+            key(mut a, .Escape, ui.Mods { shift: true })
+            out.push("${a.zoomed} ${a.panes[0].find.open}")
+            key(mut a, .Escape, ui.Mods { shift: true })
+            a.run(.Problems)
+            key(mut a, .Char { ch: 'j' }, cmd)
+            out.push("${a.zoomed} ${a.panel.open}")
+            a.run(.GitStageAll)
+            bolt.source_tests.listen(mut a)
+            out.push("${a.source.since.is_some()} ${a.far_away()}")
+            std.sys.Clock.sleep(std.time.millis(310))
+            bolt.app.update(mut a, .Blink)
+            out.push("${a.source.since.is_some()}")
+            a.source.busy = "Fetching…"
+            out.push("${a.far_away()}")
+            bolt.source_tests.done(mut a)
+            out
+        }?
+        assert seen == [
+            "1 11 true true",
+            "9",
+            "true true",
+            "false false",
+            "true false",
+            "false",
+            "true",
+        ]
+    }
+}

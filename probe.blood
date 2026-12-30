@@ -1,0 +1,167 @@
+/// `BOLT_PROBE=picture.png` types 300 characters, prints the time from key to drawn frame, takes a picture and quits.
+/// With `BOLT_PROBE_AT=text` it types a dot after that text instead, waits for completions and takes the picture; `BOLT_PROBE_WAIT` is how long the servers get to start.
+/// With `BOLT_PROBE_ASK=x,y` it types a letter, asks to quit, takes the picture of the question and clicks at that point.
+/// With `BOLT_PROBE_CLICK="STEP STEP"` it does one step every half second, then takes the picture. A step is
+/// `x,y` click, `*x,y` move, `!x,y` right click, `@x,y,x,y` press, drag and hold, `x,y,dy` scroll down, `=a` type a letter,
+/// `#N` a key by its code, `^N` with ⌘, `~N` with ⇧⌘, `%N` with ⌥. Codes: 13 Enter, 27 Escape, 9 Tab, 127 Backspace,
+/// 63232 to 63235 up, down, left, right, and letters by their own (112 is p).
+/// `--headless-daemon` as the last argument draws without a window: nobody is disturbed, and nobody's keys get in.
+/// Nothing is saved, unless the click says so: files are not saved by themselves either.
+namespace bolt.probe
+
+/// The time a thread has worked: a slow turn that worked little was made to wait by the system.
+pub extern service Meter {
+    fn worked_ns() -> u64 = "bolt_worked_ns"
+    /// The process ends here, whatever its threads are doing.
+    fn end() = "bolt_end"
+}
+
+pub struct Probe { pub shot: str, pub at: str = "", pub ask: str = "", pub clicks: str = "", pub wait_s: u64 = 4, turns: u64 = 0, sent: u64 = 0, version: u64 = 0, asked: u64 = 0, frames: Vec<u64> = [] }
+
+const WARM: u64 = 60
+const KEYS: u64 = 300
+
+
+pub fn Probe.step(mut p: Probe, mut a: bolt.app.App, mut r: ui.app.Runner<u64, bolt.app.Msg>, drew: Vec<u64>, updated: Vec<u64>, worked: Vec<u64>) -> bool needs { ui.WindowHost, std.sys.Stdio } {
+    // Without a window, or behind another, it behaves as if it had the keyboard.
+    a.focused = true
+    if !p.clicks.is_empty() { return p.click(a, mut r) }
+    if !p.ask.is_empty() { return p.question(a, mut r) }
+    if !p.at.is_empty() { return p.complete(mut a, mut r) }
+    let now = std.perf.now_ns()
+    p.turns += 1
+    r.wake_now()
+    if p.turns < WARM || a.files.is_empty() { return true }
+    let version = a.files[a.here()].doc.version
+    if p.sent > 0 {
+        if version == p.version { return p.turns < 20_000 }
+        p.frames.push(now - p.sent)
+    }
+    if p.frames.len() == KEYS {
+        report("key to frame", p.frames)
+        report("update", updated)
+        report("draw", drew)
+        for i in 0..updated.len() { if updated[i] > 4_000_000 { std.sys.Stdio.eprintln("slow update $i of ${updated.len()}: ${updated[i] / 1000} us, of work ${worked[i] / 1000} us") } }
+        let _ = r.with_window(a.win) { mut sh => { let _ = sh.screenshot(p.shot) } }
+        return false
+    }
+    p.version = version
+    p.sent = std.perf.now_ns()
+    let _ = r.with_window(a.win) { mut sh => { let _ = sh.post_event(ui.engine.EV_TEXT, 0, 0, 'x') } }
+    true
+}
+
+priv fn Probe.complete(mut p: Probe, mut a: bolt.app.App, mut r: ui.app.Runner<u64, bolt.app.Msg>) -> bool needs { ui.WindowHost, std.sys.Stdio } {
+    let now = std.perf.now_ns()
+    if p.sent == 0 { p.sent = now }
+    r.wake_now()
+    p.turns += 1
+    if p.version == 0 && now - p.sent > p.wait_s * 1_000_000_000 {
+        let text = a.files[a.here()].doc.text.bytes.view_of()
+        a.files[a.here()].doc.carets = [bolt.doc.Caret.at((bolt.doc.find(text, std.bytes.of_str(p.at), 0) ?? 0) + p.at.len())]
+        let _ = r.with_window(a.win) { mut sh => { let _ = sh.post_event(ui.engine.EV_TEXT, 0, 0, '.') } }
+        p.version = 1
+        p.asked = now
+    }
+    if a.menu.open && p.frames.is_empty() {
+        p.frames.push(now - p.asked)
+        std.sys.Stdio.eprintln("completions after ${(now - p.asked) / 1000} us, ${a.menu.items.len()} items")
+    }
+    if now - p.sent < (p.wait_s + 3) * 1_000_000_000 { return true }
+    let _ = r.with_window(a.win) { mut sh => { let _ = sh.screenshot(p.shot) } }
+    false
+}
+
+priv fn Probe.click(mut p: Probe, a: bolt.app.App, mut r: ui.app.Runner<u64, bolt.app.Msg>) -> bool needs { ui.WindowHost } {
+    let now = std.perf.now_ns()
+    r.wake_now()
+    if p.sent == 0 { p.sent = now }
+    if now - p.sent < (p.asked + 1) * 500_000_000 { return true }
+    let steps = p.clicks.split(" ")
+    if p.asked == steps.len() {
+        let _ = r.with_window(a.win) { mut sh => { let _ = sh.screenshot(p.shot) } }
+        return false
+    }
+    let first = steps[p.asked].byte(0)
+    if first == '^' || first == '~' || first == '#' || first == '%' {
+        let code = (std.num.parse_i64(steps[p.asked][1..steps[p.asked].len()]) ?? 0).to_i32()
+        let mods: u32 = if first == '^' { 1 } else if first == '~' { 3 } else if first == '%' { 4 } else { 0 }
+        p.asked += 1
+        let _ = r.with_window(a.win) { mut sh => { let _ = sh.post_event(ui.engine.EV_KEY, mods, code, code) } }
+        return true
+    }
+    if first == '*' {
+        let at: Vec<i32> = [(std.num.parse_i64(s) ?? 0).to_i32() * 16 for s in steps[p.asked][1..steps[p.asked].len()].clone().split(",")]
+        p.asked += 1
+        let _ = r.with_window(a.win) { mut sh => { let _ = sh.post_event(ui.engine.EV_MOVE, 0, at[0], at[1]) } }
+        return true
+    }
+    if first == '@' {
+        let rest = steps[p.asked][1..steps[p.asked].len()].clone()
+        let at: Vec<i32> = [(std.num.parse_i64(s) ?? 0).to_i32() * 16 for s in rest.split(",")]
+        p.asked += 1
+        let _ = r.with_window(a.win) { mut sh =>
+            let _ = sh.post_event(ui.engine.EV_MOVE, 0, at[0], at[1])
+            let _ = sh.post_event(ui.engine.EV_DOWN, 0, at[0], at[1])
+            let _ = sh.post_event(ui.engine.EV_MOVE, 0, at[2], at[3])
+        }
+        return true
+    }
+    if first == '!' {
+        let rest = steps[p.asked][1..steps[p.asked].len()].clone()
+        let at: Vec<i32> = [(std.num.parse_i64(s) ?? 0).to_i32() * 16 for s in rest.split(",")]
+        p.asked += 1
+        let _ = r.with_window(a.win) { mut sh =>
+            let _ = sh.post_event(ui.engine.EV_MOVE, 0, at[0], at[1])
+            let _ = sh.post_event(ui.engine.EV_DOWN, 65_536, at[0], at[1])
+            let _ = sh.post_event(ui.engine.EV_UP, 65_536, at[0], at[1])
+        }
+        return true
+    }
+    if steps[p.asked].starts_with("=") {
+        let letter = steps[p.asked].byte(1).to_i32()
+        p.asked += 1
+        let _ = r.with_window(a.win) { mut sh => { let _ = sh.post_event(ui.engine.EV_TEXT, 0, 0, letter) } }
+        return true
+    }
+    let n: Vec<i32> = [(std.num.parse_i64(s) ?? 0).to_i32() * 16 for s in steps[p.asked].split(",")]
+    p.asked += 1
+    let _ = r.with_window(a.win) { mut sh =>
+        let _ = sh.post_event(ui.engine.EV_MOVE, 0, n[0], n[1])
+        if n.len() == 3 { let _ = sh.post_event(ui.engine.EV_SCROLL, 0, 0, -n[2]) } else {
+            let _ = sh.post_event(ui.engine.EV_DOWN, 0, n[0], n[1])
+            let _ = sh.post_event(ui.engine.EV_UP, 0, n[0], n[1])
+        }
+    }
+    true
+}
+
+priv fn Probe.question(mut p: Probe, a: bolt.app.App, mut r: ui.app.Runner<u64, bolt.app.Msg>) -> bool needs { ui.WindowHost, std.sys.Stdio } {
+    r.wake_now()
+    p.turns += 1
+    let cut = p.ask.find(",") ?? 0
+    let x = (std.num.parse_i64(p.ask[0..cut]) ?? 0).to_i32() * 16
+    let y = (std.num.parse_i64(p.ask[cut + 1..p.ask.len()]) ?? 0).to_i32() * 16
+    let shot = p.shot.clone()
+    let turn = p.turns
+    let _ = r.with_window(a.win) { mut sh => match turn {
+        60 => { let _ = sh.post_event(ui.engine.EV_TEXT, 0, 0, 'x') }
+        90 => { let _ = sh.post_event(ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0) }
+        150 => { let _ = sh.screenshot(shot) }
+        160 => { let _ = sh.post_event(ui.engine.EV_MOVE, 0, x, y) }
+        165 => { let _ = sh.post_event(ui.engine.EV_DOWN, 0, x, y) }
+        170 => { let _ = sh.post_event(ui.engine.EV_UP, 0, x, y) }
+        200 => { let _ = sh.post_event(ui.engine.EV_TEXT, 0, 0, 'y') }
+        _ => ()
+    } }
+    if turn == 150 { std.sys.Stdio.eprintln("asked: ${a.ask.is_some()}") }
+    if turn < 230 { return true }
+    std.sys.Stdio.eprintln("after the click: asking ${a.ask.is_some()}, version ${a.files[a.here()].doc.version}")
+    false
+}
+
+priv fn report(name: str, times: Vec<u64>) needs { std.sys.Stdio } {
+    let t = times.clone()
+    t.sort()
+    std.sys.Stdio.eprintln("$name p50 ${t[t.len() / 2] / 1000} us, p99 ${t[t.len() * 99 / 100] / 1000} us, worst ${t[t.len() - 1] / 1000} us")
+}

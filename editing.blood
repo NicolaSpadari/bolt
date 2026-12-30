@@ -1,0 +1,328 @@
+/// Commands on the text of the active tab, and the find bar.
+namespace bolt.app
+
+/// The box to find and replace, over the text at the top right: VS Code's width, a row, a field, a button, and how far it is from the right.
+const FIND_W: f32 = 419.0
+const FIND_ROW: f32 = 31.0
+const FIND_FIELD: f32 = 26.0
+const FIND_COUNT: f32 = 70.0
+const FIND_OFF: f32 = 28.0
+
+/// The language around the main caret, and which carets stand in a string or a comment.
+fn App.place(a: App) -> bolt.doc.Place {
+    let t = a.files[a.here()]
+    let (lang, from, to) = a.engine.scope(t.tree, t.doc.main().head)
+    let order = t.doc.ordered()
+    let quiet: Vec<bool> = [a.quiet(c.head) for c in order]
+    bolt.doc.Place { lang, from, to, notes: [quiet[i] && a.kind_at(order[i].head - 1) == 2 for i in 0..quiet.len()], quiet }
+}
+
+/// 1 is a string, 2 a comment, by the color on screen.
+fn App.kind_at(a: App, at: u64) -> u8 {
+    let p = a.panes[a.pane].tabs[a.panes[a.pane].active].paint
+    if at < p.from || at - p.from >= p.styles.len() { return 0 }
+    let style = p.styles[at - p.from] % bolt.semantic.FADED
+    if style == 0 { return 0 }
+    let name = a.theme.names[style.to_u64() - 1]
+    if name.starts_with("string") { 1 } else if name.starts_with("comment") { 2 } else { 0 }
+}
+
+fn App.quiet(a: App, at: u64) -> bool {
+    if at == 0 { return false }
+    let d = a.files[a.here()].doc
+    let before = a.kind_at(at - 1)
+    if before == 0 { return false }
+    if at < d.text.len() && d.text.bytes[at] != '\n' { return a.kind_at(at) == before }
+    // A line comment goes on to the end of its line.
+    before == 2 && !(at > 1 && (d.text.bytes[at - 1] == '/' && d.text.bytes[at - 2] == '*' || d.text.bytes[at - 1] == '>' && d.text.bytes[at - 2] == '-'))
+}
+
+/// The commands that change or walk the text: they need the keyboard to be there.
+pub fn Cmd.on_text(c: Cmd) -> bool {
+    match c {
+        .Comment | .MoveUp | .MoveDown | .CopyUp | .CopyDown | .DeleteLine | .LineBelow | .LineAbove | .Indent | .Outdent | .SelectEach | .CaretAbove | .CaretBelow | .Bracket | .Fold | .Unfold | .ToggleFold | .FoldAll | .UnfoldAll | .QuickFix | .FixAll | .Format | .FormatPart | .Definition | .References | .RenameSymbol | .ShowHover | .ShowHint | .SelectAll | .SelectNext | .Grow | .Shrink | .SelectLine | .JoinLines | .CaretUndo | .CaretRedo | .BlockComment | .LineEnds | .Transpose | .TypeDefinition | .Implementation | .DefinitionSide | .Organize | .CutText | .CopyText | .CopyTrim | .PasteText | .GitStageNext | .GitUnstageNext | .GitToggleHunk | .GitOpenHunk | .GitOpenHunks | .GitRevertHunk | .SelectPrevious | .EnclosingBracket | .Center | .PreviousSibling | .NextSibling => true
+        _ => false
+    }
+}
+
+/// Does a command on the text. False when it is none of these.
+fn App.edit(mut a: App, c: Cmd) -> bool needs { bolt.syntax.Sitter } {
+    if a.files.is_empty() || a.files[a.here()].picture.is_some() || a.on_page(a.pane) { return c.on_text() }
+    let t = a.here()
+    match c {
+        .SelectAll => { let _ = a.shortcut('a', ui.Mods { cmd: true }); a.after(); return true }
+        .SelectNext => { let _ = a.shortcut('d', ui.Mods { cmd: true }); a.after(); return true }
+        .Grow => { a.grow(); return true }
+        .Shrink => { a.shrink(); return true }
+        .Center => { a.center(); return true }
+        .PreviousSibling => { a.beside_node(false); return true }
+        .NextSibling => { a.beside_node(true); return true }
+        .Definition => { a.seek(.Definition, a.files[t].doc.main().head); return true }
+        .References => { a.seek(.References, a.files[t].doc.main().head); return true }
+        .TypeDefinition => { a.seek(.Type, a.files[t].doc.main().head); return true }
+        .Implementation => { a.seek(.Implementation, a.files[t].doc.main().head); return true }
+        .DefinitionSide => { a.seek(.Definition, a.files[t].doc.main().head, true); return true }
+        .Organize => { a.organize(); return true }
+        .CutText => { let _ = a.shortcut('x', ui.Mods { cmd: true }); a.after(); return true }
+        .CopyText => { let _ = a.shortcut('c', ui.Mods { cmd: true }); return true }
+        .CopyTrim => { a.copied = a.files[t].doc.copied(true); a.effects.push(.Copy(a.copied.text.clone())); return true }
+        .PasteText => { let _ = a.shortcut('v', ui.Mods { cmd: true }); return true }
+        .RenameSymbol => { a.start_rename(); return true }
+        .ShowHover => { a.show_hover(); return true }
+        .ShowHint => { a.show_hint(); return true }
+        .QuickFix => { a.ask_actions(); return true }
+        .FixAll => { if !a.fix(t) { a.note = "Nothing here fixes problems" }; return true }
+        .Format => { a.format_file(t); return true }
+        .FormatPart => { a.format_selection(); return true }
+        .Fold => { a.fold(true); return true }
+        .Unfold => { a.fold(false); return true }
+        .FoldAll => { a.fold_all(true); return true }
+        .UnfoldAll => { a.fold_all(false); return true }
+        .ToggleFold => {
+            let line = a.files[t].doc.text.line_of(a.files[t].doc.main().head)
+            if bolt.fold.around(a.files[t].regions, line, { _ => true }) is .Some(r) { a.toggle_fold(r.from) }
+            return true
+        }
+        .Comment => {
+            let langs: Vec<str> = []
+            for b in a.files[t].doc.blocks() {
+                let at = a.files[t].doc.ink(b.0)
+                let (lang, _, _) = a.engine.scope(a.files[t].tree, at)
+                langs.push(if a.engine.in_jsx(a.files[t].tree, at) { "jsx" } else { lang })
+            }
+            a.files[t].doc.toggle_comment(langs)
+        }
+        .BlockComment => {
+            let langs: Vec<str> = []
+            for c in a.files[t].doc.ordered() {
+                let (lang, _, _) = a.engine.scope(a.files[t].tree, c.lo())
+                langs.push(if a.engine.in_jsx(a.files[t].tree, c.lo()) { "jsx" } else { lang })
+            }
+            a.files[t].doc.toggle_block(langs)
+        }
+        .SelectLine => a.files[t].doc.select_lines()
+        .LineEnds => a.files[t].doc.carets_at_ends()
+        .JoinLines => { let (lang, _, _) = a.engine.scope(a.files[t].tree, a.files[t].doc.main().head); a.files[t].doc.join_lines(lang) }
+        .Transpose => a.files[t].doc.transpose()
+        .CaretUndo => a.caret_back(true)
+        .CaretRedo => a.caret_back(false)
+        .MoveUp => a.files[t].doc.move_lines(false)
+        .MoveDown => a.files[t].doc.move_lines(true)
+        .CopyUp => a.files[t].doc.copy_lines(false)
+        .CopyDown => a.files[t].doc.copy_lines(true)
+        .DeleteLine => a.files[t].doc.delete_lines()
+        .LineBelow => a.files[t].doc.open_line(true)
+        .LineAbove => a.files[t].doc.open_line(false)
+        .Indent => a.files[t].doc.indent(true)
+        .Outdent => a.files[t].doc.indent(false)
+        .SelectPrevious => a.files[t].doc.add_previous()
+        .EnclosingBracket => a.enclosing()
+        .SelectEach => a.files[t].doc.select_each()
+        .CaretAbove => a.files[t].doc.add_line_caret(false)
+        .CaretBelow => a.files[t].doc.add_line_caret(true)
+        .Bracket => {
+            let here = a.place()
+            if a.brackets(a.files[t].doc.main().head, here) is .Some((_, other)) { a.files[t].doc.carets = [bolt.doc.Caret.at(other)] }
+        }
+        _ => return false
+    }
+    a.menu.open = false
+    a.after()
+    true
+}
+
+/// Opens the bar with what is selected, or the word at the caret, as VS Code does.
+fn App.open_find(mut a: App, replacing: bool) {
+    if a.files.is_empty() || a.files[a.here()].picture.is_some() { return }
+    if a.on_page(a.pane) { a.find_in_page(); return }
+    let d = a.files[a.here()].doc
+    let c = d.main()
+    if c.is_empty() && c.head < d.text.len() || !c.is_empty() {
+        let w = if c.is_empty() { d.word_at(c.head) } else { c }
+        let s = std.text.from_utf8_slice(d.text.bytes.view_of()[w.lo()..w.hi()]) ?? ""
+        if !s.trim().is_empty() && !s.contains("\n") && a.panes[a.pane].find.focus.is_none() && (!c.is_empty() || bolt.doc.class(std.bytes.of_str(s)[0]) == 1) { a.panes[a.pane].find.what.set(if a.panes[a.pane].find.regex { bolt.find.escape(s) } else { s.clone() }) }
+    }
+    a.sought.note(a.panes[a.pane].find.what.value)
+    a.panes[a.pane].find.what.select_all()
+    a.panes[a.pane].find.open = true
+    a.panes[a.pane].find.replacing = replacing || a.panes[a.pane].find.replacing
+    a.panes[a.pane].find.focus = .Some(if replacing && !a.panes[a.pane].find.what.value.is_empty() && a.panes[a.pane].find.focus.is_some() { .With } else { .What })
+    a.panes[a.pane].find.from = c.lo()
+    a.seat = .Text
+    a.menu.open = false
+    a.search(a.pane, true)
+}
+
+fn App.close_find(mut a: App) {
+    a.panes[a.pane].find.open = false
+    a.panes[a.pane].find.replacing = false
+    a.panes[a.pane].find.focus = .None
+    a.find_hot = .None
+    a.panes[a.pane].find.scope.clear()
+    a.lit_at = a.now
+    let (top, left) = a.scrolled(a.pane)
+    a.scroll_to(a.pane, top, left)
+}
+
+/// Searches only in the lines that are selected, or again in the whole text. One line is not enough, as in VS Code: it may be a match.
+fn App.scope_find(mut a: App) {
+    let p = a.pane
+    let t = a.files[a.here()].doc
+    if a.panes[p].find.scope.is_empty() {
+        for c in t.carets {
+            let first = t.text.line_of(c.lo())
+            let last = t.text.line_of(c.hi())
+            if first == last { continue }
+            // A last line without anything of it selected doesn't count.
+            if c.hi() == t.text.line_start(last) { last -= 1 }
+            a.panes[p].find.scope.push((t.text.line_start(first), t.text.line_end(last)))
+        }
+    } else { a.panes[p].find.scope.clear() }
+    a.search(p, true)
+}
+
+/// The places searched move with the text.
+fn App.scope_follows(mut a: App, t: u64) {
+    for p in mut a.panes {
+        if p.tabs[p.active].file != t || p.find.scope.is_empty() { continue }
+        for s in a.files[t].doc.splices { let e = s.edit; p.find.scope = [(bolt.doc.moved(x.0, e.start.to_u64(), e.old_end.to_u64(), e.new_end.to_u64()), bolt.doc.moved(x.1, e.start.to_u64(), e.old_end.to_u64(), e.new_end.to_u64())) for x in p.find.scope] }
+    }
+}
+
+/// Whether there is something to search in, or it is being done.
+pub fn App.can_scope(a: App, p: u64) -> bool { !a.on_page(p) && (!a.panes[p].find.scope.is_empty() || a.files[a.panes[p].tabs[a.panes[p].active].file].doc.many_lines()) }
+
+/// Brings the matches of pane `p` up to date.
+fn App.search(mut a: App, p: u64, again: bool) {
+    if !a.panes[p].find.open || a.files.is_empty() { return }
+    if a.on_page(p) { a.search_page(p, again); return }
+    let t = a.panes[p].tabs[a.panes[p].active].file
+    a.panes[p].find.search(a.files[t].doc.text.bytes, a.files[t].path, a.files[t].doc.version, again)
+}
+
+fn App.select_hit(mut a: App, i: u64) {
+    let s = a.panes[a.pane].find.hits[i]
+    if a.on_page(a.pane) { a.show_found(s.lo, s.hi); return }
+    a.files[a.here()].doc.carets = [bolt.doc.Caret { anchor: s.lo, head: s.hi }]
+    a.after()
+}
+
+/// An earlier search, or a later one.
+fn App.recall_sought(mut a: App, back: bool) {
+    a.panes[a.pane].find.what.set(a.sought.step(a.panes[a.pane].find.what.value, back) ?? return)
+    a.panes[a.pane].find.what.select_all()
+    a.look()
+}
+
+/// The pattern changed: goes to the first match from where the search began.
+fn App.look(mut a: App) {
+    a.search(a.pane, true)
+    if a.panes[a.pane].find.hits.is_empty() { return }
+    let i = a.panes[a.pane].find.after(a.panes[a.pane].find.from)
+    a.select_hit(if i < a.panes[a.pane].find.hits.len() { i } else { 0 })
+}
+
+/// The next match or the one before; at the end it starts over.
+fn App.step_hit(mut a: App, down: bool) {
+    if a.files.is_empty() { return }
+    a.search(a.pane, false)
+    let n = a.panes[a.pane].find.hits.len()
+    if n == 0 { return }
+    let c = a.found()
+    let i = if a.panes[a.pane].find.which(c.lo(), c.hi()) is .Some(k) { if down { (k + 1) % n } else { (k + n - 1) % n } } else {
+        let k = a.panes[a.pane].find.after(c.lo())
+        if down { k % n } else { (k + n - 1) % n }
+    }
+    a.select_hit(i)
+    a.panes[a.pane].find.from = a.panes[a.pane].find.hits[i].lo
+}
+
+fn App.replace_hits(mut a: App, all: bool) {
+    if a.files.is_empty() || a.on_page(a.pane) { return }
+    a.search(a.pane, false)
+    let t = a.here()
+    let c = a.files[t].doc.main()
+    let one = a.panes[a.pane].find.which(c.lo(), c.hi())
+    // Like VS Code, the first time it only goes to the match.
+    if !all && one.is_none() { a.step_hit(true); return }
+    let text = std.text.from_utf8_slice(a.files[t].doc.text.bytes.view_of()) ?? return
+    let new = a.panes[a.pane].find.replacements(text)
+    if new.len() != a.panes[a.pane].find.hits.len() { return }
+    let patches: Vec<bolt.doc.Patch> = []
+    for i in 0..new.len() {
+        if all || one == .Some(i) { patches.push(bolt.doc.Patch { from: a.panes[a.pane].find.hits[i].lo, to: a.panes[a.pane].find.hits[i].hi, text: new[i].clone() }) }
+    }
+    let count = patches.len()
+    let end = if !all { c.lo() + patches[0].text.len() } else { 0 }
+    if all { a.files[t].doc.apply(move patches, .None) } else { a.files[t].doc.apply(move patches, .Some([bolt.doc.Caret.at(end)])) }
+    a.after()
+    a.search(a.pane, true)
+    if all { a.note = if count == 1 { "1 replacement" } else { "$count replacements" } } else { a.step_hit(true) }
+}
+
+/// Where the box is in a pane that ends at `right` and is `wide`. Without a search it has no height.
+fn App.find_box(a: App, p: u64, right: f32, top: f32, wide: f32) -> ui.Rect {
+    let f = a.panes[p].find
+    let h = if !f.open || a.files.is_empty() || a.on_prefs(p) { 0.0 } else if f.replacing { FIND_ROW * 2.0 + 4.0 } else { FIND_ROW + 4.0 }
+    let w = std.num.clamp(wide - FIND_OFF - 15.0, 0.0, FIND_W)
+    ui.Rect { x: right - FIND_OFF - w, y: top, w, h }
+}
+
+/// What is in the box: its two fields, the count between the first and the buttons, and the buttons.
+pub struct FindPlan { pub what: ui.Rect, pub with: ui.Rect, pub count: ui.Rect, pub buttons: Vec<(Cmd, ui.Rect)> }
+
+pub fn App.find_plan(a: App, f: Frame) -> FindPlan {
+    let r = f.find
+    let y = r.y + 4.5
+    let out: Vec<(Cmd, ui.Rect)> = if a.on_page(f.pane) { [] } else { [(.ReplaceRow, ui.Rect { x: r.x + 4.0, y: r.y + 4.0, w: 18.0, h: r.h - 8.0 })] }
+    // Without room for it the count goes first.
+    let count = if r.w < 330.0 { 0.0 } else { FIND_COUNT }
+    let end = r.x + r.w - 6.0
+    let left = r.x + 26.0
+    let after = buttons([.FindPrevious, .FindNext, .FindSelection, .CloseFind], end, y, FIND_FIELD)
+    let wide = std.num.max(after[0].1.x - 4.0 - count - left, 40.0)
+    for b in after { out.push(b) }
+    for b in buttons([.FindCase, .FindWord, .FindRegex], left + wide - 3.0, y, FIND_FIELD) { out.push(b) }
+    let with = ui.Rect { x: left, y: y + FIND_ROW, w: wide, h: FIND_FIELD }
+    if a.panes[f.pane].find.replacing { for b in buttons([.ReplaceOne, .ReplaceAll], left + wide + 4.0 + SMALL_BUTTON * 2.0 + 1.88, y + FIND_ROW, FIND_FIELD) { out.push(b) }; for b in buttons([.ReplaceCase], left + wide - 3.0, y + FIND_ROW, FIND_FIELD) { out.push(b) } }
+    FindPlan { what: ui.Rect { x: left, y, w: wide, h: FIND_FIELD }, with, count: ui.Rect { x: left + wide + 6.0, y, w: count - 6.0, h: FIND_FIELD }, buttons: move out }
+}
+
+/// The button of the box at a point of the window, and its pane.
+fn App.find_button_at(a: App, x: f32, y: f32) -> Option<(u64, Cmd)> {
+    let p = a.pane_at(x, y)?
+    let f = a.frame_of(p)
+    if f.find.h == 0.0 || !inside(f.find, x, y) { return .None }
+    for b in a.find_plan(f).buttons { if inside(b.1, x, y) { return .Some((p, b.0)) } }
+    .None
+}
+
+/// The events of the box: what is under it doesn't get them.
+fn App.find_click(mut a: App, ev: ui.InputEvent) -> bool needs { bolt.syntax.Sitter } {
+    if ev.kind is .Move | .Leave { a.find_hot = if ev.kind is .Move && a.drag is .Idle { a.find_button_at(ev.x, ev.y) } else { .None } }
+    if !a.panes[a.pane].find.open { return false }
+    let r = a.frame().find
+    if ev.kind is .Move { return a.drag is .Idle && inside(r, ev.x, ev.y) }
+    if !(ev.kind is .Down { .. }) { return false }
+    if !inside(r, ev.x, ev.y) { a.panes[a.pane].find.focus = .None; return false }
+    a.seat = .Text
+    if a.find_button_at(ev.x, ev.y) is .Some((_, c)) { a.run(c); return true }
+    a.panes[a.pane].find.focus = .Some(if a.panes[a.pane].find.replacing && ev.y - r.y > FIND_ROW + 4.0 { .With } else { .What })
+    true
+}
+
+/// The bracket at `at` in the active file and its partner.
+fn App.brackets(a: App, at: u64, here: bolt.doc.Place) -> Option<(u64, u64)> needs { bolt.syntax.Sitter } {
+    let t = a.files[a.here()]
+    t.doc.brackets(at, here, { i => a.engine.partner(t.tree, i) })
+}
+
+/// Remembers the bracket at the caret and its partner, for the drawing.
+fn App.pair_up(mut a: App) needs { bolt.syntax.Sitter } {
+    let t = a.here()
+    let c = a.files[t].doc.main()
+    let now = Option.Some((a.files[t].doc.version, c.head, c.is_empty()))
+    if a.files[t].paired == now { return }
+    a.files[t].paired = now
+    a.files[t].pair = if c.is_empty() { a.brackets(c.head, a.place()) } else { .None }
+}

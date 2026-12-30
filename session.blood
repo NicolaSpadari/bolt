@@ -1,0 +1,77 @@
+/// What a project looks like when it is left: its panes, tabs, carets and open folders.
+namespace bolt.session
+
+@derive(std.Json)
+pub struct Tab { pub path: str, pub preview: bool, pub anchor: u64, pub head: u64, pub top: f64, pub left: f64, pub folds: Vec<u64>, pub pinned: bool = false }
+
+@derive(std.Json)
+pub struct Pane { pub tabs: Vec<Tab>, pub active: u64 }
+
+/// A text that is not on the disk as it stands here. `disk_ns` and `disk_len` are of the file it was made from, `guess` as in `File`.
+@derive(std.Json)
+pub struct Draft { pub path: str, pub text: str, pub lang: str, pub guess: bool = false, pub crlf: bool = false, pub disk_ns: u64 = 0, pub disk_len: u64 = 0 }
+
+/// The tabs of a pane of the terminals, by their folders, the one it shows, and the names given by hand.
+@derive(std.Json)
+pub struct TermTab { pub cwds: Vec<str>, pub at: u64, pub names: Vec<str> = [] }
+
+/// `grid` is what `draw` writes.
+@derive(std.Json)
+pub struct Session { pub panes: Vec<Pane>, pub pane: u64, pub grid: str, pub w: f64, pub h: f64, pub side_open: bool, pub side_w: f64, pub folders: Vec<str>, pub recent: Vec<str>, pub panel_open: bool = false, pub panel_h: f64 = 320.0, pub view: str = "", pub message: str = "", pub terms: Vec<TermTab> = [], pub term: u64 = 0, pub terms_shown: bool = false, pub term_grid: str = "", pub glimpse: bool = false, pub drafts: Vec<Draft> = [], pub placed: bool = false, pub x: f64 = 0.0, pub y: f64 = 0.0, pub full: bool = false }
+
+/// The panes of the terminals, the one with the keyboard and how they stand. Before they had bars of their own a session kept tabs, each
+/// with its shells side by side, and no `term_grid`: the first shells of all the tabs go in the first pane, the second ones in the next.
+pub fn Session.terminals(s: Session) -> (Vec<TermTab>, u64, bolt.grid.Grid) {
+    if parse(s.term_grid, s.terms.len()) is .Some(g) { if !s.terms.view_of().any({ t => t.cwds.is_empty() }) { return (s.terms.clone(), s.term, g.clone()) } }
+    let grid = bolt.grid.Grid {}
+    let panes: Vec<TermTab> = []
+    let at: u64 = 0
+    for k in 0..s.terms.len() {
+        let t = s.terms[k]
+        for i in 0..t.cwds.len() {
+            if i == panes.len() { panes.push(TermTab { cwds: [], at: 0 }); if i > 0 { let _ = grid.split(i - 1, .Right, i) } }
+            if k == s.term { panes[i].at = panes[i].cwds.len(); at = std.num.min(t.at, t.cwds.len() - 1) }
+            panes[i].cwds.push(t.cwds[i].clone())
+        }
+    }
+    (panes, at, grid)
+}
+
+/// Before the number of a window without a project, which stands for its folder.
+pub const EMPTY: str = "empty-"
+
+/// The file of a project's session in the folder `home`.
+pub fn place(home: str, root: str) -> str { "$home/sessions/${root.replace("%", "%25").replace("/", "%2F")}.json" }
+
+/// `1:( 1:0 0.5:[ 1:1 1:2 ] )`: a share and a pane, or a row between round brackets, a column between square ones.
+pub fn draw(g: bolt.grid.Grid) -> str {
+    let inner = if g.kids.is_empty() { "${g.pane}" } else { std.text.join([draw(k) for k in g.kids], " ") }
+    if g.kids.is_empty() { "${g.size}:$inner" } else if g.down { "${g.size}:[ $inner ]" } else { "${g.size}:( $inner )" }
+}
+
+/// Nothing when it isn't a grid of the panes from 0 to `n` - 1.
+pub fn parse(text: str, n: u64) -> Option<bolt.grid.Grid> {
+    let words = text.split(" ")
+    let at: u64 = 0
+    let g = part(words, mut at)?
+    let panes: Vec<u64> = []
+    g.panes(mut panes)
+    panes.sort()
+    if at == words.len() && panes == [i for i in 0..n] { .Some(move g) } else { .None }
+}
+
+fn part(words: Vec<str>, mut at: u64) -> Option<bolt.grid.Grid> {
+    let w = words.get_cloned(at)?
+    at += 1
+    let cut = w.find(":") catch { NotFound { .. } => return .None }
+    let size = (std.num.parse_f64(w[0..cut]) catch { Malformed { .. } => return .None }).to_f32()
+    if !(size > 0.0) { return .None }
+    let what = w[cut + 1..w.len()].clone()
+    if what != "(" && what != "[" { return .Some(bolt.grid.Grid { pane: std.num.parse_u64(what) catch { _ => return .None }, size }) }
+    let kids: Vec<bolt.grid.Grid> = []
+    let end = if what == "[" { "]" } else { ")" }
+    while at < words.len() && words[at] != end { kids.push(part(words, mut at)?) }
+    at += 1
+    if kids.len() < 2 { return .None }
+    .Some(bolt.grid.Grid { size, down: what == "[", kids: move kids })
+}

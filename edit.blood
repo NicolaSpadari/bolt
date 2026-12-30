@@ -1,0 +1,550 @@
+/// Whole edits: lines, comments, pairs. The rules are VS Code's.
+namespace bolt.doc
+
+/// `text` in place of `from..to`. A caret never goes after a `tail`.
+pub struct Patch { pub from: u64, pub to: u64, pub text: Vec<u8>, pub tail: bool = false }
+
+/// Makes many edits as one step to undo. Patches don't overlap. Without `after` the carets keep their place in the text;
+/// one that stands where something is inserted goes after it when `push`.
+pub fn Doc.apply(mut d: Doc, move patches: Vec<Patch>, after: Option<Vec<Caret>>, push: bool = false) {
+    if d.locked { return }
+    patches.sort_by { a, b => a.from.cmp(b.from) }
+    let before = d.carets.clone()
+    let carets = if after is .Some(c) { c.clone() } else { [Caret { anchor: kept(c.anchor, patches, push), head: kept(c.head, patches, push) } for c in before] }
+    let changes: Vec<Change> = []
+    for k in 0..patches.len() {
+        let p = patches[patches.len() - 1 - k]
+        changes.push(Change { at: p.from, gone: d.text.bytes.view_of()[p.from..p.to].to_vec(), came: p.text.clone() })
+        d.splice(p.from, p.to, p.text)
+    }
+    if changes.is_empty() { return }
+    let most = d.text.len()
+    d.carets = [Caret { anchor: std.num.min(c.anchor, most), head: std.num.min(c.head, most) } for c in carets]
+    d.version += 1
+    d.future.clear()
+    d.past.push(Group { kind: .Other, time_ns: 0, changes: move changes, before: move before, after: d.carets.clone(), stamp: d.version })
+    d.merge()
+}
+
+/// Where `at` is after the patches, which are in order.
+fn kept(at: u64, patches: Vec<Patch>, push: bool) -> u64 {
+    let out = at
+    for p in patches {
+        if p.from > at { break }
+        if p.to < at || p.to == at && (p.from < p.to || push && !p.tail) { out = out + p.text.len() - (p.to - p.from) } else if p.from < at { return out - (at - p.from) + p.text.len() }
+    }
+    out
+}
+
+/// Where byte `k` of the text of patch `i` is, once all are made.
+fn landed(patches: Vec<Patch>, i: u64, k: u64) -> u64 {
+    let at = patches[i].from + k
+    for j in 0..i { at = at + patches[j].text.len() - (patches[j].to - patches[j].from) }
+    at
+}
+
+/// The carets from the first in the text to the last.
+fn Doc.ordered(d: Doc) -> Vec<Caret> {
+    let all = d.carets.clone()
+    all.sort_by { a, b => a.lo().cmp(b.lo()) }
+    all
+}
+
+/// The lines of a caret. One that ends before the first letter of a line doesn't take that line.
+fn Doc.span(d: Doc, c: Caret) -> (u64, u64) {
+    let first = d.text.line_of(c.lo())
+    let last = d.text.line_of(c.hi())
+    (first, if last > first && d.text.line_start(last) == c.hi() { last - 1 } else { last })
+}
+
+/// The lines of all carets; what touches is one block.
+fn Doc.blocks(d: Doc) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for c in d.ordered() {
+        let (first, last) = d.span(c)
+        let n = out.len()
+        if n > 0 && first <= out[n - 1].1 + 1 { out[n - 1] = (out[n - 1].0, std.num.max(out[n - 1].1, last)) } else { out.push((first, last)) }
+    }
+    out
+}
+
+fn Doc.bytes(d: Doc, from: u64, to: u64) -> Vec<u8> { d.text.bytes.view_of()[from..to].to_vec() }
+
+/// Where the text of a line starts, after its indentation.
+fn Doc.ink(d: Doc, line: u64) -> u64 {
+    let at = d.text.line_start(line)
+    let end = d.text.line_end(line)
+    while at < end && (d.text.bytes[at] == ' ' || d.text.bytes[at] == '\t') { at += 1 }
+    at
+}
+
+fn Doc.indent_of(d: Doc, line: u64) -> Vec<u8> { d.bytes(d.text.line_start(line), d.ink(line)) }
+
+pub fn Doc.move_lines(mut d: Doc, down: bool) {
+    let patches: Vec<Patch> = []
+    // Per block: its first and last line, and how far it goes.
+    let gone: Vec<(u64, u64, u64)> = []
+    for (first, last) in d.blocks() {
+        if down && last + 1 >= d.text.lines() || !down && first == 0 { continue }
+        let other = if down { last + 1 } else { first - 1 }
+        let block = d.bytes(d.text.line_start(first), d.text.line_end(last))
+        let line = d.bytes(d.text.line_start(other), d.text.line_end(other))
+        gone.push((first, last, line.len() + 1))
+        let text: Vec<u8> = []
+        text.append_copy(if down { line.clone() } else { block.clone() })
+        text.push('\n')
+        text.append_copy(if down { block } else { line })
+        patches.push(Patch { from: d.text.line_start(std.num.min(first, other)), to: d.text.line_end(std.num.max(last, other)), text: move text })
+    }
+    let after: Vec<Caret> = []
+    for c in d.carets {
+        let (first, _) = d.span(c)
+        let by: u64 = 0
+        for g in gone { if first >= g.0 && first <= g.1 { by = g.2 } }
+        after.push(if down { Caret { anchor: c.anchor + by, head: c.head + by } } else { Caret { anchor: c.anchor - by, head: c.head - by } })
+    }
+    d.apply(move patches, .Some(after))
+}
+
+/// Copies the lines; the carets go to the lower copy, or stay in the upper one.
+pub fn Doc.copy_lines(mut d: Doc, down: bool) {
+    let patches: Vec<Patch> = []
+    for (first, last) in d.blocks() {
+        let from = d.text.line_start(first)
+        let to = d.text.line_end(last)
+        let text = d.bytes(from, to)
+        if down { text.push('\n'); patches.push(Patch { from, to: from, text: move text }) } else {
+            let after: Vec<u8> = ['\n']
+            after.append_copy(text)
+            patches.push(Patch { from: to, to, text: move after })
+        }
+    }
+    d.apply(move patches, .None, down)
+}
+
+pub fn Doc.delete_lines(mut d: Doc) {
+    let cols: Vec<u64> = [d.col_of(c.head) for c in d.ordered()]
+    d.carets = d.ordered()
+    let patches: Vec<Patch> = []
+    for (first, last) in d.blocks() {
+        let from = d.text.line_start(first)
+        if last + 1 < d.text.lines() { patches.push(Patch { from, to: d.text.line_start(last + 1), text: [] }) } else { patches.push(Patch { from: if from > 0 { from - 1 } else { 0 }, to: d.text.len(), text: [] }) }
+    }
+    let heads: Vec<u64> = [kept(c.head, patches, false) for c in d.carets]
+    d.apply(move patches, .None)
+    let out: Vec<Caret> = []
+    for i in 0..heads.len() { out.push(Caret.at(d.at_col(d.text.line_of(std.num.min(heads[i], d.text.len())), cols[i]))) }
+    d.carets = move out
+    d.merge()
+}
+
+/// A new line under or over the one of each caret, which goes there.
+pub fn Doc.open_line(mut d: Doc, below: bool) {
+    let patches: Vec<Patch> = []
+    for (first, last) in d.blocks() {
+        let line = if below { last } else { first }
+        let text = d.indent_of(line)
+        let end = d.text.line_end(line)
+        if below {
+            if end > d.text.line_start(line) && opens(d.text.bytes[end - 1]) { text.append_copy(d.indent_unit(0)) }
+            let whole: Vec<u8> = ['\n']
+            whole.append_copy(text)
+            patches.push(Patch { from: end, to: end, text: move whole })
+        } else {
+            text.push('\n')
+            patches.push(Patch { from: d.text.line_start(line), to: d.text.line_start(line), text: move text })
+        }
+    }
+    let after: Vec<Caret> = [Caret.at(landed(patches, i, patches[i].text.len() - (if below { 0 } else { 1 }))) for i in 0..patches.len()]
+    d.apply(move patches, .Some(after))
+}
+
+/// True when a selection covers more than one line: then the Tab key moves the lines.
+pub fn Doc.many_lines(d: Doc) -> bool { d.carets.view_of().any({ c => d.text.line_of(c.lo()) != d.text.line_of(c.hi()) }) }
+
+pub fn Doc.indent(mut d: Doc, more: bool) {
+    let patches: Vec<Patch> = []
+    for (first, last) in d.blocks() {
+        for line in first..last + 1 {
+            let from = d.text.line_start(line)
+            let end = d.text.line_end(line)
+            if more { if end > from { patches.push(Patch { from, to: from, text: d.indent_unit(0) }) }; continue }
+            let to = from
+            if to < end && d.text.bytes[to] == '\t' { to += 1 } else { while to < end && to - from < d.tab && d.text.bytes[to] == ' ' { to += 1 } }
+            if to > from { patches.push(Patch { from, to, text: [] }) }
+        }
+    }
+    d.apply(move patches, .None, true)
+}
+
+/// How a language writes a comment: by line, or around the text.
+fn comment_marks(lang: str) -> (str, str) {
+    match lang {
+        "typescript" | "tsx" | "scss" | "json" => ("//", "")
+        "yaml" | "bash" | "toml" | "dockerfile" => ("#", "")
+        "css" => ("/*", "*/")
+        "jsx" => ("{/*", "*/}")
+        "vue" | "html" | "markdown" | "markdown_inline" => ("<!--", "-->")
+        _ => ("", "")
+    }
+}
+
+/// `langs` holds the language of each block of lines, in the order of `blocks`.
+pub fn Doc.toggle_comment(mut d: Doc, langs: Vec<str>) {
+    let blocks = d.blocks()
+    let patches: Vec<Patch> = []
+    for b in 0..blocks.len() {
+        let (open, close) = comment_marks(langs[b])
+        if open.is_empty() { continue }
+        if close.is_empty() { d.comment_lines(blocks[b], open, mut patches) } else { d.comment_around(blocks[b], open, close, mut patches) }
+    }
+    d.apply(move patches, .None, true)
+}
+
+fn Doc.has(d: Doc, at: u64, end: u64, what: str) -> bool { at + what.len() <= end && d.text.bytes.view_of()[at..at + what.len()].eq(std.bytes.of_str(what)) }
+
+/// Comments out unless every line that has text is a comment already. Blank lines count only when there is nothing else.
+fn Doc.comment_lines(d: Doc, b: (u64, u64), mark: str, mut out: Vec<Patch>) {
+    let lines: Vec<u64> = [l for l in b.0..b.1 + 1 if d.ink(l) < d.text.line_end(l)]
+    let blank = lines.is_empty()
+    if blank { lines = [l for l in b.0..b.1 + 1] }
+    if !blank && lines.view_of().all({ l => d.has(d.ink(l), d.text.line_end(l), mark) }) {
+        for l in lines {
+            let from = d.ink(l)
+            let to = from + mark.len()
+            if to < d.text.line_end(l) && d.text.bytes[to] == ' ' { to += 1 }
+            out.push(Patch { from, to, text: [] })
+        }
+        return
+    }
+    let col = std.u64.MAX
+    for l in lines { col = std.num.min(col, d.col_of(d.ink(l))) }
+    for l in lines {
+        let at = d.at_col(l, col)
+        out.push(Patch { from: at, to: at, text: std.bytes.of_str("$mark ") })
+    }
+}
+
+fn Doc.comment_around(d: Doc, b: (u64, u64), open: str, close: str, mut out: Vec<Patch>) {
+    let from = d.ink(b.0)
+    let to = d.text.line_end(b.1)
+    while to > from && (d.text.bytes[to - 1] == ' ' || d.text.bytes[to - 1] == '\t') { to -= 1 }
+    if d.has(from, to, open) && to >= from + open.len() + close.len() && d.has(to - close.len(), to, close) {
+        let head = from + open.len()
+        let tail = to - close.len()
+        if head < tail && d.text.bytes[head] == ' ' { head += 1 }
+        if tail > head && d.text.bytes[tail - 1] == ' ' { tail -= 1 }
+        out.push(Patch { from, to: head, text: [] })
+        out.push(Patch { from: tail, to, text: [] })
+        return
+    }
+    out.push(Patch { from, to: from, text: std.bytes.of_str("$open ") })
+    out.push(Patch { from: to, to, text: std.bytes.of_str(" $close"), tail: true })
+}
+
+/// What the language is where the carets are: its name, the part of the text in it, and for each caret, from the first in the text,
+/// whether it stands in a string or a comment, and whether that is a comment.
+pub struct Place { pub lang: str, pub from: u64 = 0, pub to: u64 = std.u64.MAX, pub quiet: Vec<bool> = [], pub notes: Vec<bool> = [] }
+
+fn quote(c: u8) -> bool { c == '\'' || c == '"' || c == '`' }
+
+fn closer(c: u8, lang: str) -> u8 {
+    match c {
+        '{' => '}'
+        '[' => ']'
+        '(' => ')'
+        '\'' | '"' => if lang.is_empty() { 0 } else { c }
+        '`' => if lang == "typescript" || lang == "tsx" { c } else { 0 }
+        _ => 0
+    }
+}
+
+fn marked(lang: str) -> bool { lang == "vue" || lang == "html" }
+
+/// Types one character: steps over a closing one put by the editor, surrounds a selection, closes a pair or a tag, or just types.
+pub fn Doc.type_text(mut d: Doc, text: str, now_ns: u64, here: Place) {
+    if text.len() != 1 { d.insert(text, now_ns); return }
+    let c = text.byte(0)
+    if d.steps_over(c) {
+        for i in 0..d.carets.len() { d.carets[i] = Caret.at(d.carets[i].head + 1) }
+        return
+    }
+    if d.surrounds(c, here.lang) {
+        let close: Vec<u8> = [if c == '<' { '>' } else { closer(c, here.lang) }]
+        let order = d.ordered()
+        let patches: Vec<Patch> = []
+        for o in order {
+            patches.push(Patch { from: o.lo(), to: o.lo(), text: [c] })
+            patches.push(Patch { from: o.hi(), to: o.hi(), text: close.clone() })
+        }
+        let after: Vec<Caret> = []
+        for i in 0..order.len() {
+            let from = landed(patches, i * 2, 1)
+            let to = from + order[i].hi() - order[i].lo()
+            after.push(if order[i].head < order[i].anchor { Caret { anchor: to, head: from } } else { Caret { anchor: from, head: to } })
+        }
+        d.apply(move patches, .Some(after))
+        return
+    }
+    if d.closes(c, here) { d.put_pair(c, closer(c, here.lang)); return }
+    if c == '*' && d.opens_note(here) {
+        let patches: Vec<Patch> = [Patch { from: x.head, to: x.head, text: std.bytes.of_str("* */") } for x in d.ordered()]
+        let after: Vec<Caret> = [Caret.at(landed(patches, i, 1)) for i in 0..patches.len()]
+        d.apply(move patches, .Some(after))
+        return
+    }
+    if c == '>' && marked(here.lang) && d.carets.len() == 1 && d.main().is_empty() {
+        if d.open_tag(d.main().head, here) is .Some(tag) {
+            let at = d.main().head
+            d.apply([Patch { from: at, to: at, text: std.bytes.of_str("></$tag>") }], .Some([Caret.at(at + 1)]))
+            return
+        }
+    }
+    if (c == '}' || c == ')' || c == ']') && d.carets.len() == 1 && d.main().is_empty() && d.settles(c, here) { return }
+    d.insert(text, now_ns)
+}
+
+fn Doc.steps_over(d: Doc, c: u8) -> bool {
+    d.carets.view_of().all({ x =>
+        x.is_empty() && x.head < d.text.len() && d.text.bytes[x.head] == c && d.closed.view_of().any({ p => p.1 == x.head }) && !(quote(c) && x.head > 1 && d.text.bytes[x.head - 1] == '\\')
+    })
+}
+
+fn Doc.surrounds(d: Doc, c: u8, lang: str) -> bool {
+    if c != '<' && closer(c, lang) == 0 { return false }
+    d.carets.view_of().all({ x =>
+        let inner = d.text.bytes.view_of()[x.lo()..x.hi()]
+        inner.any({ b => b != ' ' && b != '\t' && b != '\n' }) && !(quote(c) && inner.len == 1 && quote(inner[0]))
+    })
+}
+
+fn Doc.closes(d: Doc, c: u8, here: Place) -> bool {
+    let close = closer(c, here.lang)
+    if close == 0 { return false }
+    let order = d.ordered()
+    for i in 0..order.len() {
+        let x = order[i]
+        if !x.is_empty() { return false }
+        if x.head < d.text.len() {
+            let next = d.text.bytes[x.head]
+            let ours = d.closed.view_of().any({ p => p.1 == x.head })
+            if !ours && !std.bytes.of_str(";:.,=}])>` \n\t").contains(next) { return false }
+        }
+        if (c == '\'' || c == '"') && x.head > 0 && class(d.text.bytes[x.head - 1]) == 1 { return false }
+        // In a template VS Code closes quotes everywhere, in CSS nothing closes inside a string.
+        if i < here.quiet.len() && here.quiet[i] && !marked(here.lang) && (quote(c) || here.lang == "css" || here.lang == "scss") { return false }
+        if !quote(c) && d.spare(c, close, x.head, here) { return false }
+    }
+    true
+}
+
+/// After `at` there is a closing bracket that nothing opens: the new one is meant for it.
+fn Doc.spare(d: Doc, open: u8, close: u8, at: u64, here: Place) -> bool {
+    let depth: u64 = 0
+    for i in here.from..std.num.min(here.to, d.text.len()) {
+        let b = d.text.bytes[i]
+        if b == open { depth += 1 } else if b == close { if depth > 0 { depth -= 1 } else if i >= at { return true } }
+    }
+    false
+}
+
+fn Doc.put_pair(mut d: Doc, open: u8, close: u8) {
+    let patches: Vec<Patch> = [Patch { from: x.head, to: x.head, text: [open, close] } for x in d.ordered()]
+    let at: Vec<u64> = [landed(patches, i, 0) for i in 0..patches.len()]
+    d.apply(move patches, .Some([Caret.at(p + 1) for p in at]))
+    for p in at { d.closed.push((p, p + 1)) }
+}
+
+/// Forgets the pairs that no caret is in any more.
+pub fn Doc.forget_pairs(mut d: Doc) {
+    if d.closed.is_empty() { return }
+    let carets = d.carets.clone()
+    d.closed.retain { p => carets.view_of().any({ c => c.head > p.0 && c.head <= p.1 }) }
+}
+
+/// The Backspace key: between a pair just put by the editor it takes both.
+pub fn Doc.backspace(mut d: Doc, now_ns: u64) {
+    let both = d.carets.view_of().all({ c => c.is_empty() && d.closed.view_of().any({ p => p.1 == c.head && p.0 + 1 == c.head }) })
+    if both { d.apply([Patch { from: c.head - 1, to: c.head + 1, text: [] } for c in d.ordered()], .None) } else { d.delete(.Left, now_ns) }
+}
+
+/// A closing bracket typed on a blank line goes under the line that opens it.
+fn Doc.settles(mut d: Doc, c: u8, here: Place) -> bool {
+    let at = d.main().head
+    let line = d.text.line_of(at)
+    let from = d.text.line_start(line)
+    if at == from || d.ink(line) < at { return false }
+    let open = if c == '}' { '{' } else if c == ')' { '(' } else { '[' }
+    let from_line = d.text.line_of(d.partner_back(open, c, at, here.from) ?? return false)
+    let text = d.indent_of(from_line)
+    text.push(c)
+    let end = from + text.len()
+    d.apply([Patch { from, to: at, text: move text }], .Some([Caret.at(end)]))
+    true
+}
+
+fn Doc.partner_back(d: Doc, open: u8, close: u8, at: u64, least: u64) -> Option<u64> {
+    let depth: u64 = 0
+    let i = at
+    while i > least {
+        i -= 1
+        let b = d.text.bytes[i]
+        if b == close { depth += 1 } else if b == open { if depth == 0 { return .Some(i) }; depth -= 1 }
+    }
+    .None
+}
+
+fn Doc.partner_on(d: Doc, open: u8, close: u8, at: u64, most: u64) -> Option<u64> {
+    let depth: u64 = 0
+    for i in at..std.num.min(most, d.text.len()) {
+        let b = d.text.bytes[i]
+        if b == open { depth += 1 } else if b == close { if depth == 0 { return .Some(i) }; depth -= 1 }
+    }
+    .None
+}
+
+/// The bracket next to `at`, the one after it first, and its partner. `ask` is the tree: where it can't tell, brackets are counted.
+pub fn Doc.brackets(d: Doc, at: u64, here: Place, ask: u64 -> Option<Option<u64>>) -> Option<(u64, u64)> {
+    for k in 0..2u64 {
+        if k == 1 && at == 0 { break }
+        let i = at - k
+        if i < d.text.len() && std.bytes.of_str("{}()[]").contains(d.text.bytes[i]) { if ask(i) is .Some(told) { if told is .Some(o) { return .Some((i, o)) }; continue } }
+        if i >= d.text.len() || i < here.from { continue }
+        let b = d.text.bytes[i]
+        let other: Option<u64> = match b {
+            '{' => d.partner_on(b, '}', i + 1, here.to)
+            '(' => d.partner_on(b, ')', i + 1, here.to)
+            '[' => d.partner_on(b, ']', i + 1, here.to)
+            '}' => d.partner_back('{', b, i, here.from)
+            ')' => d.partner_back('(', b, i, here.from)
+            ']' => d.partner_back('[', b, i, here.from)
+            _ => .None
+        }
+        if other is .Some(o) { return .Some((i, o)) }
+    }
+    .None
+}
+
+/// Tags that never close.
+fn void_tag(name: str) -> bool {
+    match name {
+        "area" | "base" | "br" | "col" | "embed" | "hr" | "img" | "input" | "link" | "meta" | "param" | "source" | "track" | "wbr" => true
+        _ => false
+    }
+}
+
+fn tag_byte(b: u8) -> bool { class(b) == 1 || b == '-' || b == '.' || b == ':' }
+
+/// The tag that a `>` typed at `at` would open, when nothing closes it yet.
+fn Doc.open_tag(d: Doc, at: u64, here: Place) -> Option<str> {
+    let start = at
+    let inside: u8 = 0
+    // Backwards to the `<`; a `>` or a `<` between quotes doesn't count.
+    loop {
+        if start <= here.from { return .None }
+        start -= 1
+        let b = d.text.bytes[start]
+        if inside != 0 { if b == inside { inside = 0 } } else if b == '"' || b == '\'' { inside = b } else if b == '<' { break } else if b == '>' { return .None }
+    }
+    let end = start + 1
+    while end < at && tag_byte(d.text.bytes[end]) { end += 1 }
+    if end == start + 1 || d.text.bytes[at - 1] == '/' { return .None }
+    let name = std.text.from_utf8_slice(d.text.bytes.view_of()[start + 1..end]) ?? return .None
+    if void_tag(name.lower()) { return .None }
+    // A closing tag further on that has no opening one is ours.
+    let depth: u64 = 0
+    let i = at
+    let most = std.num.min(here.to, d.text.len())
+    while i < most {
+        i = std.bytes.find_byte(d.text.bytes.view_of(), i, most, '<')
+        if i >= most { break }
+        let closing = i + 1 < most && d.text.bytes[i + 1] == '/'
+        let from = i + (if closing { 2 } else { 1 })
+        if d.has(from, most, name) && (from + name.len() >= most || !tag_byte(d.text.bytes[from + name.len()])) {
+            if !closing { depth += 1 } else if depth == 0 { return .None } else { depth -= 1 }
+        }
+        i += 1
+    }
+    .Some(name)
+}
+
+/// The Enter key. Between a pair, or between a tag and its end, the closing part goes to its own line.
+pub fn Doc.enter(mut d: Doc, here: Place) {
+    let order = d.ordered()
+    let patches: Vec<Patch> = []
+    let heads: Vec<u64> = []
+    for n in 0..order.len() {
+        let x = order[n]
+        let at = x.lo()
+        let to = x.hi()
+        let line = d.text.line_of(at)
+        let ink = std.num.min(d.ink(line), at)
+        let indent = d.closed_note(line, at) ?? d.bytes(d.text.line_start(line), ink)
+        // What there is only to indent goes with the line that it leaves.
+        let from = if x.is_empty() && at == d.ink(line) { d.text.line_start(line) } else { at }
+        if x.is_empty() { if d.goes_on(line, at, here, n) is .Some(g) {
+            let text: Vec<u8> = []
+            if !g.stays { text.push('\n'); text.append_copy(indent) } else if !g.lead.is_empty() { text.append_copy(d.indent_less(line)) }
+            text.append_copy(g.lead)
+            heads.push(text.len())
+            if g.last is .Some(more) { text.push('\n'); text.append_copy(indent); text.append_copy(more) }
+            patches.push(Patch { from: if g.stays { d.text.line_start(line) } else { at }, to, text: move text })
+            continue
+        } }
+        let prev = if at > d.text.line_start(line) { d.text.bytes[at - 1] } else { 0 }
+        let next = if to < d.text.len() { d.text.bytes[to] } else { 0 }
+        let tag = prev == '>' && marked(here.lang) && d.opened_before(at, here)
+        let text: Vec<u8> = ['\n']
+        text.append_copy(indent)
+        if opens(prev) || tag { text.append_copy(d.indent_unit(0)) }
+        heads.push(text.len())
+        if opens(prev) && next == closer(prev, here.lang) || tag && d.has(to, d.text.len(), "</") {
+            text.push('\n')
+            text.append_copy(indent)
+        }
+        patches.push(Patch { from, to, text: move text })
+    }
+    let after: Vec<Caret> = [Caret.at(landed(patches, i, heads[i])) for i in 0..patches.len()]
+    d.apply(move patches, .Some(after))
+}
+
+/// The `>` before `at` ends a tag that opens something.
+fn Doc.opened_before(d: Doc, at: u64, here: Place) -> bool {
+    let i = at - 1
+    let inside: u8 = 0
+    loop {
+        if i <= here.from { return false }
+        i -= 1
+        let b = d.text.bytes[i]
+        if inside != 0 { if b == inside { inside = 0 } } else if b == '"' || b == '\'' { inside = b } else if b == '<' { break } else if b == '>' { return false }
+    }
+    let end = i + 1
+    while end < at && tag_byte(d.text.bytes[end]) { end += 1 }
+    end > i + 1 && d.text.bytes[at - 2] != '/' && !void_tag((std.text.from_utf8_slice(d.text.bytes.view_of()[i + 1..end]) ?? "").lower())
+}
+
+/// A caret more on the line over the first, or under the last.
+pub fn Doc.add_line_caret(mut d: Doc, below: bool) {
+    let order = d.ordered()
+    let c = if below { order[order.len() - 1] } else { order[0] }
+    let line = d.text.line_of(c.head)
+    if below && line + 1 >= d.text.lines() || !below && line == 0 { return }
+    d.carets.push(Caret.at(d.at_col(if below { line + 1 } else { line - 1 }, d.col_of(c.head))))
+    d.merge()
+}
+
+/// Selects every place where the selected text, or the word at the caret, occurs.
+pub fn Doc.select_each(mut d: Doc) {
+    let c = d.main()
+    let whole = c.is_empty()
+    if whole { c = d.run_at(c.head) }
+    if c.is_empty() { return }
+    let what = d.bytes(c.lo(), c.hi())
+    let out: Vec<Caret> = []
+    let at: u64 = 0
+    while d.next_place(c.lo(), c.hi(), at, whole) is .Some(hit) {
+        at = hit + what.len()
+        out.push(Caret { anchor: hit, head: at })
+    }
+    if !out.is_empty() { d.carets = move out }
+}

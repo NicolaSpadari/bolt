@@ -1,0 +1,547 @@
+namespace bolt.syntax
+
+@repr(C)
+@derive(Copy, Eq)
+pub struct Point { pub row: u32 = 0, pub col: u32 = 0 }
+
+@repr(C)
+@derive(Copy)
+pub struct Edit { pub start: u32, pub old_end: u32, pub new_end: u32, pub start_at: Point, pub old_end_at: Point, pub new_end_at: Point }
+
+@repr(C)
+@derive(Copy)
+pub struct Range { pub start_at: Point = Point {}, pub end_at: Point = Point {}, pub start: u32 = 0, pub end: u32 = 0 }
+
+@repr(C)
+@derive(Copy)
+pub struct Node { pub a: u32, pub b: u32, pub c: u32, pub d: u32, pub id: u64, pub tree: u64 }
+
+@repr(C)
+@derive(Copy)
+pub struct Capture { pub at: Range = Range {}, pub index: u32 = 0 }
+
+/// Trees, queries, parsers and cursors are C pointers kept as numbers; 0 is none.
+pub extern service Sitter {
+    fn vue() -> u64 = "tree_sitter_vue"
+    fn typescript() -> u64 = "tree_sitter_typescript"
+    fn tsx() -> u64 = "tree_sitter_tsx"
+    fn css() -> u64 = "tree_sitter_css"
+    fn scss() -> u64 = "tree_sitter_scss"
+    fn html() -> u64 = "tree_sitter_html"
+    fn json() -> u64 = "tree_sitter_json"
+    fn yaml() -> u64 = "tree_sitter_yaml"
+    fn markdown() -> u64 = "tree_sitter_markdown"
+    fn markdown_inline() -> u64 = "tree_sitter_markdown_inline"
+    fn bash() -> u64 = "tree_sitter_bash"
+    fn toml() -> u64 = "tree_sitter_toml"
+    fn dockerfile() -> u64 = "tree_sitter_dockerfile"
+    fn parser_new() -> u64 = "ts_parser_new"
+    fn set_language(parser: u64, lang: u64) -> bool = "ts_parser_set_language"
+    fn set_ranges(parser: u64, ranges: [Range]) -> bool = "ts_parser_set_included_ranges"
+    fn parse(parser: u64, old: u64, text: [u8]) -> u64 = "ts_parser_parse_string"
+    fn tree_edit(tree: u64, edit: Edit) = "ts_tree_edit"
+    fn tree_delete(tree: u64) = "ts_tree_delete"
+    fn root(tree: u64) -> Node = "ts_tree_root_node"
+    fn query_new(lang: u64, @ptr source: [u8], len: u32, mut offset: u32, mut kind: u32) -> u64 = "ts_query_new"
+    fn pattern_count(query: u64) -> u32 = "ts_query_pattern_count"
+    fn capture_count(query: u64) -> u32 = "ts_query_capture_count"
+    fn cursor_new() -> u64 = "ts_query_cursor_new"
+    fn cursor_range(cursor: u64, from: u32, to: u32) -> bool = "ts_query_cursor_set_byte_range"
+    fn exec(cursor: u64, query: u64, move node: Node) = "ts_query_cursor_exec"
+    fn next_match(cursor: u64, mut out: [Capture], mut pattern: u32) -> i64 = "bolt_next_match"
+    fn capture_name(query: u64, index: u32, mut out: [u8]) -> u64 = "bolt_capture_name"
+    fn partner(tree: u64, at: u32) -> i64 = "bolt_partner"
+    fn around(tree: u64, from: u32, to: u32, mut start: u32, mut end: u32) -> bool = "bolt_around"
+    fn beside(tree: u64, from: u32, to: u32, next: bool, mut start: u32, mut end: u32) -> bool = "bolt_beside"
+    fn in_jsx(tree: u64, at: u32) -> bool = "bolt_in_jsx"
+    fn predicates(query: u64, pattern: u32, mut out: [u8]) -> u64 = "bolt_predicates"
+}
+
+enum Test {
+    Match { capture: u32, pattern: regex.Matcher, want: bool }
+    Any { capture: u32, words: Vec<str>, want: bool }
+    Same { capture: u32, other: u32, want: bool }
+}
+
+struct Pattern { tests: Vec<Test> = [], language: str = "" }
+
+struct Query { raw: u64, names: Vec<str>, patterns: Vec<Pattern> }
+
+struct Language { name: str, raw: u64, highlights: Query, injections: Option<Query>, runs: Option<Query>, styles: Vec<u8> }
+
+struct Layer { lang: u64, tree: u64, range: Range, depth: u64, dirty: bool = false }
+
+/// The file's own tree first, then the languages inside it, outer before inner.
+pub struct Tree { layers: Vec<Layer> = [] }
+
+/// `styles[i]` is the theme style of byte `from + i`; 0 is plain text.
+pub struct Paint { pub from: u64 = 0, pub styles: Vec<u8> = [] }
+
+pub struct Engine { dir: str, names: Vec<str>, langs: Vec<Language> = [], parser: u64, cursor: u64, pub faults: Vec<str> = [] }
+
+@derive(Copy)
+struct Mark { from: u32, to: u32, pattern: u32, style: u8 }
+
+/// Outer before inner, and a later pattern over an earlier one.
+priv fn rank(m: Mark) -> (u32, u32, u32) { (m.from, std.u32.MAX - m.to, m.pattern) }
+
+struct Inner { name: str, range: Range }
+
+const MOST_DEPTH: u64 = 4
+const MOST_CAPTURES: u64 = 32
+
+/// `names` are the theme's style names; style `i + 1` is `names[i]`.
+pub fn Engine.new(dir: str, names: Vec<str>) -> Engine needs { Sitter } {
+    Engine { dir: dir.clone(), names: names.clone(), parser: Sitter.parser_new(), cursor: Sitter.cursor_new() }
+}
+
+pub fn language_of(path: str) -> str {
+    let name = std.path.file_name(path) ?? ""
+    if name == ".env" || name.starts_with(".env.") { return "bash" }
+    if name == "Dockerfile" || name == "Containerfile" || name.starts_with("Dockerfile.") { return "dockerfile" }
+    if name == ".zshrc" || name == ".bashrc" || name == ".zprofile" || name == ".bash_profile" || name == ".zshenv" || name == ".profile" { return "bash" }
+    if name == ".prettierrc" || name == ".babelrc" || name == ".eslintrc" || name == ".stylelintrc" { return "json" }
+    match std.path.extension(path) ?? "" {
+        "vue" => "vue"
+        "ts" | "mts" | "cts" => "typescript"
+        "tsx" | "js" | "jsx" | "mjs" | "cjs" => "tsx"
+        "css" => "css"
+        "scss" => "scss"
+        "html" | "htm" | "svg" | "xml" => "html"
+        "json" | "jsonc" | "webmanifest" | "code-workspace" => "json"
+        "yaml" | "yml" => "yaml"
+        "md" | "markdown" | "mdc" => "markdown"
+        "sh" | "bash" | "zsh" => "bash"
+        "toml" => "toml"
+        "dockerfile" => "dockerfile"
+        _ => ""
+    }
+}
+
+priv fn grammar(name: str) -> u64 needs { Sitter } {
+    match name {
+        "vue" => Sitter.vue()
+        "typescript" => Sitter.typescript()
+        "tsx" => Sitter.tsx()
+        "css" => Sitter.css()
+        "scss" => Sitter.scss()
+        "html" => Sitter.html()
+        "json" => Sitter.json()
+        "yaml" => Sitter.yaml()
+        "markdown" => Sitter.markdown()
+        "markdown_inline" => Sitter.markdown_inline()
+        "bash" => Sitter.bash()
+        "toml" => Sitter.toml()
+        "dockerfile" => Sitter.dockerfile()
+        _ => 0
+    }
+}
+
+priv fn alias(name: str) -> str {
+    match name {
+        "ts" => "typescript"
+        "js" | "javascript" | "jsx" => "tsx"
+        "postcss" => "css"
+        "yml" => "yaml"
+        "sh" | "shell" | "zsh" | "shellscript" | "console" | "dotenv" | "env" => "bash"
+        "md" => "markdown"
+        "docker" => "dockerfile"
+        "jsonc" | "json5" => "json"
+        "xml" | "svg" => "html"
+        _ => name.lower()
+    }
+}
+
+priv fn Engine.language(mut e: Engine, wanted: str) -> Option<u64> needs { Sitter, std.sys.Fs } {
+    let name = alias(wanted)
+    if e.langs.view_of().find_index({ l => l.name == name }) is .Some(i) { return .Some(i) }
+    let raw = grammar(name)
+    if raw == 0 { return .None }
+    let .Some(highlights) = e.query(raw, "$name/highlights.scm") else { return .None }
+    let injections = e.query(raw, "$name/injections.scm")
+    let runs = e.query(raw, "$name/runnables.scm")
+    let styles: Vec<u8> = []
+    for n in highlights.names { styles.push(style_of(e.names, n)) }
+    e.langs.push(Language { name, raw, highlights: move highlights, injections: move injections, runs: move runs, styles: move styles })
+    .Some(e.langs.len() - 1)
+}
+
+/// `function.method.call` falls back to `function.method`, then `function`.
+pub fn style_of(names: Vec<str>, capture: str) -> u8 {
+    let end = capture.len()
+    while end > 0 {
+        if names.view_of().find_index({ n => n == capture[0..end] }) is .Some(i) { return (i + 1).to_u8() }
+        end -= 1
+        while end > 0 && capture.byte(end) != '.' { end -= 1 }
+    }
+    0
+}
+
+priv fn Engine.query(mut e: Engine, lang: u64, file: str) -> Option<Query> needs { Sitter, std.sys.Fs } {
+    let source = std.sys.Fs.read(std.path.join(e.dir, file)) catch { std.sys.IoError { .. } => return .None }
+    let offset: u32 = 0
+    let kind: u32 = 0
+    let raw = Sitter.query_new(lang, source, source.len().to_u32(), mut offset, mut kind)
+    if raw == 0 {
+        e.faults.push("$file: error $kind at byte $offset")
+        return .None
+    }
+    let room = Vec.filled<u8>(65536, 0)
+    let names: Vec<str> = []
+    for i in 0..Sitter.capture_count(raw) {
+        let n = Sitter.capture_name(raw, i, mut room)
+        names.push(std.text.from_utf8_slice(room.view_of()[0..n]) ?? "")
+    }
+    let patterns: Vec<Pattern> = []
+    for i in 0..Sitter.pattern_count(raw) {
+        let n = Sitter.predicates(raw, i, mut room)
+        patterns.push(read_pattern(room.view_of()[0..n], names))
+    }
+    .Some(Query { raw, names: move names, patterns: move patterns })
+}
+
+priv fn read_pattern(bytes: [u8], names: Vec<str>) -> Pattern {
+    let p = Pattern {}
+    let parts: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..bytes.len() {
+        if bytes[i] == 0x1F {
+            parts.push(std.text.from_utf8_slice(bytes[from..i]) ?? "")
+            from = i + 1
+        } else if bytes[i] == 0x1E {
+            add_test(mut p, parts, names)
+            parts.clear()
+            from = i + 1
+        }
+    }
+    p
+}
+
+/// A part without its `@` or `=` sign.
+priv fn word(part: str) -> str { part[1..part.len()].clone() }
+
+priv fn add_test(mut p: Pattern, parts: Vec<str>, names: Vec<str>) {
+    if parts.len() < 3 { return }
+    let kind = word(parts[0])
+    if kind == "set!" {
+        if word(parts[1]) == "language" || word(parts[1]) == "injection.language" { p.language = word(parts[2]) }
+        return
+    }
+    let .Some(capture) = names.view_of().find_index({ n => n == word(parts[1]) }) else { return }
+    let capture = capture.to_u32()
+    let want = !kind.starts_with("not-")
+    match kind {
+        "match?" | "not-match?" => {
+            let pattern = regex.Matcher.compile(word(parts[2]), regex.CompileOptions {}) catch { regex.Refused { .. } => return }
+            p.tests.push(.Match { capture, pattern: move pattern, want })
+        }
+        "eq?" | "not-eq?" | "any-of?" | "not-any-of?" => {
+            if parts[2].starts_with("@") {
+                let other = names.view_of().find_index({ n => n == word(parts[2]) }) ?? return
+                p.tests.push(.Same { capture, other: other.to_u32(), want })
+                return
+            }
+            let words: Vec<str> = []
+            for i in 2..parts.len() { words.push(word(parts[i])) }
+            p.tests.push(.Any { capture, words: move words, want })
+        }
+        _ => ()
+    }
+}
+
+priv fn cut(text: [u8], c: Capture) -> [u8] { text[c.at.start.to_u64()..c.at.end.to_u64()] }
+
+priv fn passes(p: Pattern, text: [u8], found: [Capture]) -> bool {
+    for t in p.tests {
+        match t {
+            .Match { capture, pattern, want } => {
+                for c in found { if c.index == capture && pattern.is_match_bytes_at(cut(text, c), 0) != want { return false } }
+            }
+            .Any { capture, words, want } => {
+                for c in found {
+                    if c.index != capture { continue }
+                    let s = cut(text, c)
+                    if words.view_of().any({ w => std.bytes.of_str(w).view_of().eq(s) }) != want { return false }
+                }
+            }
+            .Same { capture, other, want } => {
+                for a in found {
+                    for b in found { if a.index == capture && b.index == other && cut(text, a).eq(cut(text, b)) != want { return false } }
+                }
+            }
+        }
+    }
+    true
+}
+
+pub fn Tree.close(mut t: Tree) needs { Sitter } {
+    for l in t.layers { Sitter.tree_delete(l.tree) }
+    t.layers.clear()
+}
+
+@overflow(wrap)
+priv fn moved(at: u32, p: Point, e: Edit) -> (u32, Point) {
+    if at < e.old_end { return (std.num.min(at, e.new_end), p) }
+    let row = p.row + e.new_end_at.row - e.old_end_at.row
+    let col = if p.row == e.old_end_at.row { p.col + e.new_end_at.col - e.old_end_at.col } else { p.col }
+    (at + e.new_end - e.old_end, Point { row, col })
+}
+
+/// Call before the next `parse`, once per edit, in the order the edits were made.
+pub fn Tree.edit(mut t: Tree, e: Edit) needs { Sitter } {
+    for l in mut t.layers {
+        Sitter.tree_edit(l.tree, e)
+        if e.old_end >= l.range.start && e.start <= l.range.end { l.dirty = true }
+        if l.depth == 0 { continue }
+        if e.start < l.range.start || e.old_end <= l.range.start && e.start != l.range.start {
+            let (start, start_at) = moved(l.range.start, l.range.start_at, e)
+            l.range.start = start
+            l.range.start_at = start_at
+        }
+        let (end, end_at) = moved(l.range.end, l.range.end_at, e)
+        l.range.end = end
+        l.range.end_at = end_at
+    }
+}
+
+/// YAML with `{{ }}` in it, as Helm's: with what looks like a value in their place, or nothing where they have the line for themselves, byte for byte.
+/// `None` when there are none, or only in quotes and after `$`, where they are YAML as they stand.
+pub fn unveiled(text: [u8]) -> Option<Vec<u8>> {
+    let out: Vec<u8> = []
+    let found = false
+    let line: u64 = 0
+    let quotes: u64 = 0
+    let i: u64 = 0
+    while i + 1 < text.len {
+        let c = text[i]
+        if c == '\n' { line = i + 1; quotes = 0 } else if c == '"' || c == '\'' { quotes += 1 }
+        if c != '{' || text[i + 1] != '{' || quotes % 2 == 1 || i > 0 && text[i - 1] == '$' { i += 1; continue }
+        let end = i + 2
+        while end + 1 < text.len && !(text[end] == '}' && text[end + 1] == '}') { end += 1 }
+        if end + 1 >= text.len { break }
+        end += 2
+        if !found { found = true; out.push_bytes(text) }
+        let alone = blank(text[line..i])
+        let next = end
+        while next < text.len && text[next] != '\n' { next += 1 }
+        if !blank(text[end..next]) { alone = false }
+        for k in i..end { if text[k] != '\n' { out[k] = if alone { ' ' } else { 'x' } } }
+        i = end
+    }
+    if found { .Some(move out) } else { .None }
+}
+
+priv fn blank(s: [u8]) -> bool { for c in s { if c != ' ' && c != '\t' && c != '\r' { return false } }; true }
+
+pub fn Engine.parse(mut e: Engine, mut t: Tree, name: str, text: [u8]) needs { Sitter, std.sys.Fs } {
+    if name == "yaml" { if unveiled(text) is .Some(plain) {
+        // An edit can change what is read far from it: nothing is kept of the old tree.
+        t.close()
+        e.parse_all(mut t, name, plain)
+        return
+    } }
+    e.parse_all(mut t, name, text)
+}
+
+priv fn Engine.parse_all(mut e: Engine, mut t: Tree, name: str, text: [u8]) needs { Sitter, std.sys.Fs } {
+    let .Some(lang) = e.language(name) else { return }
+    let old = std.mem.take(mut t.layers)
+    let used = Vec.filled<bool>(old.len(), false)
+    let had: u64 = 0
+    // Layers come in the same order every time: the search goes on from the last one found.
+    let next: u64 = 1
+    if !old.is_empty() { had = old[0].tree; used[0] = true }
+    let _ = Sitter.set_language(e.parser, e.langs[lang].raw)
+    let _ = Sitter.set_ranges(e.parser, [])
+    t.layers.push(Layer { lang, tree: Sitter.parse(e.parser, had, text), range: Range { end: text.len().to_u32() }, depth: 0 })
+    if had != 0 { Sitter.tree_delete(had) }
+    let i: u64 = 0
+    while i < t.layers.len() {
+        let depth = t.layers[i].depth + 1
+        if depth <= MOST_DEPTH {
+            for inner in e.inner(t.layers[i], text) {
+                let .Some(lang) = e.language(inner.name) else { continue }
+                t.layers.push(e.layer(old, mut used, mut next, lang, inner.range, depth, text))
+            }
+        }
+        i += 1
+    }
+    for k in 0..old.len() { if !used[k] { Sitter.tree_delete(old[k].tree) } }
+}
+
+/// An untouched layer keeps its tree; a touched one is parsed again from it.
+priv fn Engine.layer(mut e: Engine, old: Vec<Layer>, mut used: Vec<bool>, mut next: u64, lang: u64, range: Range, depth: u64, text: [u8]) -> Layer needs { Sitter } {
+    let had: u64 = 0
+    for i in 0..old.len() {
+        let k = (next + i) % old.len()
+        let o = old[k]
+        if used[k] || o.lang != lang || o.depth != depth || o.range.start != range.start { continue }
+        used[k] = true
+        next = k + 1
+        if !o.dirty && o.range.end == range.end { return Layer { lang, tree: o.tree, range, depth } }
+        had = o.tree
+        break
+    }
+    let _ = Sitter.set_language(e.parser, e.langs[lang].raw)
+    let _ = Sitter.set_ranges(e.parser, [range])
+    let tree = Sitter.parse(e.parser, had, text)
+    if had != 0 { Sitter.tree_delete(had) }
+    Layer { lang, tree, range, depth }
+}
+
+/// The parts of a layer that are written in another language.
+priv fn Engine.inner(e: Engine, l: Layer, text: [u8]) -> Vec<Inner> needs { Sitter } {
+    let out: Vec<Inner> = []
+    let .Some(q) = e.langs[l.lang].injections else { return out }
+    let found = Vec.filled<Capture>(MOST_CAPTURES, Capture {})
+    let pattern: u32 = 0
+    let _ = Sitter.cursor_range(e.cursor, 0, std.u32.MAX)
+    Sitter.exec(e.cursor, q.raw, Sitter.root(l.tree))
+    loop {
+        let n = Sitter.next_match(e.cursor, mut found, mut pattern)
+        if n < 0 { break }
+        let got = found.view_of()[0..n.to_u64()]
+        let p = q.patterns[pattern.to_u64()]
+        if !passes(p, text, got) { continue }
+        let name = p.language.clone()
+        let range: Option<Range> = .None
+        for c in got {
+            match q.names[c.index.to_u64()] {
+                "language" | "injection.language" => name = std.text.from_utf8_slice(cut(text, c)) ?? ""
+                "content" | "injection.content" => range = .Some(c.at)
+                _ => ()
+            }
+        }
+        if range is .Some(r) { if r.end > r.start { out.push(Inner { name: move name, range: r }) } }
+    }
+    out
+}
+
+/// The innermost layer at `at`.
+priv fn Tree.layer_at(t: Tree, at: u64) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in 0..t.layers.len() {
+        let l = t.layers[i]
+        if at < l.range.start.to_u64() || at > l.range.end.to_u64() { continue }
+        if best is .Some(k) { if t.layers[k].depth > l.depth { continue } }
+        best = .Some(i)
+    }
+    best
+}
+
+/// The bracket that goes with the one at `at`. The outer `None`: the tree can't tell; the inner one: what is there is no bracket.
+pub fn Engine.partner(e: Engine, t: Tree, at: u64) -> Option<Option<u64>> needs { Sitter } {
+    let i = t.layer_at(at)?
+    if at >= t.layers[i].range.end.to_u64() { return .None }
+    let n = Sitter.partner(t.layers[i].tree, at.to_u32())
+    if n == -2 { .None } else if n == -1 { .Some(.None) } else { .Some(.Some(n.to_u64())) }
+}
+
+/// The smallest part of the tree that holds `from..to` and more. A language inside another ends where its own text does.
+pub fn Engine.around(e: Engine, t: Tree, from: u64, to: u64) -> Option<(u64, u64)> needs { Sitter } {
+    let best: Option<(u64, u64)> = .None
+    for l in t.layers {
+        if l.range.start.to_u64() > from || l.range.end.to_u64() < to { continue }
+        let start: u32 = 0
+        let end: u32 = 0
+        if !Sitter.around(l.tree, from.to_u32(), to.to_u32(), mut start, mut end) { continue }
+        let (lo, hi) = (std.num.max(start, l.range.start).to_u64(), std.num.min(end, l.range.end).to_u64())
+        if lo > from || hi < to || lo == from && hi == to { continue }
+        if best is .Some(b) { if b.1 - b.0 <= hi - lo { continue } }
+        best = .Some((lo, hi))
+    }
+    best
+}
+
+/// The node after `from..to`, or before it, in the innermost language that has one.
+pub fn Engine.beside(e: Engine, t: Tree, from: u64, to: u64, next: bool) -> Option<(u64, u64)> needs { Sitter } {
+    let best: Option<(u64, u64)> = .None
+    let least: u32 = std.u32.MAX
+    for l in t.layers {
+        if l.range.start.to_u64() > from || l.range.end.to_u64() < to || l.range.end - l.range.start >= least { continue }
+        let start: u32 = 0
+        let end: u32 = 0
+        if !Sitter.beside(l.tree, from.to_u32(), to.to_u32(), next, mut start, mut end) { continue }
+        least = l.range.end - l.range.start
+        best = .Some((start.to_u64(), end.to_u64()))
+    }
+    best
+}
+
+/// Whether a comment at `at` has to be written as in JSX.
+pub fn Engine.in_jsx(e: Engine, t: Tree, at: u64) -> bool needs { Sitter } {
+    let i = t.layer_at(at) ?? return false
+    e.langs[t.layers[i].lang].name == "tsx" && Sitter.in_jsx(t.layers[i].tree, at.to_u32())
+}
+
+/// The language at `at`, and the part of the text written in it.
+pub fn Engine.scope(e: Engine, t: Tree, at: u64) -> (str, u64, u64) {
+    let .Some(i) = t.layer_at(at) else { return ("", 0, std.u64.MAX) }
+    (e.langs[t.layers[i].lang].name.clone(), t.layers[i].range.start.to_u64(), t.layers[i].range.end.to_u64())
+}
+
+/// Something that can be run, by its name in the text at `at`.
+@derive(Eq)
+pub struct Spot { pub at: u64, pub name: str }
+
+/// What can be run in the bytes `from..to`: tests, and the scripts of a `package.json`. In the order of the text.
+pub fn Engine.spots(e: Engine, t: Tree, text: [u8], from: u64, to: u64) -> Vec<Spot> needs { Sitter } {
+    let out: Vec<Spot> = []
+    let found = Vec.filled<Capture>(MOST_CAPTURES, Capture {})
+    let (lo, hi) = (from.to_u32(), to.to_u32())
+    for l in t.layers {
+        let .Some(q) = e.langs[l.lang].runs else { continue }
+        if l.range.end <= lo || l.range.start >= hi { continue }
+        let pattern: u32 = 0
+        let _ = Sitter.cursor_range(e.cursor, lo, hi)
+        Sitter.exec(e.cursor, q.raw, Sitter.root(l.tree))
+        loop {
+            let n = Sitter.next_match(e.cursor, mut found, mut pattern)
+            if n < 0 { break }
+            let got = found.view_of()[0..n.to_u64()]
+            if !passes(q.patterns[pattern.to_u64()], text, got) { continue }
+            for c in got {
+                if q.names[c.index.to_u64()] != "name" || c.at.start < lo || c.at.start >= hi { continue }
+                let s = std.text.from_utf8_slice(cut(text, c)) ?? ""
+                let quoted = s.len() > 1 && (s.byte(0) == '"' || s.byte(0) == '\'')
+                let name = if quoted { s[1..s.len() - 1].clone().replace("\\\"", "\"").replace("\\'", "'") } else { s.clone() }
+                if !name.is_empty() { out.push(Spot { at: c.at.start.to_u64(), name: move name }) }
+            }
+        }
+    }
+    out.sort_by { a, b => a.at.cmp(b.at) }
+    out
+}
+
+/// Fills `out` with the styles of the bytes `from..to`.
+pub fn Engine.paint(e: Engine, t: Tree, text: [u8], from: u64, to: u64, mut out: Paint) needs { Sitter } {
+    out.from = from
+    out.styles.clear()
+    out.styles.resize_u8(to - from, 0)
+    let found = Vec.filled<Capture>(MOST_CAPTURES, Capture {})
+    let marks: Vec<Mark> = []
+    let lo = from.to_u32()
+    let hi = to.to_u32()
+    for l in t.layers {
+        if l.range.end <= lo || l.range.start >= hi { continue }
+        let q = e.langs[l.lang].highlights
+        let pattern: u32 = 0
+        marks.clear()
+        let _ = Sitter.cursor_range(e.cursor, lo, hi)
+        Sitter.exec(e.cursor, q.raw, Sitter.root(l.tree))
+        loop {
+            let n = Sitter.next_match(e.cursor, mut found, mut pattern)
+            if n < 0 { break }
+            let got = found.view_of()[0..n.to_u64()]
+            if !passes(q.patterns[pattern.to_u64()], text, got) { continue }
+            for c in got {
+                let style = e.langs[l.lang].styles[c.index.to_u64()]
+                if style != 0 && c.at.end > lo && c.at.start < hi { marks.push(Mark { from: c.at.start, to: c.at.end, pattern, style }) }
+            }
+        }
+        marks.sort_by { a, b => rank(a).cmp(rank(b)) }
+        for m in marks {
+            for i in std.num.max(m.from, lo)..std.num.min(m.to, hi) { out.styles[(i - lo).to_u64()] = m.style }
+        }
+    }
+}

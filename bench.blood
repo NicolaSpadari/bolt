@@ -1,0 +1,79 @@
+/// `blood run --release bolt.bench.main -- FILE`: what one key press costs before drawing.
+namespace bolt.bench
+
+const KEYS: u64 = 1000
+const ROWS: u64 = 60
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, bolt.syntax.Sitter, bolt.probe.Meter } {
+        let path = std.os.args()[0]
+        let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return 1 }
+        let theme = bolt.theme.load(std.sys.Fs.read("assets/themes/bolt_dark.json") ?? []) catch { bolt.theme.Bad { .. } => return 1 }
+        let e = bolt.syntax.Engine.new("assets/languages", theme.names)
+        let name = bolt.syntax.language_of(path)
+        let d = bolt.doc.Doc.new(move bytes)
+        let t = bolt.syntax.Tree {}
+        let p = bolt.syntax.Paint {}
+        let start = std.perf.now_ns()
+        e.parse(mut t, name, d.text.bytes)
+        let opened = std.perf.now_ns() - start
+        let line = d.text.lines() / 2
+        d.carets = [bolt.doc.Caret.at(d.text.line_end(line))]
+        // An old text that differs at the start, in the middle and at the end.
+        let old = d.text.bytes.clone()
+        let n = old.len()
+        for at in [10u64, n / 2, n - 10] { old[at] = 'Q' }
+        // As if a server had told the color of every word.
+        let tokens: Vec<bolt.semantic.Token> = []
+        for i in 0..d.text.len() { if bolt.doc.class(d.text.bytes[i]) == 1 && (i == 0 || bolt.doc.class(d.text.bytes[i - 1]) != 1) { let w = d.word_at(i); tokens.push(bolt.semantic.Token { from: w.lo().to_u32(), to: w.hi().to_u32(), style: 1 }) } }
+        let edit: Vec<u64> = []
+        let changes: Vec<u64> = []
+        let told: Vec<u64> = []
+        let parse: Vec<u64> = []
+        let paint: Vec<u64> = []
+        let cover: Vec<u64> = []
+        let whole: Vec<u64> = []
+        let slow = ""
+        for i in 0..KEYS {
+            let a = std.perf.now_ns()
+            let work = bolt.probe.Meter.worked_ns()
+            if i % 8 == 7 { d.enter(bolt.doc.Place { lang: "" }) } else { d.insert("x", a) }
+            let b = std.perf.now_ns()
+            for s in d.splices { t.edit(s.edit) }
+            let splices = std.mem.take(mut d.splices)
+            e.parse(mut t, name, d.text.bytes)
+            let c = std.perf.now_ns()
+            let top = d.text.line_of(d.main().head) - ROWS / 2
+            e.paint(t, d.text.bytes, d.text.line_start(top), d.text.line_end(std.num.min(top + ROWS, d.text.lines() - 1)), mut p)
+            let z = std.perf.now_ns()
+            let marks = bolt.app.hunks(old, d.text.bytes).len() + bolt.app.clashes(d.text).len()
+            let y = std.perf.now_ns()
+            changes.push(y - z)
+            // Five lines against the five after them: the largest change whose words are told.
+            let some = [std.text.from_utf8_lossy(d.text.bytes.view_of()[d.text.line_start(k)..d.text.line_start(k + 5)]) for k in [top, top + 5]]
+            let w = std.perf.now_ns()
+            marks += bolt.app.changed_words(some[0], some[1], name).0.len()
+            told.push(std.perf.now_ns() - w)
+            if marks == 0 { return 1 }
+            let follow = std.perf.now_ns()
+            for s in splices { bolt.semantic.follow(mut tokens, s.edit.start, s.edit.old_end, s.text) }
+            bolt.semantic.cover(tokens, mut p)
+            cover.push(std.perf.now_ns() - follow)
+            edit.push(b - a)
+            parse.push(c - b)
+            paint.push(z - c)
+            whole.push(y - a)
+            if y - a > 4_000_000 { slow.push("key $i: ${(y - a) / 1000} us, of work ${(bolt.probe.Meter.worked_ns() - work) / 1000} us\n") }
+        }
+        let out = "${d.text.lines()} lines, ${d.text.len()} bytes, first parse and queries ${opened / 1000} us\n"
+        for (label, times) in [("edit ", edit), ("parse", parse), ("paint", paint), ("git  ", changes), ("whole", whole), ("words of a change, besides", told), ("${tokens.len()} tokens, besides", cover)] {
+            let sorted = times.clone()
+            sorted.sort()
+            out.push("$label p50 ${sorted[KEYS / 2] / 1000} us  p99 ${sorted[KEYS * 99 / 100] / 1000} us  worst ${sorted[KEYS - 1] / 1000} us\n")
+        }
+        out.push(slow)
+        std.sys.Stdio.write_out(out) catch { std.sys.IoError { .. } => return 1 }
+        t.close()
+        0
+    }
+}

@@ -1,0 +1,416 @@
+diff --git a/app.blood b/app.blood
+index 7cdf45b..85f51b5 100644
+--- a/app.blood
++++ b/app.blood
+@@ -240,6 +240,7 @@ pub struct App {
+     drafted: str = ""
+     pub finder: bolt.finder.Finder = bolt.finder.Finder {}
+     pub habits: Habits = Habits {}
++    pub quick: Quick = Quick {}
+     /// While `↑` and `↓` bring back the words of the palette: what had been typed, and the ones brought.
+     recalled: Option<(str, str)> = .None
+     pub glimpse: Glimpse = Glimpse {}
+diff --git a/commands.blood b/commands.blood
+index 7174966..849bd8f 100644
+--- a/commands.blood
++++ b/commands.blood
+@@ -33,11 +33,11 @@ pub enum Cmd {
+     TypeDefinition, Implementation, DefinitionSide, Organize, InlayHints, CutText, CopyText, PasteText, ServerLog(u64), ServerInfo(u64)
+     // Of the tabs with changes, and from one change to the next.
+     DiffBases, DiffBase(u64), DiffBrief, GitStageFile, GitUnstageFile, GitStageNext, GitUnstageNext, GitToggleHunk, GitOpenHunk, GitOpenHunks
+-    SeekSelection, TogglePanel, SelectPrevious, EnclosingBracket, Center, PreviousSibling, NextSibling, NextPart, PreviousPart, MoveTabLeft, MoveTabRight, CloseRest, TakeToast
++    SeekSelection, TogglePanel, SelectPrevious, EnclosingBracket, Center, PreviousSibling, NextSibling, NextPart, PreviousPart, MoveTabLeft, MoveTabRight, CloseRest, TakeToast, QuickSearch
+ }
+ 
+ /// The ones of the command palette, in its order.
+-const LISTED: [Cmd; 205] = [
++const LISTED: [Cmd; 206] = [
+     .Files, .Line, .Symbols, .Globals, .Find, .Replace, .FindNext, .FindPrevious,
+     .Comment, .MoveUp, .MoveDown, .CopyUp, .CopyDown, .DeleteLine, .LineBelow, .LineAbove, .SelectEach, .CaretAbove, .CaretBelow, .Bracket,
+     .Fold, .Unfold, .ToggleFold, .FoldAll, .UnfoldAll, .QuickFix, .FixAll, .Format, .FormatPart,
+@@ -59,11 +59,11 @@ const LISTED: [Cmd; 205] = [
+     .CloseLeft, .PinTab, .SaveAll, .CopyPermalink, .OpenPermalink,
+     .TypeDefinition, .Implementation, .DefinitionSide, .Organize, .InlayHints,
+     .DiffBrief, .GitStageFile, .GitUnstageFile, .GitStageNext, .GitUnstageNext, .GitToggleHunk, .GitOpenHunk, .GitOpenHunks,
+-    .SeekSelection, .TogglePanel, .SelectPrevious, .EnclosingBracket, .Center, .PreviousSibling, .NextSibling, .NextPart, .PreviousPart, .MoveTabLeft, .MoveTabRight, .CloseRest, .TakeToast,
++    .SeekSelection, .TogglePanel, .SelectPrevious, .EnclosingBracket, .Center, .PreviousSibling, .NextSibling, .NextPart, .PreviousPart, .MoveTabLeft, .MoveTabRight, .CloseRest, .TakeToast, .QuickSearch,
+ ]
+ 
+ /// VS Code's names, for the keymap.
+-const IDS: [(Cmd, str); 232] = [
++const IDS: [(Cmd, str); 233] = [
+     (.NewFile, "explorer.newFile"),
+     (.NewFolder, "explorer.newFolder"),
+     (.Rename, "renameFile"),
+@@ -296,6 +296,7 @@ const IDS: [(Cmd, str); 232] = [
+     (.MoveTabRight, "workbench.action.moveEditorRightInGroup"),
+     (.CloseRest, "workbench.action.closeOtherTabsAndPanes"),
+     (.TakeToast, "notification.acceptPrimaryAction"),
++    (.QuickSearch, "workbench.action.quickTextSearch"),
+ ]
+ 
+ /// Its name and its keys.
+@@ -551,6 +552,7 @@ pub fn words(c: Cmd) -> (str, str) {
+         .MoveTabLeft => ("Move Editor Left", "⌃⇧⇞")
+         .MoveTabRight => ("Move Editor Right", "⌃⇧⇟")
+         .CloseRest => ("Close Other Tabs and Panes", "⌃⌥⌘W")
++        .QuickSearch => ("Quick Search…", "")
+         .TakeToast => ("Do What the Message Offers", "⌥⇧↩")
+         .GitOpenHunks => ("Open All Changes of the File", "⌘\"")
+     }
+@@ -743,7 +745,7 @@ pub fn App.offered(a: App) -> Vec<Cmd> {
+             .Preview | .PreviewSide | .PreviewFollow => a.has_page()
+             .WordWrap => !a.files.is_empty() && !a.on_page(a.pane) && a.files[a.here()].picture.is_none()
+             .PageWidth => !a.files.is_empty() && a.on_page(a.pane)
+-            .Search(_) => !a.tree.root.is_empty()
++            .Search(_) | .QuickSearch => !a.tree.root.is_empty()
+             .CopyPermalink | .OpenPermalink => a.permalink().is_some()
+             .GitClone | .Source => !a.root.is_empty()
+             .NextChange | .PreviousChange | .GitStageHunk | .GitUnstageHunk | .GitRevertHunk | .GitStageNext | .GitUnstageNext | .GitToggleHunk | .GitOpenHunk | .GitOpenHunks | .GitChanges | .GitHistory => !a.files.is_empty() && !a.source.state.root.is_empty()
+@@ -871,6 +873,7 @@ pub fn App.run(mut a: App, c: Cmd) needs { bolt.syntax.Sitter } {
+         .OpenFolder => a.effects.push(.Pick)
+         .OpenRecent => a.open_projects()
+         .Search(x) => a.hunt_act(x)
++        .QuickSearch => a.open_quick()
+         .Problems => a.toggle_problems()
+         .NextProblem => if !a.files.is_empty() { a.next_problem(true) }
+         .PreviousProblem => if !a.files.is_empty() { a.next_problem(false) }
+@@ -1010,6 +1013,7 @@ pub fn App.refresh_finder(mut a: App) {
+     if a.finder.kind() is .Line && !a.files.is_empty() { let d = a.files[a.here()].doc; let at = d.main().head; a.finder.line = d.text.line_of(at) + 1; a.finder.of = d.text.lines(); a.finder.column = d.col_of(at) + 1 }
+     if a.finder.kind() is .Refs | .Words { a.source.offered = a.offered_refs(); commands = a.picking_lines() }
+     if a.finder.kind() is .Tabs { commands = a.tab_lines() }
++    if a.finder.kind() is .Texts { commands = a.quick_lines() }
+     a.finder.room = std.num.max(a.h - bolt.finder.TOP - STATUS_H - 100.0, 80.0)
+     a.finder.refresh(recent, commands)
+     a.finder.foot = !a.foot_deeds().is_empty()
+@@ -1036,6 +1040,7 @@ fn App.accept_line(mut a: App) needs { bolt.syntax.Sitter } {
+     if a.finder.kind() is .Line { let (line, col, _) = a.finder.goal(); a.jump(line, col); return }
+     if a.finder.lines.is_empty() { return }
+     let at = a.finder.lines[a.finder.pick].at
++    if a.finder.kind() is .Texts { if a.quick_goal(at) is .Some((path, at)) { a.effects.push(.Goto { path, at }) }; return }
+     if a.finder.kind() is .Places { a.go_to_place(a.places[at].clone()); return }
+     if a.finder.kind() is .Symbols { let i = a.here(); if at < a.files[i].symbols.len() { let s = a.files[i].symbols[at].name_at; a.arrive(s) }; return }
+     if a.finder.kind() is .Globals { a.effects.push(.Goto { path: a.globals[at].path.clone(), at: a.globals[at].name_at }); return }
+diff --git a/finder.blood b/finder.blood
+index 574ff68..76bf197 100644
+--- a/finder.blood
++++ b/finder.blood
+@@ -23,10 +23,10 @@ const MOST: u64 = 100
+ pub struct Line { pub label: str, pub detail: str = "", pub keys: str = "", pub icon: u32 = 0, pub at: u64 = 0, pub label_marks: Vec<u64> = [], pub detail_marks: Vec<u64> = [], pub depth: u64 = 0, pub ink: str = "", pub from_start: bool = false, pub head: str = "", pub sub: str = "", pub tag: str = "", pub sign: u32 = 0, pub lit: bool = false, pub used: bool = false }
+ 
+ @derive(Copy, Eq)
+-pub enum Kind { Files, Commands, Line, Projects, Places, Symbols, Globals, Refs, Words, Languages, Tabs }
++pub enum Kind { Files, Commands, Line, Projects, Places, Symbols, Globals, Refs, Words, Languages, Tabs, Texts }
+ 
+-/// With `always` it is there whatever is typed. `used`: the ones that were run come first, from 1 on.
+-pub struct Command { pub label: str, pub keys: str, pub detail: str = "", pub depth: u64 = 0, pub ink: str = "", pub from_start: bool = false, pub head: str = "", pub sub: str = "", pub tag: str = "", pub sign: u32 = 0, pub lit: bool = false, pub always: bool = false, pub icon: u32 = 0, pub used: u64 = 0 }
++/// With `always` it is there whatever is typed. `lit_at` and `lit_n` are the bytes that match. `used`: the ones that were run come first, from 1 on.
++pub struct Command { pub label: str, pub keys: str, pub detail: str = "", pub depth: u64 = 0, pub ink: str = "", pub from_start: bool = false, pub head: str = "", pub sub: str = "", pub tag: str = "", pub sign: u32 = 0, pub lit: bool = false, pub always: bool = false, pub icon: u32 = 0, pub used: u64 = 0, pub lit_at: u64 = 0, pub lit_n: u64 = 0 }
+ 
+ pub struct Finder {
+     pub open: bool = false
+@@ -131,6 +131,7 @@ pub fn Finder.refresh(mut f: Finder, recent: Vec<str>, commands: Vec<Command>) {
+         .Files => f.list_files(recent)
+         .Commands | .Projects | .Places | .Symbols | .Globals | .Languages => f.list_commands(commands)
+         .Refs | .Tabs => f.list_plain(commands)
++        .Texts => list_texts(commands)
+         .Words => [Line { label: c.label.clone(), keys: c.keys.clone() } for c in commands]
+         .Line => {
+             let (line, col, far) = f.goal()
+@@ -238,6 +239,18 @@ priv fn Finder.list_plain(f: Finder, commands: Vec<Command>) -> Vec<Line> {
+     out
+ }
+ 
++/// All of them, under the names of their files.
++fn list_texts(commands: Vec<Command>) -> Vec<Line> {
++    let head = ""
++    let out: Vec<Line> = []
++    for i in 0..commands.len() {
++        let c = commands[i]
++        out.push(Line { label: c.label.clone(), keys: c.keys.clone(), at: i, label_marks: [k for k in c.lit_at..c.lit_at + c.lit_n], head: if c.head == head { "" } else { c.head.clone() } })
++        head = c.head.clone()
++    }
++    out
++}
++
+ priv fn Finder.list_commands(f: Finder, commands: Vec<Command>) -> Vec<Line> {
+     let query = (if f.fixed.is_some() { f.field.value.clone() } else { f.field.value[1..f.field.value.len()].clone() }).trim()
+     let labels: Vec<str> = [c.label.clone() for c in commands]
+@@ -284,7 +297,7 @@ fn Finder.most(f: Finder) -> f32 {
+ 
+ /// The box on a window `w` by `h`.
+ pub fn Finder.frame(f: Finder, w: f32, h: f32) -> ui.Rect {
+-    let wide = std.num.min(if f.beside { W * 2.0 } else { match f.kind() { .Commands => 570.0, .Tabs => 420.0, _ => W } }, w - 20.0)
++    let wide = std.num.min(if f.beside { W * 2.0 } else { match f.kind() { .Commands => 570.0, .Texts => 720.0, .Tabs => 420.0, _ => W } }, w - 20.0)
+     let list = if f.beside { f.most() } else { std.num.max(std.num.min(f.whole, f.most()), std.num.max(std.num.min(f.floor, f.most()), ROW_H)) }
+     let high = f.above() + list + LIST_PAD * 2.0 + (if f.foot { FOOT_H } else { 0.0 })
+     if f.low is .Some(x) { return ui.Rect { x: std.num.max(std.num.min(x, w - wide - 8.0), 4.0), y: h - bolt.app.STATUS_H - 4.0 - high, w: wide, h: high } }
+diff --git a/hunt.blood b/hunt.blood
+index b060cb9..6015d97 100644
+--- a/hunt.blood
++++ b/hunt.blood
+@@ -150,9 +150,11 @@ fn App.hunt_soon(mut a: App, after: u64, quiet: bool) {
+ }
+ 
+ /// When `tick_hunt` has something to do.
+-pub fn App.next_hunt(a: App) -> Option<u64> { a.hunt.due }
++/// While the quick search is open the panel waits.
++pub fn App.next_hunt(a: App) -> Option<u64> { if a.quick_open() { a.quick.due } else { a.hunt.due } }
+ 
+ fn App.tick_hunt(mut a: App) {
++    if a.quick_open() { a.tick_quick(); return }
+     let at = a.hunt.due ?? return
+     if a.now < at { return }
+     a.hunt.due = .None
+@@ -184,10 +186,15 @@ fn App.start_hunt(mut a: App, quiet: bool) {
+     }
+     a.hunt.busy = !a.hunt.ran.what.is_empty()
+     if !a.hunt.busy { a.hunt.found = []; a.hunt.limit = false; a.lay_hunt() }
+-    let open: Vec<bolt.search.Open> = [bolt.search.Open { path: t.path.clone(), bytes: t.doc.text.bytes.clone() } for t in a.files if a.hunt.busy && t.picture.is_none() && !t.is_ghost() && !t.is_new() && (t.doc.is_dirty() || !under(t.path, a.root))]
++    let open: Vec<bolt.search.Open> = if a.hunt.busy { a.unsaved_texts() } else { [] }
+     a.hunt.asks.push(bolt.search.Job { id: a.hunt.id, root: a.root.clone(), query: a.hunt.ran.clone(), open: move open, unfolded: a.tree.unfolded() })
+ }
+ 
++/// The open texts that differ from the disk, or that are out of the project.
++fn App.unsaved_texts(a: App) -> Vec<bolt.search.Open> {
++    [bolt.search.Open { path: t.path.clone(), bytes: t.doc.text.bytes.clone() } for t in a.files if t.picture.is_none() && !t.is_ghost() && !t.is_new() && (t.doc.is_dirty() || !under(t.path, a.root))]
++}
++
+ fn App.stop_hunt(mut a: App) {
+     a.hunt.id += 1
+     a.hunt.busy = false
+@@ -198,6 +205,7 @@ fn App.stop_hunt(mut a: App) {
+ /// Takes what the thread has found.
+ pub fn App.take_hits(mut a: App, id: u64, move found: Vec<bolt.search.Found>, end: Option<bolt.search.End>) {
+     if id != a.hunt.id { return }
++    if id == a.quick.id { a.take_quick(move found, end); return }
+     if a.hunt.quiet { for f in move found { a.hunt.fresh.push(f) } } else {
+         if !a.hunt.begun { a.hunt.begun = true; a.hunt.found = []; a.hunt.pick = .None; a.hunt.top = 0.0 }
+         for f in move found { a.hunt.found.push(f) }
+diff --git a/outline.blood b/outline.blood
+index d7fc59f..7c2a421 100644
+--- a/outline.blood
++++ b/outline.blood
+@@ -139,6 +139,7 @@ fn App.peek(mut a: App) {
+ /// Closes the finder. `back`: nothing was chosen, the text goes where it was.
+ fn App.close_finder(mut a: App, back: bool) {
+     if !a.finder.open { return }
++    if a.quick_open() { a.end_quick() }
+     a.finder.open = false
+     a.peeked = .None
+     let .Some((path, top, left)) = a.finder.from else { return }
+diff --git a/picker.blood b/picker.blood
+index 768ba95..271f5d4 100644
+--- a/picker.blood
++++ b/picker.blood
+@@ -40,6 +40,7 @@ fn App.foot_deeds(a: App) -> Vec<(Deed, str, str, bool)> {
+         } else if a.source.picking is .Shelves && some { [(.Erase(i), "Drop", "⌃⇧⌫", false), (.View(i), "View", "⌃⇧V", false), (.Pop(i), "Pop", "⌘↩", false), (.Accept, "Apply", "↩", false)] } else { [] }
+         .Files => [(.Beside, "Preview", "⌥⌘P", true), (.Second, "Split Right", "⌘↩", false), (.Accept, "Open", "↩", false)]
+         .Commands => if some { [(.Second, if a.finder.lines[i].keys.is_empty() { "Add Keybinding…" } else { "Change Keybinding…" }, "⌘↩", false), (.Accept, "Run", "↩", false)] } else { [] }
++        .Texts => if some { [(.Second, "Open in Search Panel", "⌘↩", false), (.Accept, "Open", "↩", false)] } else { [] }
+         .Projects => if some { [(.OpenFolder, "Open Local Folder", "⌘O", true), (.Erase(i), "Remove", "⇧⌫", false), (.Accept, "Open", "↩", false)] } else { [(.OpenFolder, "Open Local Folder", "⌘O", true)] }
+         _ => []
+     }
+@@ -134,6 +135,7 @@ fn App.do_deed(mut a: App, d: Deed) needs { bolt.syntax.Sitter } {
+             .Refs => { let name = a.typed_name(); let base = a.main_ref(); if a.names_new() && !base.is_empty() { a.close_finder(true); a.tell_git(.Create { name, base }) } }
+             .Files => if !a.finder.lines.is_empty() { a.split(.Right); a.accept_line() }
+             .Commands => a.run(.Keymap)
++            .Texts => a.quick_to_panel()
+             _ => ()
+         }
+         .Branches => if !(a.source.picking is .Checkout) { a.choose_from(.Checkout) }
+diff --git a/picker_view.blood b/picker_view.blood
+index 10d085a..1583cae 100644
+--- a/picker_view.blood
++++ b/picker_view.blood
+@@ -53,6 +53,7 @@ fn nothing(a: bolt.app.App) -> str {
+         .Globals => if typed < 2 { "Type the name of a symbol" } else { "No matches" }
+         .Symbols => if typed < 2 { "No symbols in this file" } else { "No matches" }
+         .Projects => "No recent projects"
++        .Texts => if f.field.value.is_empty() { "Type what to search" } else if a.quick.busy { "Searching…" } else { "No matches" }
+         _ => "No matches"
+     }
+ }
+diff --git a/quick.blood b/quick.blood
+new file mode 100644
+index 0000000..f62dd55
+--- /dev/null
++++ b/quick.blood
+@@ -0,0 +1,112 @@
++/// A search in the whole project without leaving the text: a field, the lines that match, one press to go there. It uses the engine of the
++/// search panel, one search at a time: the panel's own waits meanwhile, and starts again after.
++namespace bolt.app
++
++/// As many matches are listed. For more there is the panel.
++const QUICK_MOST: u64 = 300
++
++pub struct Quick {
++    /// The number of its last search, what it was for, and when the next one starts.
++    id: u64 = 0
++    ran: str = ""
++    due: Option<u64> = .None
++    pub busy: bool = false
++    /// The panel was searching when it began.
++    broke: bool = false
++    found: Vec<bolt.search.Found> = []
++}
++
++pub fn App.quick_open(a: App) -> bool { a.finder.open && a.finder.kind() is .Texts }
++
++/// Opens on what is selected, or on the words of the last time.
++fn App.open_quick(mut a: App) {
++    if a.root.is_empty() { return }
++    let words = a.quick.ran.clone()
++    if !a.files.is_empty() && !a.on_page(a.pane) && a.files[a.here()].picture.is_none() {
++        let d = a.files[a.here()].doc
++        let c = d.main()
++        let s = std.text.from_utf8_lossy(d.text.bytes.view_of()[c.lo()..c.hi()])
++        if !s.trim().is_empty() && !s.contains("\n") { words = s }
++    }
++    a.quick = Quick { broke: a.hunt.busy }
++    a.open_finder("")
++    a.finder.fixed = .Some(.Texts)
++    a.finder.hint = "Search in all files"
++    a.finder.fill(words)
++    a.refresh_finder()
++    if a.quick.due.is_some() { a.quick.due = .Some(a.now) }
++}
++
++/// The lines of the list. Other words are searched a moment after the last letter.
++fn App.quick_lines(mut a: App) -> Vec<bolt.finder.Command> {
++    let words = a.finder.field.value.clone()
++    if words != a.quick.ran {
++        a.quick.ran = words.clone()
++        a.quick.due = .Some(a.now + QUICK_NS)
++        a.quick.busy = true
++        if words.is_empty() { a.halt_quick(); a.quick.found = [] }
++    }
++    let out: Vec<bolt.finder.Command> = []
++    for f in a.quick.found { for h in f.hits {
++        let before = h.before.trim_start()
++        let was = h.was[0..h.was.find("\n") ?? h.was.len()].clone()
++        out.push(bolt.finder.Command { label: "$before$was${h.after}".replace("\t", " "), keys: "${h.at.line + 1}", head: f.rel.clone(), lit_at: before.len(), lit_n: was.len() })
++    } }
++    out
++}
++
++const QUICK_NS: u64 = 150_000_000
++
++fn App.tick_quick(mut a: App) {
++    let at = a.quick.due ?? return
++    if a.now < at { return }
++    a.quick.due = .None
++    a.hunt.id += 1
++    a.quick.id = a.hunt.id
++    a.quick.found = []
++    a.hunt.asks.push(bolt.search.Job { id: a.quick.id, root: a.root.clone(), query: bolt.search.Query { what: a.quick.ran.clone() }, open: a.unsaved_texts(), unfolded: a.tree.unfolded() })
++}
++
++/// Nobody waits for the rest any more.
++fn App.halt_quick(mut a: App) {
++    a.quick.due = .None
++    if !a.quick.busy { return }
++    a.quick.busy = false
++    if a.quick.id > 0 { a.hunt.id += 1; a.quick.id = 0; a.hunt.asks.push(bolt.search.Job { id: a.hunt.id, root: "", query: bolt.search.Query { what: "" } }) }
++}
++
++/// The finder closes: the panel goes on with its own search.
++fn App.end_quick(mut a: App) {
++    a.halt_quick()
++    if std.mem.replace(mut a.quick.broke, false) && a.hunt.due.is_none() { a.hunt.late = a.hunt.quiet; a.hunt.due = .Some(a.now) }
++}
++
++fn App.take_quick(mut a: App, move found: Vec<bolt.search.Found>, end: Option<bolt.search.End>) {
++    if !a.quick_open() { return }
++    let first = a.quick.found.is_empty()
++    for f in move found { a.quick.found.push(f) }
++    let n: u64 = 0
++    for f in a.quick.found { n += f.hits.len() }
++    if end.is_some() { a.quick.busy = false } else if n > QUICK_MOST { a.halt_quick() }
++    // The picked line stays: the new ones come after it.
++    let (pick, top) = (a.finder.pick, a.finder.top)
++    a.refresh_finder()
++    if !first && pick < a.finder.lines.len() { a.finder.pick = pick; a.finder.scroll(top) }
++}
++
++/// Where line `at` of the list is.
++fn App.quick_goal(a: App, at: u64) -> Option<(str, bolt.lsp.Span)> {
++    let left = at
++    for f in a.quick.found { if left < f.hits.len() { return .Some((f.path.clone(), f.hits[left].at)) }; left -= f.hits.len() }
++    .None
++}
++
++/// The same search in the panel, with all it can do.
++fn App.quick_to_panel(mut a: App) {
++    let words = a.finder.field.value.clone()
++    a.quick.broke = false
++    a.close_finder(true)
++    a.hunt.what.set(words)
++    a.show_view(.Search)
++    a.start_hunt(false)
++}
+diff --git a/quick_tests.blood b/quick_tests.blood
+new file mode 100644
+index 0000000..696f016
+--- /dev/null
++++ b/quick_tests.blood
+@@ -0,0 +1,59 @@
++/// The quick search, on real folders and with the engine of the panel.
++namespace bolt.quick_tests
++
++fn go(mut a: bolt.app.App) needs { std.sys.Fs, std.os.Libc, bolt.syntax.Sitter, std.tasks.Tasks } {
++    if a.quick.due.is_some() { a.quick.due = .Some(0) }
++    bolt.app.update(mut a, .Blink)
++    bolt.hunt_tests.serve(mut a, false)
++}
++
++fn told(a: bolt.app.App) -> str { std.text.join(["${if l.head.is_empty() { "" } else { "[${l.head}] " }}${l.label}:${l.keys}" for l in a.finder.lines], " | ") }
++
++test "the quick search lists the matches, goes to one, and hands over to the panel" {
++    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter, std.tasks.PoolTasks } {
++        let seen = bolt.files_tests.seen() { dir =>
++            std.sys.write_text("$dir/a.txt", "one\n  two one\n")?
++            std.sys.write_text("$dir/b.txt", "none\nsome\n")?
++            let a = bolt.app.App { settings: bolt.settings.Settings { autosave: false }, theme: bolt.theme.Theme {}, engine: bolt.syntax.Engine.new("assets/languages", []) }
++            a.start(dir)
++            a.open("$dir/b.txt")?
++            a.files[0].doc.carets = [bolt.doc.Caret { anchor: 1, head: 4 }]
++            a.run(.QuickSearch)
++            let out: Vec<str> = ["'${a.finder.field.value}' ${a.finder.lines.len()}"]
++            go(mut a)
++            out.push(told(a))
++            a.finder.field.set("two")
++            a.refresh_finder()
++            go(mut a)
++            out.push(told(a))
++            let id = a.files.len()
++            bolt.app.update(mut a, .Pressed(.Enter))
++            bolt.hunt_tests.serve(mut a, false)
++            let d = a.files[a.here()].doc
++            out.push("${a.files[a.here()].name} ${d.main().lo()} ${a.finder.open} $id")
++            // Opened again it has the last words; they can go to the panel.
++            a.files[a.here()].doc.carets = [bolt.doc.Caret.at(0)]
++            a.run(.QuickSearch)
++            go(mut a)
++            bolt.app.update(mut a, .Press(.Second))
++            bolt.hunt_tests.serve(mut a, false)
++            out.push("${a.finder.open} ${a.view is .Search} ${a.hunt.what.value} ${a.hunt.found.len()}")
++            // A search of the panel that was cut short starts again.
++            a.hunt.busy = true
++            a.run(.QuickSearch)
++            bolt.app.update(mut a, .Pressed(.Escape))
++            bolt.hunt_tests.serve(mut a, true)
++            out.push("${a.finder.open} ${a.hunt.busy} ${a.hunt.found.len()}")
++            for t in mut a.files { t.tree.close() }
++            out
++        }?
++        assert seen == [
++            "'one' 0",
++            "[a.txt] one:1 | two one:2 | [b.txt] none:1",
++            "[a.txt] two one:2",
++            "a.txt 6 false 1",
++            "false true two 1",
++            "false false 1",
++        ]
++    }
++}

@@ -1,0 +1,39 @@
+/// The words of the file as completions, for the languages whose files no server completes. The rules are Bolt's.
+namespace bolt.app
+
+/// From so many letters on, unless the user asks; and how many lines around the caret are read.
+const WORDS_LEAST: u64 = 3
+const WORDS_ROWS: u64 = 5000
+
+/// Stands for the server of what comes from no server.
+const NOBODY: u64 = std.u64.MAX
+
+/// The words near `head`, each once and in their order, but the one there. Those that begin with a digit only when it has one too.
+pub fn words_near(t: bolt.text.Text, head: u64) -> Vec<str> {
+    let line = t.line_of(head)
+    let i = t.line_start(line - std.num.min(line, WORDS_ROWS))
+    let end = t.line_end(std.num.min(line + WORDS_ROWS, t.lines() - 1))
+    let b = t.bytes.view_of()
+    let digits = false
+    let k = head
+    while k > 0 && bolt.doc.class(b[k - 1]) == 1 { k -= 1; digits = digits || b[k] >= '0' && b[k] <= '9' }
+    let seen: Set<str> = Set.new()
+    while i < end {
+        if bolt.doc.class(b[i]) != 1 { i += 1; continue }
+        let from = i
+        while i < end && bolt.doc.class(b[i]) == 1 { i += 1 }
+        if head >= from && head <= i || !digits && b[from] >= '0' && b[from] <= '9' { continue }
+        let _ = seen.insert(std.text.from_utf8_slice(b[from..i]) ?? continue)
+    }
+    let out = seen.items_view().to_vec()
+    out.sort()
+    out
+}
+
+/// Offers them when no server was asked. A Markdown text and a plain one are prose: nothing is offered there.
+fn App.offer_words(mut a: App, typed: str, from: u64) {
+    let t = a.here()
+    let head = a.files[t].doc.main().head
+    if a.menu.left > 0 || a.files[t].lang.is_empty() || a.files[t].lang == "markdown" || !typed.is_empty() && head - from < WORDS_LEAST { return }
+    a.menu.items = [bolt.lsp.Item { label: w.clone(), detail: "", filter: w.clone(), order: w.clone(), text: w.clone(), at: .None, kind: 1, server: NOBODY, known: true } for w in words_near(a.files[t].doc.text, head)]
+}

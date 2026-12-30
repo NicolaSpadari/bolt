@@ -1,0 +1,602 @@
+/// Git for the Source Control panel, on threads of its own: one reads, one does what is asked, one thing at a time.
+/// `pkg/git` reads; it can't write, so the `git` command does, and tells the little that the package doesn't know. The commands are
+/// VS Code's, but for the safety rules of `notes/features.md` 1.
+namespace bolt.repo
+
+@derive(Copy, Eq)
+pub enum Group { Merge, Staged, Changes }
+
+@derive(Copy, Eq)
+pub enum Kind { Modified, Added, Deleted, Renamed, Untracked, Conflict }
+
+/// A file in one of the groups. `rel` counts from the repository, `both` is a conflict that both sides wrote.
+@derive(Eq)
+pub struct Row { pub path: str, pub rel: str, pub group: Group, pub kind: Kind, pub both: bool = false }
+
+/// Without a repository `root` is empty; `branch` is empty when HEAD is detached, `oid` when there are no commits.
+pub struct State {
+    pub root: str = ""
+    pub git_dir: str = ""
+    pub branch: str = ""
+    pub oid: str = ""
+    pub upstream: str = ""
+    /// The upstream is still there.
+    pub tracked: bool = false
+    pub ahead: u64 = 0
+    pub behind: u64 = 0
+    pub rows: Vec<Row> = []
+    /// The first line of the message git has prepared for a merge.
+    pub message: str = ""
+    pub merging: bool = false
+    /// Names and addresses.
+    pub remotes: Vec<(str, str)> = []
+    /// The name of a linked worktree.
+    pub worktree: str = ""
+}
+
+/// `main` is the one a remote says is its first.
+pub struct Ref { pub name: str, pub remote: bool, pub upstream: str, pub ahead: u64, pub behind: u64, pub date: str, pub author: str, pub subject: str, pub main: bool = false }
+
+pub struct Stash { pub message: str, pub branch: str, pub date: str }
+
+@derive(Copy, Eq)
+pub enum Then { Nothing, Push, Sync }
+
+@derive(Copy, Eq)
+pub enum Shelve { Tracked, Everything, Staged }
+
+pub enum Act {
+    /// `clash` are the ones whose conflicts may still be there.
+    Stage { paths: Vec<str>, clash: Vec<str> }, Unstage(Vec<str>)
+    /// Puts this text in the index as the content of a file: how some of its changes are staged, or taken back.
+    Hold { path: str, text: Vec<u8> }
+    /// Tracked files come back from the index, the others go to the Trash.
+    Discard { tracked: Vec<str>, untracked: Vec<str> }
+    Erase(Vec<str>)
+    /// As they are in the last commit, also in the index.
+    Restore(Vec<str>)
+    Commit { message: str, amend: bool, all: bool, then: Then }
+    Undo { sure: bool }
+    Fetch, Pull { rebase: bool }, Push { force: bool }, Sync
+    Checkout(Ref), Create { name: str, base: str }, Rename(str), Delete { name: str, force: bool }, DeleteRemote(str), Merge(str), Clone { url: str, path: str }
+    Stash { message: str, what: Shelve }, Apply(u64), Pop(u64), Drop(u64), DropAll
+}
+
+/// How it went. `said` are git's words, `note` ours; `url` is where the pull request is made; `message` goes in the box;
+/// `doubt` is what to ask before doing `act` anyway. `committed`: whatever happened later, the commit is there.
+pub struct Report { pub act: Act, pub ok: bool = true, pub said: str = "", pub note: str = "", pub url: str = "", pub message: str = "", pub doubt: str = "", pub committed: bool = false }
+
+/// Of a file in the repository of a folder: how it is in the index and in HEAD, or in the two commits of a comparison.
+pub struct Sides { pub key: str, pub path: str, pub old: str, pub new: str }
+
+pub struct Commit { pub oid: str, pub author: str, pub time: u64, pub subject: str }
+
+/// All that a commit says of itself. `date` is in the time of here.
+pub struct Told { pub oid: str, pub author: str, pub email: str, pub date: str, pub tags: Vec<str>, pub message: str }
+
+/// A commit of a file's history: `path` is what the file was called then.
+pub struct Past { pub oid: str, pub short: str, pub author: str, pub date: str, pub subject: str, pub path: str }
+
+pub enum Ask { Read(str), Do(str, Act), Refs(str), Stashes(str), Sides(str, Vec<Sides>), Blame { dir: str, path: str, oid: str }, History { dir: str, path: str }, Touched { dir: str, rev: str }, Told { dir: str, oid: str } }
+
+/// What the `git` command answers to a question.
+fn asked(cwd: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let all: Vec<str> = ["--no-optional-locks"]
+    for a in args { all.push(a.clone()) }
+    try { .Some(std.sys.Process.run(std.sys.Command { args: move all, cwd: cwd.clone(), ..std.sys.command("git") })?.stdout) } catch { std.sys.IoError { .. } => .None, std.sys.Nonzero { .. } => .None }
+}
+
+/// The same, empty when it fails.
+fn quick(cwd: str, args: Vec<str>) -> str needs { std.sys.Process } { asked(cwd, args) ?? "" }
+
+/// The first line of `MERGE_MSG` that says something.
+pub fn headline(text: str) -> str {
+    for l in text.lines() { if !l.trim().is_empty() && !l.starts_with("#") { return l.trim() } }
+    ""
+}
+
+/// The rows of the panel. A file staged and then changed again has two.
+fn rows(repo: git.Repo) -> Vec<Row> needs { std.sys.Fs, std.sys.Process } fails { git.Error, std.sys.IoError } {
+    let out: Vec<Row> = []
+    let came = false
+    let went = false
+    for e in git.status.status(repo, git.status.Options.default())? {
+        let path = "${repo.root}/${e.path}"
+        let rel = e.path.clone()
+        let clash: Option<(Kind, bool)> = match e.conflict {
+            .None => .None
+            .BothAdded | .BothModified => .Some((.Conflict, true))
+            .AddedByUs | .AddedByThem => .Some((.Conflict, false))
+            _ => .Some((.Deleted, false))
+        }
+        if clash is .Some((kind, both)) { out.push(Row { path, rel, group: .Merge, kind, both }); continue }
+        let staged: Option<Kind> = match e.index { .Unchanged => .None, .Added => .Some(.Added), .Deleted => .Some(.Deleted), _ => .Some(.Modified) }
+        let changed: Option<Kind> = match e.worktree { .Unchanged | .Ignored => .None, .Added => .Some(.Added), .Deleted => .Some(.Deleted), .Untracked => .Some(.Untracked), _ => .Some(.Modified) }
+        came = came || staged == .Some(.Added)
+        went = went || staged == .Some(.Deleted)
+        if staged is .Some(kind) { out.push(Row { path: path.clone(), rel: rel.clone(), group: .Staged, kind }) }
+        if changed is .Some(kind) { out.push(Row { path, rel, group: .Changes, kind }) }
+    }
+    // The package takes a renamed file for one that went and one that came.
+    if came && went {
+        let f = quick(repo.root, ["diff", "--cached", "--name-status", "-M", "-z", "--diff-filter=R"]).split("\0")
+        let i: u64 = 0
+        while i + 2 < f.len() {
+            let old = f[i + 1].clone()
+            out.retain { r => !(r.group is .Staged && r.rel == old) }
+            for r in mut out { if r.group is .Staged && r.rel == f[i + 2] { r.kind = .Renamed } }
+            i += 3
+        }
+    }
+    out.sort_by { a, b => if a.group != b.group { rank(a.group).cmp(rank(b.group)) } else { a.rel.cmp(b.rel) } }
+    out
+}
+
+fn rank(g: Group) -> u64 { match g { .Merge => 0, .Staged => 1, .Changes => 2 } }
+
+/// Everything the panel and the status bar show about the project in `dir`.
+pub fn read(dir: str) -> State needs { std.sys.Fs, std.sys.Process } {
+    let repo = git.index.resolve(dir) catch { _ => return State {} }
+    if repo.root.is_empty() { return State {} }
+    let s = State { root: repo.root.clone(), git_dir: repo.git_dir.clone() }
+    try {
+        s.rows = rows(repo)?
+        s.branch = git.refs.head_branch(repo)? ?? ""
+        s.oid = if git.refs.resolve_head(repo)? is .Some(o) { o.to_hex() } else { "" }
+    } catch { _ => return State {} }
+    if !s.branch.is_empty() {
+        let f = quick(repo.root, ["for-each-ref", "--format=%(upstream:short)%09%(upstream:track,nobracket)", "refs/heads/${s.branch}"]).trim().split("\t")
+        s.upstream = f[0].clone()
+        let track = if f.len() > 1 { f[1].clone() } else { "" }
+        s.tracked = !s.upstream.is_empty() && track != "gone"
+        let (ahead, behind) = counts(track)
+        s.ahead = ahead
+        s.behind = behind
+    }
+    if repo.git_dir != repo.common_dir { s.worktree = std.path.file_name(repo.root) ?? "" }
+    s.message = headline(std.sys.Fs.read_text("${repo.git_dir}/MERGE_MSG") ?? "")
+    s.merging = std.sys.Fs.exists("${repo.git_dir}/MERGE_HEAD") ?? false
+    for l in quick(repo.root, ["config", "--get-regexp", "^remote\\..*\\.url"]).lines() {
+        let cut = l.find(".url ") ?? continue
+        if cut > 7 { s.remotes.push((l[7..cut].clone(), l[cut + 5..l.len()].clone())) }
+    }
+    s
+}
+
+/// `ahead 2, behind 1`
+fn counts(track: str) -> (u64, u64) {
+    let out: (u64, u64) = (0, 0)
+    for p in track.split(",") {
+        let t = p.trim()
+        if t.starts_with("ahead ") { out = (std.num.parse_u64(t[6..t.len()]) ?? 0, out.1) }
+        if t.starts_with("behind ") { out = (out.0, std.num.parse_u64(t[7..t.len()]) ?? 0) }
+    }
+    out
+}
+
+/// The branches, here and on the remotes, the one with the last commit first.
+pub fn refs(root: str) -> Vec<Ref> needs { std.sys.Process } {
+    let out: Vec<Ref> = []
+    let first = ""
+    for l in quick(root, ["for-each-ref", "--sort=-committerdate", "--format=%(refname)%09%(upstream:short)%09%(upstream:track,nobracket)%09%(committerdate:relative)%09%(authorname)%09%(symref)%09%(contents:subject)", "refs/heads", "refs/remotes"]).lines() {
+        let f = l.split("\t")
+        if f.len() < 7 { continue }
+        // The head of a remote is the name of another one.
+        if !f[5].is_empty() { if f[0].ends_with("/HEAD") && (first.is_empty() || f[0].starts_with("refs/remotes/origin/")) { first = f[5].clone() }; continue }
+        let remote = f[0].starts_with("refs/remotes/")
+        let (ahead, behind) = counts(f[2])
+        out.push(Ref { name: f[0][if remote { 13 } else { 11 }..f[0].len()].clone(), remote, upstream: f[1].clone(), ahead, behind, date: f[3].clone(), author: f[4].clone(), subject: f[6].clone() })
+    }
+    for r in mut out { r.main = r.remote && first == "refs/remotes/${r.name}" }
+    out
+}
+
+/// `WIP on main: 1a2b3c subject` or `On main: message`.
+pub fn stashes(root: str) -> Vec<Stash> needs { std.sys.Process } {
+    let out: Vec<Stash> = []
+    for l in quick(root, ["stash", "list", "--format=%gs%x09%cr"]).lines() {
+        let f = l.split("\t")
+        let said = f[0].clone()
+        let cut = said.find(": ") ?? said.len()
+        let on = said.find("n ") ?? 0
+        let branch = if cut < said.len() && on + 2 <= cut { said[on + 2..cut].clone() } else { "" }
+        out.push(Stash { message: if cut + 2 <= said.len() { said[cut + 2..said.len()].clone() } else { said.clone() }, branch, date: if f.len() > 1 { f[1].clone() } else { "" } })
+    }
+    out
+}
+
+/// A file as it is in `side`: `index`, a commit, or `none`.
+fn content(repo: git.Repo, mut store: git.object.Store, ix: git.index.Index, side: str, rel: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    if side == "none" { return .Some([]) }
+    // As it is on disk now.
+    if side == "work" { return try { .Some(std.sys.Fs.read("${repo.root}/$rel")?) } catch { _ => .None } }
+    try {
+        let oid = if side == "index" { ix.entry_oid(ix.find(std.bytes.of_str(rel))?)? } else { git.rev.rev_parse(repo, mut store, "$side:$rel")? }
+        .Some(store.read_blob(oid)?)
+    } catch { _ => .None }
+}
+
+/// The package doesn't read the names of the stashes.
+fn commit_of(root: str, side: str) -> str needs { std.sys.Process } { if side.contains("@{") { quick(root, ["rev-parse", "--verify", "-q", side.clone()]).trim() } else { side.clone() } }
+
+/// Both sides of each, for whoever compares.
+pub fn sides(dir: str, asked: Vec<Sides>) -> Vec<(str, Option<Vec<u8>>, Option<Vec<u8>>)> needs { std.sys.Fs, std.sys.Process } {
+    let out: Vec<(str, Option<Vec<u8>>, Option<Vec<u8>>)> = []
+    try {
+        let repo = git.index.resolve(dir)?
+        let (_, ix) = git.index.open_with(dir, git.index.Options.with_oids())?
+        let store = git.object.Store.open(repo)?
+        for q in asked {
+            if !q.path.starts_with("${repo.root}/") { continue }
+            let rel = q.path[repo.root.len() + 1..q.path.len()].clone()
+            out.push((q.key.clone(), content(repo, mut store, ix, commit_of(repo.root, q.old), rel), content(repo, mut store, ix, commit_of(repo.root, q.new), rel)))
+        }
+    } catch { _ => return out }
+    out
+}
+
+/// Who wrote each line of a file as it is in HEAD: the commits, and for each line which of them.
+pub fn blame(dir: str, path: str) -> (Vec<Commit>, Vec<u32>) needs { std.sys.Process } {
+    let commits: Vec<Commit> = []
+    let lines: Vec<u32> = []
+    let at: Map<str, u32> = Map.new()
+    let now: u32 = 0
+    for l in quick(dir, ["blame", "--porcelain", "HEAD", "--", path.clone()]).lines() {
+        if l.starts_with("\t") { lines.push(now); continue }
+        let cut = l.find(" ") ?? l.len()
+        if cut >= 40 {
+            let oid = l[0..cut].clone()
+            now = at.lookup(oid) ?? commits.len().to_u32()
+            if now.to_u64() == commits.len() { let _ = at.insert(oid.clone(), now); commits.push(Commit { oid, author: "", time: 0, subject: "" }) }
+            continue
+        }
+        let k = now.to_u64()
+        if l.starts_with("author ") { commits[k].author = l[7..l.len()].clone() }
+        if l.starts_with("author-time ") { commits[k].time = std.num.parse_u64(l[12..l.len()]) ?? 0 }
+        if l.starts_with("summary ") { commits[k].subject = l[8..l.len()].clone() }
+    }
+    (commits, lines)
+}
+
+pub fn account(dir: str, oid: str) -> Told needs { std.sys.Process } {
+    let f = quick(dir, ["show", "-s", "--no-show-signature", "--format=%an%x00%ae%x00%cd%x00%D%x00%B", "--date=format-local:%-d %b %Y, %H:%M", oid.clone()]).split("\0")
+    if f.len() < 5 { return Told { oid: oid.clone(), author: "", email: "", date: "", tags: [], message: "" } }
+    Told { oid: oid.clone(), author: f[0].clone(), email: f[1].clone(), date: f[2].clone(), tags: [t[5..t.len()].clone() for t in f[3].split(", ") if t.starts_with("tag: ")], message: f[4].trim() }
+}
+
+/// The commits that changed a file, through its old names.
+pub fn history(dir: str, path: str) -> Vec<Past> needs { std.sys.Process } {
+    let root = quick(dir, ["rev-parse", "--show-toplevel"]).trim()
+    let out: Vec<Past> = []
+    for l in quick(dir, ["-c", "core.quotepath=off", "log", "--follow", "-n", "500", "--name-only", "--format=%x01%H%x09%h%x09%an%x09%cr%x09%s", "--", path.clone()]).lines() {
+        if l.starts_with("\u{1}") {
+            let f = l[1..l.len()].clone().split("\t")
+            if f.len() >= 5 { out.push(Past { oid: f[0].clone(), short: f[1].clone(), author: f[2].clone(), date: f[3].clone(), subject: f[4].clone(), path: path.clone() }) }
+        } else if !l.is_empty() && !out.is_empty() { let k = out.len() - 1; out[k].path = "$root/$l" }
+    }
+    out
+}
+
+/// The files a commit, or a stash, changed.
+pub fn touched(dir: str, rev: str) -> Vec<Row> needs { std.sys.Process } {
+    let root = quick(dir, ["rev-parse", "--show-toplevel"]).trim()
+    // The first commit has nothing before it: it is compared with git's empty tree.
+    let before = if asked(root, ["rev-parse", "--verify", "-q", "$rev^"]).is_some() { "$rev^" } else { "4b825dc642cb6eb9a060e54bf8d69288fbee4904" }
+    let f = quick(root, ["diff", "--no-renames", "--name-status", "-z", before, rev.clone()]).split("\0")
+    let out: Vec<Row> = []
+    let i: u64 = 0
+    while i + 1 < f.len() {
+        out.push(Row { path: "$root/${f[i + 1]}", rel: f[i + 1].clone(), group: .Changes, kind: match f[i] { "A" => .Added, "D" => .Deleted, _ => .Modified } })
+        i += 2
+    }
+    out
+}
+
+/// What runs git to change something. `pid` is the child of now, so that closing the window can stop it.
+linear struct Hand { env: Vec<str>, pid: std.sync.Shared<std.sync.Atomic<i32>> }
+
+/// Runs git and gives back whether it went well and all it said.
+fn Hand.run(h: Hand, cwd: str, args: Vec<str>) -> (bool, str) needs { std.os.Libc, std.sys.ProcSys } {
+    let c = bolt.program.spawn("git", args, h.env, cwd, true) catch { std.os.Errno { .. } => return (false, "Git can't be started") }
+    let (pid, input, output) = c.parts()
+    let _ = try std.os.close(move input)
+    h.pid.with { p => p.store(pid, .Relaxed) }
+    let all: Vec<u8> = []
+    loop {
+        let n = all.read_from_fd_upto(output, 65536) catch { std.os.Errno { .. } => 0 }
+        if n == 0 { break }
+    }
+    let _ = try std.os.close(move output)
+    h.pid.with { p => p.store(0, .Relaxed) }
+    let st = std.sys.SpawnStatus { value: 0 }
+    let _ = try std.sys.ProcSys.wait(pid, mut st, 0)
+    (st.value == 0, std.text.from_utf8_lossy(all.view_of()))
+}
+
+/// The same command on some files at a time: a command line has an end.
+fn Hand.each(h: Hand, root: str, args: Vec<str>, paths: Vec<str>) -> (bool, str) needs { std.os.Libc, std.sys.ProcSys } {
+    let i: u64 = 0
+    while i < paths.len() {
+        let line: Vec<str> = ["--literal-pathspecs"]
+        for a in args { line.push(a.clone()) }
+        line.push("--")
+        let size: u64 = 0
+        while i < paths.len() && (size == 0 || size + paths[i].len() < 30000) { size += paths[i].len(); line.push(paths[i].clone()); i += 1 }
+        let (ok, said) = h.run(root, line)
+        if !ok { return (false, said) }
+    }
+    (true, "")
+}
+
+/// The remote and the branch in it that the branch of now goes to. Without an upstream the remote is `own`, the one named in git's
+/// settings, else `origin`, else the first.
+pub fn target(s: State, own: str) -> Option<(str, str)> {
+    if s.tracked { for r in s.remotes { if s.upstream.starts_with("${r.0}/") { return .Some((r.0.clone(), s.upstream[r.0.len() + 1..s.upstream.len()].clone())) } } }
+    if s.remotes.is_empty() { return .None }
+    let name = s.remotes[0].0.clone()
+    for r in s.remotes { if r.0 == "origin" { name = "origin" } }
+    for r in s.remotes { if r.0 == own { name = own.clone() } }
+    .Some((name, s.branch.clone()))
+}
+
+const NO_REMOTE: str = "No remote available. Add a remote to be able to publish changes."
+const DETACHED: str = "HEAD is detached: check out a branch first."
+
+fn bad(act: Act, said: str) -> Report { Report { act: act.clone(), ok: false, said: said.clone() } }
+
+/// `3 files changed` in what a pull says.
+fn received(said: str) -> u64 {
+    for l in said.lines() {
+        let t = l.trim()
+        let at = t.find(" file") ?? continue
+        if t.contains(" changed") { return std.num.parse_u64(t[0..at]) ?? 0 }
+    }
+    0
+}
+
+/// The address a remote offers after a push, to make a pull request.
+pub fn offered(said: str) -> str {
+    for l in said.lines() {
+        if !l.starts_with("remote:") { continue }
+        let at = l.find("https://") ?? continue
+        return l[at..l.len()].trim()
+    }
+    ""
+}
+
+fn Hand.pull(h: Hand, act: Act, s: State, rebase: bool) -> Report needs { std.sys.Process, std.os.Libc, std.sys.ProcSys } {
+    if s.branch.is_empty() { return bad(act, DETACHED) }
+    let (remote, branch) = target(s, quick(s.root, ["config", "branch.${s.branch}.remote"]).trim()) ?? return bad(act, NO_REMOTE)
+    let args: Vec<str> = ["pull"]
+    if rebase { args.push("--rebase") }
+    args.push(remote.clone())
+    if !s.tracked { args.push(branch) }
+    let (ok, said) = h.run(s.root, args)
+    let n = received(said)
+    let note = if n == 0 { "Pull: Already up to date" } else { "Received $n file ${if n == 1 { "change" } else { "changes" }} from $remote" }
+    Report { act: act.clone(), ok, said, note }
+}
+
+/// Always says from where to where: a bare `git push` could send a branch to the wrong place.
+fn Hand.push(h: Hand, act: Act, s: State, force: bool) -> Report needs { std.sys.Process, std.os.Libc, std.sys.ProcSys } {
+    if s.branch.is_empty() { return bad(act, DETACHED) }
+    let own = quick(s.root, ["config", "branch.${s.branch}.pushRemote"]).trim()
+    if own.is_empty() { own = quick(s.root, ["config", "branch.${s.branch}.remote"]).trim() }
+    let (remote, branch) = target(s, own) ?? return bad(act, NO_REMOTE)
+    let args: Vec<str> = ["push"]
+    // As VS Code: a fetch just before doesn't hide what others have pushed.
+    if !s.tracked { args.push("--set-upstream") } else if force { args.push("--force-with-lease"); args.push("--force-if-includes") }
+    args.push(remote.clone())
+    args.push("${s.branch}:$branch")
+    let (ok, said) = h.run(s.root, args)
+    Report { act: act.clone(), ok, said: said.clone(), note: if said.contains("Everything up-to-date") { "Push: Everything up-to-date" } else { "Pushed ${s.branch} to $remote" }, url: offered(said) }
+}
+
+/// A pull that fails stops it. What is to be pushed is counted after it: the count of before may be old.
+fn Hand.sync(h: Hand, act: Act, s: State) -> Report needs { std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.ProcSys } {
+    if !s.tracked { return h.push(act, s, false) }
+    let r = h.pull(act, s, false)
+    if !r.ok || quick(s.root, ["rev-list", "--count", "@{upstream}..HEAD"]).trim() == "0" { return r }
+    h.push(act, read(s.root), false)
+}
+
+fn Hand.commit(h: Hand, act: Act, s: State, message: str, amend: bool, all: bool, then: Then) -> Report needs { std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.ProcSys } {
+    if s.rows.view_of().any({ r => r.group is .Merge }) { return bad(act, "There are still merge conflicts. Resolve and stage them before committing.") }
+    let text = message.trim()
+    if text.is_empty() && amend { text = quick(s.root, ["log", "-1", "--format=%B"]).trim() }
+    // Git looks for itself, not at the list: a file saved a moment ago is in too.
+    if all { let (ok, said) = h.run(s.root, ["add", "-A", "--", "."]); if !ok { return bad(act, said) } }
+    let args: Vec<str> = ["commit", "--quiet", "-m", text, "--cleanup=strip"]
+    if amend { args.push("--amend") }
+    let (ok, said) = h.run(s.root, args)
+    if !ok || then is .Nothing { return Report { act: act.clone(), ok, said, committed: ok } }
+    let now = read(s.root)
+    let r = if then is .Push { h.push(.Push { force: false }, now, false) } else { h.sync(.Sync, now) }
+    r.committed = true
+    r
+}
+
+/// Goes to a branch. One of a remote is followed by a branch here with its name, made when there is none.
+fn Hand.checkout(h: Hand, s: State, r: Ref) -> (bool, str) needs { std.sys.Process, std.os.Libc, std.sys.ProcSys } {
+    if !r.remote { return h.run(s.root, ["checkout", "-q", r.name.clone(), "--"]) }
+    let short = r.name.clone()
+    for x in s.remotes { if r.name.starts_with("${x.0}/") { short = r.name[x.0.len() + 1..r.name.len()].clone() } }
+    if asked(s.root, ["rev-parse", "--verify", "-q", "refs/heads/$short"]).is_none() { return h.run(s.root, ["checkout", "-q", "-b", short, "--track", r.name.clone()]) }
+    let (ok, said) = h.run(s.root, ["branch", "--set-upstream-to=${r.name}", short.clone()])
+    if ok { h.run(s.root, ["checkout", "-q", short, "--"]) } else { (false, said) }
+}
+
+/// As VS Code does: the text becomes an object, and the index points to it.
+fn Hand.hold(h: Hand, s: State, path: str, text: Vec<u8>) -> (bool, str) needs { std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.ProcSys } {
+    let rel = if bolt.app.under(path, s.root) && path != s.root { path[s.root.len() + 1..path.len()].clone() } else { return (false, "The file is not in this repository") }
+    let own = "${s.git_dir}/bolt-staged"
+    std.sys.Fs.write(own, text) catch { std.sys.IoError { .. } => return (false, "Can't write in ${s.git_dir}") }
+    let oid = quick(s.root, ["hash-object", "-w", "--path", rel.clone(), own.clone()]).trim()
+    let _ = try std.sys.Fs.remove(own)
+    if oid.is_empty() { return (false, "Can't stage $rel") }
+    let was = quick(s.root, ["ls-files", "-s", "--", rel.clone()])
+    let mode = if was.len() > 6 { was[0..6].clone() } else { "100644" }
+    h.run(s.root, ["update-index", "--add", "--cacheinfo", "$mode,$oid,$rel"])
+}
+
+/// VS Code's test for a conflict that is still open.
+pub fn marked(text: str) -> bool {
+    for l in text.lines() { if l.trim_end() == "=======" || (l.starts_with("<<<<<<<") || l.starts_with(">>>>>>>")) && (l.len() == 7 || l.byte(7) == ' ' || l.byte(7) == '\t') { return true } }
+    false
+}
+
+/// Does `act` in the repository of `dir`.
+fn Hand.act(h: Hand, dir: str, act: Act) -> Report needs { std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.ProcSys } {
+    if act is .Clone { url, path } {
+        let (ok, said) = h.run("/", ["clone", "--", url.clone(), path.clone()])
+        return Report { act: act.clone(), ok, said }
+    }
+    let s = read(dir)
+    if s.root.is_empty() { return bad(act, "This folder has no repository") }
+    let (ok, said) = match act {
+        .Clone { .. } => (true, "")
+        .Hold { path, text } => h.hold(s, path, text)
+        .Stage { paths, clash } => {
+            let open: Vec<str> = [p.clone() for p in clash if marked(std.sys.Fs.read_text(p) ?? "")]
+            if !open.is_empty() { return Report { act: .Stage { paths: paths.clone(), clash: [] }, ok: false, doubt: "Are you sure you want to stage ${if open.len() == 1 { std.path.file_name(open[0]) ?? "" } else { "${open.len()} files" }} with merge conflicts?" } }
+            h.each(s.root, ["add", "-A"], paths)
+        }
+        .Unstage(paths) => {
+            let (ok, said) = h.each(s.root, if s.oid.is_empty() { ["rm", "--cached", "-r", "-q"] } else { ["reset", "-q", "HEAD"] }, paths)
+            (ok || said.contains("needs merge"), said)
+        }
+        .Discard { tracked, untracked } => {
+            let (ok, said) = h.each(s.root, ["checkout", "-q"], tracked)
+            if !ok { return bad(act, said) }
+            let left: Vec<str> = []
+            for p in untracked { let done: Option<str> = try bolt.scout.to_trash(p); if done.is_none() { left.push(p.clone()) } }
+            if !left.is_empty() { return Report { act: .Erase(move left), ok: false, doubt: "Failed to delete using the Trash. Do you want to permanently delete instead?" } }
+            (true, "")
+        }
+        .Restore(paths) => h.each(s.root, ["checkout", "-q", "HEAD"], paths)
+        .Erase(paths) => h.each(s.root, ["clean", "-f", "-q"], paths)
+        .Commit { message, amend, all, then } => return h.commit(act, s, message, amend, all, then)
+        .Undo { sure } => {
+            if s.oid.is_empty() { return bad(act, "Can't undo because HEAD doesn't point to any commit.") }
+            if !sure {
+                let there = quick(s.root, ["for-each-ref", "--contains", "HEAD", "--format=%(refname:short)", "refs/remotes/"]).lines()
+                if !there.is_empty() { return Report { act: .Undo { sure: true }, ok: false, doubt: "This commit was already pushed to ${std.text.join([there[i].clone() for i in 0..std.num.min(there.len(), 5)], ", ")}." } }
+            }
+            let message = quick(s.root, ["log", "-1", "--format=%B"]).trim()
+            // The first commit has nothing before it.
+            let first = asked(s.root, ["rev-parse", "--verify", "-q", "HEAD^"]).is_none()
+            let (ok, said) = h.run(s.root, if first { ["update-ref", "-d", "HEAD"] } else { ["reset", "--soft", "HEAD^"] })
+            return Report { act: act.clone(), ok, said, message: if ok { move message } else { "" } }
+        }
+        .Fetch => {
+            if s.remotes.is_empty() { return bad(act, "This repository has no remotes configured to fetch from.") }
+            let (ok, said) = h.run(s.root, ["fetch", "--all"])
+            return Report { act: act.clone(), ok, said: said.clone(), note: if said.contains("->") { "Synchronized with remotes" } else { "Fetch: Already up to date" } }
+        }
+        .Pull { rebase } => return h.pull(act, s, rebase)
+        .Push { force } => return h.push(act, s, force)
+        .Sync => return h.sync(act, s)
+        .Checkout(r) => h.checkout(s, r)
+        // Without `--no-track` a branch made from `origin/main` would be pushed to `main`.
+        .Create { name, base } => h.run(s.root, ["checkout", "-q", "-b", name.clone(), "--no-track", if base.is_empty() { "HEAD" } else { base.clone() }])
+        .Rename(name) => h.run(s.root, ["branch", "-m", s.branch.clone(), name.clone()])
+        .Delete { name, force } => {
+            let (ok, said) = h.run(s.root, ["branch", if force { "-D" } else { "-d" }, "--", name.clone()])
+            if !ok && !force && said.contains("not fully merged") { return Report { act: .Delete { name: name.clone(), force: true }, ok: false, doubt: "The branch \"$name\" is not fully merged. Delete anyway?" } }
+            (ok, said)
+        }
+        .DeleteRemote(name) => {
+            let r = s.remotes.view_of().find_index({ x => name.starts_with("${x.0}/") }) ?? return bad(act, NO_REMOTE)
+            let remote = s.remotes[r].0.clone()
+            h.run(s.root, ["push", remote.clone(), ":refs/heads/${name[remote.len() + 1..name.len()]}"])
+        }
+        .Merge(name) => {
+            let (ok, said) = h.run(s.root, ["merge", "--no-commit", "--no-ff", name.clone()])
+            if ok { return Report { act: act.clone(), note: if said.contains("Already up to date") { "Already up to date." } else { "Merged \"$name\" into \"${s.branch}\" (not committed: review and commit)." } } }
+            if said.contains("CONFLICT") { return Report { act: act.clone(), note: "Merging \"$name\" into \"${s.branch}\" has conflicts: resolve them in Merge Changes." } }
+            (false, said)
+        }
+        .Stash { message, what } => {
+            let args: Vec<str> = ["stash", "push"]
+            if what is .Everything { args.push("--include-untracked") }
+            if what is .Staged { args.push("--staged") }
+            if !message.trim().is_empty() { args.push("--message"); args.push(message.trim()) }
+            let (ok, said) = h.run(s.root, args)
+            if ok && said.contains("No local changes") { return Report { act: act.clone(), note: "There are no changes to stash." } }
+            (ok, said)
+        }
+        .Apply(n) => h.run(s.root, ["stash", "apply", "stash@{$n}"])
+        .Pop(n) => h.run(s.root, ["stash", "pop", "stash@{$n}"])
+        .Drop(n) => h.run(s.root, ["stash", "drop", "stash@{$n}"])
+        .DropAll => h.run(s.root, ["stash", "clear"])
+    }
+    Report { act: act.clone(), ok, said }
+}
+
+/// The window's end of a thread.
+pub linear struct Keeper { asks: std.sync.Channel<Ask>, pid: std.sync.Shared<std.sync.Atomic<i32>>, thread: Option<std.sys.Thread<()>> }
+
+linear struct Job { hand: Hand, queue: std.sync.Receiver<Ask>, post: bolt.mail.Post<bolt.mail.News> }
+
+fn Hand.close(move h: Hand) {
+    let Hand { env: _, pid } = move h
+    std.sync.Shared.release_atomic(move pid)
+}
+
+fn run(move j: Job) needs { std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.ProcSys } {
+    let Job { hand, queue, post } = move j
+    loop {
+        let ask = queue.recv() catch { std.sync.ChannelClosed { .. } => break }
+        let sent = match move ask {
+            .Read(dir) => post.send(.Repo { state: read(dir) })
+            .Refs(root) => post.send(.Refs { list: refs(root) })
+            .Stashes(root) => post.send(.Stashes { list: stashes(root) })
+            .Sides(dir, asked) => { let all = true; for (key, old, new) in move sides(dir, asked) { all = post.send(.Sides { key: move key, old: move old, new: move new }) && all }; all }
+            .Blame { dir, path, oid } => { let (commits, lines) = blame(dir, path); post.send(.Blame { path, oid, commits: move commits, lines: move lines }) }
+            .History { dir, path } => post.send(.History { list: history(dir, path) })
+            .Touched { dir, rev } => { let list = touched(dir, rev); post.send(.Touched { rev, list: move list }) }
+            .Told { dir, oid } => post.send(.Told { of: account(dir, oid) })
+            // The state after it comes with it: the list never shows a moment in between.
+            .Do(dir, act) => { let report = hand.act(dir, act); post.send(.Acted { report: move report, state: read(dir) }) }
+        }
+        if !sent { break }
+    }
+    hand.close()
+    std.sync.Receiver.release(move queue)
+    bolt.mail.Post.close(move post)
+}
+
+fn drop_job(move j: Job) needs { std.os.Libc } {
+    let Job { hand, queue, post } = move j
+    hand.close()
+    std.sync.Receiver.release(move queue)
+    bolt.mail.Post.close(move post)
+}
+
+/// `askpass` is the program git starts to ask for a password.
+pub fn Keeper.start(env: Vec<str>, askpass: str, mail: bolt.mail.Mail<bolt.mail.News>) -> Keeper needs { std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.ProcSys, std.sys.Threads } fails { std.os.Errno } {
+    let post = mail.post()?
+    let ours: Vec<str> = ["LC_ALL=C", "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=$askpass", "SSH_ASKPASS=$askpass", "SSH_ASKPASS_REQUIRE=force", "GIT_EDITOR=true"]
+    let names: Vec<str> = [o[0..(o.find("=") ?? 0) + 1].clone() for o in ours]
+    for e in env { if !names.view_of().any({ n => e.starts_with(n) }) { ours.push(e.clone()) } }
+    let asks = std.sync.Channel.unbounded<Ask>()
+    let queue = asks.with_receiver { rx => rx.share() }
+    let pid = std.sync.Shared.new_atomic(0i32)
+    let job = Job { hand: Hand { env: move ours, pid: pid.share() }, queue: move queue, post: move post }
+    let thread = bolt.program.thread(move job, { move j => run(move j) }, { move j => drop_job(move j) })
+    Keeper { asks: move asks, pid: move pid, thread: move thread }
+}
+
+/// The answer comes by mail.
+pub fn Keeper.ask(k: Keeper, move ask: Ask) { let _ = k.asks.send(move ask) }
+
+/// What git was doing is stopped, as when a terminal closes.
+pub fn Keeper.close(move k: Keeper) needs { std.sys.ProcSys } {
+    let Keeper { asks, pid, thread } = move k
+    asks.close()
+    let running = pid.with { p => p.load(.Relaxed) }
+    if running > 0 { let _ = std.sys.ProcSys.kill(0 - running, 15) }
+    if move thread is .Some(t) { std.sys.Thread.join(move t) }
+    std.sync.Shared.release_atomic(move pid)
+    std.sync.Channel.release(move asks)
+}

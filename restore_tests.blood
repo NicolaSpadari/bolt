@@ -1,0 +1,221 @@
+/// Coming back to a project, saving by itself, and the user's own keys.
+namespace bolt.restore_tests
+
+test "a project comes back as it was, without what is gone" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            for n in ["a", "b", "c", "d"] { bolt.files_tests.put("$dir/$n", "one\ntwo\n$n")? }
+            let a = bolt.files_tests.app(dir)
+            for n in ["a", "b"] { a.open("$dir/$n")? }
+            bolt.app.update(mut a, .Run(.SplitRight))
+            a.open("$dir/c")?
+            bolt.app.update(mut a, .Run(.SplitDown))
+            a.open("$dir/d", false)?
+            a.files[a.here()].doc.carets = [bolt.doc.Caret { anchor: 2, head: 5 }]
+            bolt.app.update(mut a, .Run(.PreviousPane))
+            let shown = bolt.files_tests.tabs(a)
+            let text = std.json.encode(a.remember())
+            let same = bolt.files_tests.app(dir)
+            same.restore((std.json.decode<bolt.session.Session>(text))?)
+            let again = bolt.files_tests.tabs(same)
+            bolt.app.update(mut same, .Run(.NextPane))
+            let c = same.files[same.here()].doc.main()
+            std.sys.Fs.remove("$dir/b")?
+            std.sys.Fs.remove("$dir/c")?
+            std.sys.Fs.write("$dir/d", ['x'])?
+            let less = bolt.files_tests.app(dir)
+            less.restore((std.json.decode<bolt.session.Session>(text))?)
+            [shown, again, "${c.anchor} ${c.head}", bolt.files_tests.tabs(less), "${less.panes.len()}"]
+        }?
+        assert got == ["a b* | >b c* | c ~d*", "a b* | >b c* | c ~d*", "2 5", "a* | >~d*", "2"]
+    }
+}
+
+test "a broken session is not used" {
+    assert bolt.session.parse("1:( 1:0 0.5:[ 1:1 1:2 ] )", 3).is_some()
+    for bad in ["", "1:(", "1:( 1:0 )", "1:( 1:0 1:0 )", "1:( 1:0 1:2 )", "0:0", "x", "1:0 1:1"] { assert bolt.session.parse(bad, 2).is_none() }
+}
+
+test "with autosave a file is saved when the keyboard leaves it, never over other changes" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            for n in ["a", "b"] { bolt.files_tests.put("$dir/$n", n)? }
+            let a = bolt.files_tests.app(dir)
+            a.settings.autosave = true
+            for n in ["a", "b"] { a.open("$dir/$n")? }
+            a.paste("1")
+            bolt.app.update(mut a, .Run(.PreviousTab))
+            let left = keep(mut a)
+            a.paste("2")
+            bolt.files_tests.key(mut a, .Char { ch: 'w' }, true)
+            let closed = "${a.ask.is_none()} ${a.files.len()}"
+            a.paste("3")
+            bolt.files_tests.put("$dir/b", "from outside")?
+            bolt.app.update(mut a, .Run(.Explorer))
+            let _ = keep(mut a)
+            [left, closed, std.sys.Fs.read_text("$dir/a")?, std.sys.Fs.read_text("$dir/b")?]
+        } catch { Malformed { .. } => [], std.sys.IoError { .. } => [] }
+        assert got == ["1", "true 1", "2a\n", "from outside"]
+    }
+}
+
+fn keep(mut a: bolt.app.App) -> str needs { std.sys.Fs, std.os.Libc } {
+    let n: u64 = 0
+    for e in std.mem.take(mut a.effects) { if e is .Keep(path) { a.keep(path); n += 1 } }
+    "$n"
+}
+
+test "the user's keys win, and show in the menus" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let a = bolt.files_tests.app("")
+        a.keys = [bolt.settings.Key { keys: "cmd+j", command: "workbench.action.toggleSidebarVisibility" }, bolt.settings.Key { keys: "cmd+b", command: "" }]
+        assert a.signs(.Sidebar) == "⌘J" && a.signs(.Files) == "⌘P"
+        a.keys[0].command = "unknown"
+        assert a.signs(.Sidebar) == ""
+        a.keys[0].command = "workbench.action.toggleSidebarVisibility"
+        bolt.files_tests.key(mut a, .Char { ch: 'b' }, true)
+        assert a.side_open
+        bolt.files_tests.key(mut a, .Char { ch: 'j' }, true)
+        assert !a.side_open
+    }
+}
+
+/// Leaves as the window loop does, and comes back.
+fn reborn(mut a: bolt.app.App, dir: str) -> bolt.app.App needs { std.sys.Fs, std.sys.Process, std.os.Libc, bolt.syntax.Sitter } fails { std.json.Bad } {
+    let text = std.json.encode(a.remember())
+    let b = bolt.files_tests.app(dir)
+    b.restore((std.json.decode<bolt.session.Session>(text))?)
+    b
+}
+
+fn state(a: bolt.app.App, i: u64) -> str { let t = a.files[i]; "${t.name}:${std.text.from_utf8_slice(t.doc.text.bytes.view_of()) ?? ""}:${t.doc.is_dirty()} ${t.stale} ${t.gone} ${t.doc.crlf}" }
+
+test "unsaved texts come back unsaved, and never go over what changed on disk" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            for n in ["same", "changed", "gone"] { bolt.files_tests.put("$dir/$n", "one\r\ntwo\r\n")? }
+            bolt.files_tests.put("$dir/clean", "clean")?
+            let a = bolt.files_tests.app(dir)
+            for n in ["clean", "same", "changed", "gone"] { a.open("$dir/$n")? }
+            a.open("untitled:Untitled-1")?
+            for i in 1..5 { a.files[i].doc.insert("più \"\u{1}\t😀 ", 0) }
+            a.park()
+            bolt.files_tests.put("$dir/changed", "from outside")?
+            std.sys.Fs.remove("$dir/gone")?
+            let b = reborn(mut a, dir)?
+            let out: Vec<str> = [bolt.files_tests.tabs(b)]
+            for i in 0..b.files.len() { out.push(state(b, i)) }
+            // By itself only the one that nobody touched is written.
+            b.settings.autosave = true
+            b.save_quietly()
+            for n in ["same", "changed"] { out.push(std.sys.Fs.read_text("$dir/$n")?) }
+            out.push("${std.sys.Fs.exists("$dir/gone")?} ${b.unsaved()}")
+            // The second time too.
+            let c = reborn(mut b, dir)?
+            out.push("${c.unsaved()} ${c.files.view_of().any({ t => t.stale })}")
+            let i = c.files.view_of().find_index({ t => t.name == "changed" }) ?? 0
+            c.show(c.tab_in(0, "$dir/changed") ?? 0)
+            c.save(.Stay)
+            out.push("${c.ask == .Some(.Stale(.Stay))} ${c.files[i].doc.undo()}")
+            out
+        }?
+        let mine = "più \"\u{1}\t😀 one\ntwo\n"
+        assert got[0] == "clean same changed gone Untitled-1*"
+        let names = got.view_of()[1..6].to_vec()
+        names.sort()
+        let want = ["Untitled-1:più \"\u{1}\t😀 :true false false false", "changed:$mine:true true false true", "clean:clean:false false false false", "gone:$mine:true false true true", "same:$mine:true false false true"]
+        want.sort()
+        assert names == want
+        assert got[6].contains("two\r\n") && got[6].starts_with("più") && got[7] == "from outside"
+        assert got[8] == "false 3" && got[9] == "3 true" && got[10] == "true false"
+    }
+}
+
+test "no unsaved text is lost with the panes" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = bolt.files_tests.app(dir)
+            a.open("untitled:Untitled-1")?
+            a.files[0].doc.insert("mine", 0)
+            let s = a.remember()
+            s.grid = "broken"
+            let b = bolt.files_tests.app(dir)
+            b.restore(s)
+            s = a.remember()
+            s.panes[0].tabs.clear()
+            let c = bolt.files_tests.app(dir)
+            c.restore(s)
+            c.settle()
+            [state(b, b.here()), state(c, c.here())]
+        }?
+        assert got == ["Untitled-1:mine:true false false false", "Untitled-1:mine:true false false false"]
+    }
+}
+
+fn effects(mut a: bolt.app.App) -> str {
+    let out = ""
+    for e in std.mem.take(mut a.effects) { if e is .Away { out.push("away ") } else if e is .Quit { out.push("quit ") } }
+    "$out${a.ask.is_some()}"
+}
+
+test "quitting asks nothing when what is unsaved can be kept" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let a = bolt.files_tests.app("")
+        a.open("untitled:Untitled-1")?
+        a.quit()
+        assert effects(mut a) == "quit false"
+        a.files[0].doc.insert("x", 0)
+        a.keeps = true
+        // A window without a project isn't found again when it closes alone.
+        bolt.app.update(mut a, .Close)
+        assert effects(mut a) == "true"
+        a.ask = .None
+        a.leaving = .Asked
+        a.quit()
+        assert effects(mut a) == "away false"
+        a.keeps = false
+        a.quit()
+        assert effects(mut a) == "true"
+        a.ask = .None
+        a.leaving = .No
+        a.keeps = true
+        a.root = "/x"
+        bolt.app.update(mut a, .Close)
+        assert effects(mut a) == "away false"
+        // One tab still asks.
+        bolt.app.update(mut a, .Run(.CloseTab))
+        assert a.ask == .Some(.Unsaved(.Close))
+    }
+}
+
+fn seen_at(a: bolt.app.App) -> str { let t = a.panes[0].tabs[a.panes[0].active]; let c = a.files[a.here()].doc.main(); "${a.files[a.here()].name} ${c.anchor} ${c.head} ${t.top} ${t.folds.hidden.len()}" }
+
+test "a closed file opens where it was left" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let long = std.text.join(["f$i {\n    x\n    y\n}" for i in 0..100], "\n")
+            for n in ["a", "b"] { bolt.files_tests.put("$dir/$n", long)? }
+            let a = bolt.files_tests.app(dir)
+            for n in ["b", "a"] { a.open("$dir/$n")? }
+            let i = a.here()
+            a.files[i].doc.carets = [bolt.doc.Caret { anchor: 1000, head: 1004 }]
+            let k = a.panes[0].active
+            a.panes[0].tabs[k].folds.set(a.files[i].doc.text, 40, true)
+            a.files[i].regions = bolt.fold.regions(a.files[i].doc.text, 4)
+            a.panes[0].tabs[k].folds.lay(a.files[i].doc.text, a.files[i].regions)
+            a.settle()
+            a.scroll_to(0, 900.0, 0.0)
+            let was = seen_at(a)
+            bolt.app.update(mut a, .Run(.CloseTab))
+            let left = seen_at(a)
+            bolt.app.update(mut a, .Run(.Reopen))
+            a.open("$dir/a")?
+            let again = seen_at(a)
+            bolt.app.update(mut a, .Run(.CloseTab))
+            bolt.files_tests.put("$dir/a", "short")?
+            a.open("$dir/a")?
+            ["${was == again} ${was.contains(" 900.0") && was.ends_with(" 1")}", left, seen_at(a)]
+        }?
+        assert got == ["true true", "b 0 0 0.0 0", "a 5 5 0.0 0"]
+    }
+}

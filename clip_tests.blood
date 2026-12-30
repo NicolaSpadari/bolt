@@ -1,0 +1,87 @@
+/// Copying and pasting. In these texts `|` is a caret, and `^` where its selection starts.
+namespace bolt.clip_tests
+
+/// Copies in one text and pastes in another.
+fn moved(from: str, to: str, lang: str = "typescript") -> str {
+    let c = bolt.edit_tests.doc(from).copied()
+    pasted(to, c.text, c.pieces, lang)
+}
+
+fn pasted(to: str, text: str, pieces: Vec<bolt.doc.Piece> = [], lang: str = "typescript") -> str {
+    let d = bolt.edit_tests.doc(to)
+    d.paste(text, pieces, bolt.doc.Place { lang: lang.clone() })
+    let out = bolt.edit_tests.shown(d)
+    let _ = d.undo()
+    if bolt.edit_tests.shown(d) == bolt.edit_tests.shown(bolt.edit_tests.doc(to)) { out } else { "not one step" }
+}
+
+fn cut(s: str) -> str { let d = bolt.edit_tests.doc(s); d.cut(); bolt.edit_tests.shown(d) }
+
+test "a line copied whole goes above, a selection where the caret is" {
+    assert moved("a|b\nc", "x\ny|z") == "x\nab\ny|z"
+    assert moved("a\nb|", "xy|") == "b\nxy|"
+    assert moved("a|b\nc", "x^y|") == "xab\n|"
+    assert moved("^ab|", "x|y") == "xab|y"
+}
+
+test "each caret gets its piece" {
+    assert moved("^a| ^b|", "1| 2|") == "1a| 2b|"
+    assert moved("^a| ^b|", "|") == "a\nb|"
+    assert moved("^a| ^b|", "1| 2| 3|") == "1a\nb| 2a\nb| 3a\nb|"
+    assert moved("a|\nb|", "1|\n2|") == "a\n1|\nb\n2|"
+    assert pasted("1| 2|", "a\nb") == "1a| 2b|"
+    assert pasted("1| 2|", "a\nb\nc") == "1a\nb\nc| 2a\nb\nc|"
+    assert pasted("|", "a\r\nb") == "a\nb|"
+}
+
+test "cutting takes whole lines, also the last one" {
+    assert cut("a|b\nc") == "|c"
+    assert cut("a\nb|") == "a|"
+    assert cut("a|b|\nc") == "|c"
+    assert cut("a^b|") == "a|"
+}
+
+test "what is pasted is indented as its place" {
+    // Whole lines, from one depth to another.
+    assert moved("if (a) {\n^\t\tb({\n\t\t\tc\n\t\t})|\n}", "{\n\t|\n}") == "{\n\tb({\n\t\tc\n\t})|\n}"
+    assert moved("\t\ta|", "x {\n|}") == "x {\n\ta\n|}"
+    assert moved("a|", "{\n\tb|\n}") == "{\n\ta\n\tb|\n}"
+    // Copied without the blanks before it.
+    assert moved("\t\t^a {\n\t\t\tb\n\t\t}|", "{\n|\n}") == "{\n\ta {\n\t\tb\n\t}|\n}"
+    assert pasted("\tx = |", "f({\n\t\t\ta\n\t\t})") == "\tx = f({\n\t\ta\n\t})|"
+    assert pasted("\t|", "a\n\n.b") == "\ta\n\n\t.b|"
+    assert moved("^\t<p>\n\t</p>|", "<div>\n|\n</div>", "html") == "<div>\n\t<p>\n\t</p>|\n</div>"
+    // Where the indentation is the meaning, or nothing is known, it stays as it is.
+    assert pasted("  |", "a:\n  b", [], "yaml") == "  a:\n  b|"
+}
+
+test "the next place of a word is a whole word, of a selection any" {
+    let d = bolt.edit_tests.doc("a|b abc ab xab ab")
+    d.add_next()
+    d.add_next()
+    assert bolt.edit_tests.shown(d) == "^ab| abc ^ab| xab ab"
+    d.add_next()
+    d.add_next()
+    assert bolt.edit_tests.shown(d) == "^ab| abc ^ab| xab ^ab|"
+    d = bolt.edit_tests.doc("^ab| abc ab")
+    d.add_next()
+    assert bolt.edit_tests.shown(d) == "^ab| ^ab|c ab"
+    d = bolt.edit_tests.doc("a|b abc ab")
+    d.select_each()
+    assert bolt.edit_tests.shown(d) == "^ab| abc ^ab|"
+}
+
+fn trimmed(s: str) -> str { let c = bolt.edit_tests.doc(s).copied(true); "${c.text}${if c.pieces[0].indent == 0 { "" } else { " indented" }}" }
+
+test "copy and trim takes the indentation of the first line away, when all the lines have it" {
+    assert trimmed("^    a {\n        b\n\n    }|") == "a {\n    b\n\n}"
+    // Also from after the blanks of the first line, but not from past them.
+    assert trimmed("    ^a {\n        b\n    }|\n") == "a {\n    b\n}"
+    assert trimmed("    a ^{\n        b\n    }|") == "{\n        b\n    } indented"
+    assert trimmed("^    a\n  b|") == "    a\n  b indented"
+    assert trimmed("^    a|") == "    a indented"
+    // The last line is taken as far as it is selected.
+    assert trimmed("^    a\n|    b") == "a\n"
+    assert trimmed("^    a\n      b|c") == "a\n  b"
+    assert trimmed("    a|b\nc") == "ab\n"
+}

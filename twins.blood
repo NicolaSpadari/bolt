@@ -1,0 +1,93 @@
+/// The two names of an element, `<div>` and `</div>`: who changes one changes the other. As in Bolt, with the text itself in place of a server.
+namespace bolt.app
+
+/// The name the caret is in and the one of the other tag, in a version of the text.
+@derive(Copy, Eq)
+struct Twin { version: u64, lo: u64, hi: u64, other: u64, other_hi: u64 }
+
+/// The names at the caret. One that is being changed is known already: when it is empty nothing else could tell.
+fn App.twin_here(a: App) -> Option<Twin> needs { bolt.syntax.Sitter } {
+    let t = a.files[a.here()]
+    let c = t.doc.main()
+    if t.doc.carets.len() != 1 || !c.is_empty() || t.doc.locked { return .None }
+    if a.twin is .Some(w) { if w.version == t.doc.version && c.head >= w.lo && c.head <= w.hi { return .Some(w) } }
+    let b = t.doc.text.bytes.view_of()
+    let lo = c.head
+    while lo > 0 && bolt.doc.tag_byte(b[lo - 1]) { lo -= 1 }
+    if lo == 0 || b[lo - 1] != '<' && !(b[lo - 1] == '/' && lo > 1 && b[lo - 2] == '<') { return .None }
+    let (lang, from, to) = a.engine.scope(t.tree, lo)
+    if !bolt.doc.marked(lang) && !(lang == "tsx" && a.engine.in_jsx(t.tree, lo)) { return .None }
+    let hi = c.head
+    while hi < b.len && bolt.doc.tag_byte(b[hi]) { hi += 1 }
+    if hi == lo { return .None }
+    let other = t.doc.twin(lo, hi, from, std.num.min(to, b.len))?
+    .Some(Twin { version: t.doc.version, lo, hi, other, other_hi: other + hi - lo })
+}
+
+/// Writes in the other tag what was just written in this one, as part of the same step. `from` is the first of the edits not sent yet that are new.
+fn App.follow_twin(mut a: App, twin: Option<Twin>, from: u64) {
+    a.twin = .None
+    let .Some(w) = twin else { return }
+    let t = a.here()
+    if a.files[t].doc.version == w.version { return }
+    for k in from..a.files[t].doc.splices.len() {
+        let e = a.files[t].doc.splices[k].edit
+        let (start, old, new) = (e.start.to_u64(), e.old_end.to_u64(), e.new_end.to_u64())
+        if start < w.lo || old > w.hi { return }
+        w.hi = w.hi + new - old
+        if w.other > w.lo { w.other = w.other + new - old; w.other_hi = w.other_hi + new - old }
+    }
+    let name = a.files[t].doc.bytes(w.lo, w.hi)
+    if name.view_of().any({ c => !bolt.doc.tag_byte(c) }) { return }
+    let n = name.len()
+    if a.files[t].doc.bytes(w.other, w.other_hi) != name {
+        a.files[t].doc.apply([bolt.doc.Patch { from: w.other, to: w.other_hi, text: move name }], .None)
+        a.files[t].doc.fuse()
+        if w.other < w.lo { w.lo = w.lo + n - (w.other_hi - w.other); w.hi = w.lo + n }
+        w.other_hi = w.other + n
+    }
+    w.version = a.files[t].doc.version
+    a.twin = .Some(w)
+}
+
+namespace bolt.doc
+
+/// The end of the tag that starts before `at`, and whether it has nothing inside. `None` when another one starts first: it is still being written.
+fn Doc.tag_end(d: Doc, at: u64, most: u64) -> Option<(u64, bool)> {
+    let quoted: u8 = 0
+    let deep: u64 = 0
+    for i in at..most {
+        let c = d.text.bytes[i]
+        if quoted != 0 { if c == quoted { quoted = 0 }; continue }
+        if c == '"' || c == '\'' { quoted = c } else if c == '{' { deep += 1 } else if c == '}' { if deep > 0 { deep -= 1 } } else if deep == 0 && c == '<' { return .None } else if deep == 0 && c == '>' { return .Some((i + 1, d.text.bytes[i - 1] == '/')) }
+    }
+    .None
+}
+
+/// Where the name `lo..hi` of a tag is written in the tag that goes with it, between `from` and `most`.
+fn Doc.twin(d: Doc, lo: u64, hi: u64, from: u64, most: u64) -> Option<u64> {
+    let name = std.text.from_utf8_slice(d.text.bytes.view_of()[lo..hi]) ?? return .None
+    if void_tag(name.lower()) { return .None }
+    let open: Vec<u64> = []
+    let i = from
+    while i < most {
+        i = std.bytes.find_byte(d.text.bytes.view_of(), i, most, '<')
+        if i >= most { break }
+        if d.has(i, most, "<!--") { i = find(d.text.bytes.view_of()[0..most], std.bytes.of_str("-->"), i)?; continue }
+        let closing = i + 1 < most && d.text.bytes[i + 1] == '/'
+        let at = i + (if closing { 2 } else { 1 })
+        let ours = d.has(at, most, name) && (at + name.len() >= most || !tag_byte(d.text.bytes[at + name.len()]))
+        // What a script or a style says is not markup.
+        let raw = if closing { "" } else if d.has(at, most, "script") { "</script" } else if d.has(at, most, "style") { "</style" } else { "" }
+        // `Array<string>` is no tag either.
+        if ours && (closing || i == 0 || class(d.text.bytes[i - 1]) != 1) {
+            if closing {
+                let start = open.try_pop() ?? 0
+                if at == lo || start == lo { return if start == 0 { .None } else if at == lo { .Some(start) } else { .Some(at) } }
+            } else if d.tag_end(at, most) is .Some((_, shut)) { if !shut { open.push(at) } } else if at == lo { return .None }
+        }
+        i = at
+        if !raw.is_empty() { i = find(d.text.bytes.view_of()[0..most], std.bytes.of_str(raw), at) ?? at }
+    }
+    .None
+}

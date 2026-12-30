@@ -1,0 +1,71 @@
+/// Folding in the panes: the commands, and the carets that meet what is hidden.
+namespace bolt.app
+
+/// The arrows stand at the right of the line numbers.
+pub const FOLD_W: f32 = 33.0
+
+pub fn App.folded(a: App, p: u64, line: u64) -> bool {
+    let t = a.panes[p].tabs[a.panes[p].active]
+    t.folds.hidden.view_of().any({ h => h.0 == line + 1 }) && t.folds.has(a.files[t.file].doc.text, line)
+}
+
+/// Lays the folds of the active tab again; the carets that are hidden go to the end of the line that hides them.
+fn App.refold(mut a: App) {
+    let p = a.pane
+    let i = a.panes[p].active
+    let t = a.here()
+    a.panes[p].tabs[i].folds.lay(a.files[t].doc.text, a.files[t].regions)
+    a.files[t].doc.hidden = a.panes[p].tabs[i].folds.hidden.clone()
+    a.files[t].doc.leave_hidden(false)
+    let (top, left) = a.scrolled(p)
+    a.scroll_to(p, top, left)
+}
+
+fn App.toggle_fold(mut a: App, line: u64) {
+    let i = a.panes[a.pane].active
+    let t = a.here()
+    let on = a.panes[a.pane].tabs[i].folds.has(a.files[t].doc.text, line)
+    a.panes[a.pane].tabs[i].folds.set(a.files[t].doc.text, line, !on)
+    a.refold()
+}
+
+/// Folds the smallest open region at each caret, or opens the one there.
+fn App.fold(mut a: App, on: bool) {
+    let i = a.panes[a.pane].active
+    let t = a.here()
+    for c in a.files[t].doc.carets.clone() {
+        let line = a.files[t].doc.text.line_of(c.head)
+        let shut = a.panes[a.pane].tabs[i].folds.lines(a.files[t].doc.text)
+        let r = bolt.fold.around(a.files[t].regions, line, { r => !on || !shut.contains(r.from) }) ?? continue
+        a.panes[a.pane].tabs[i].folds.set(a.files[t].doc.text, r.from, on)
+    }
+    a.refold()
+}
+
+fn App.fold_all(mut a: App, on: bool) {
+    let i = a.panes[a.pane].active
+    let t = a.here()
+    a.panes[a.pane].tabs[i].folds.clear()
+    if on { for r in a.files[t].regions { a.panes[a.pane].tabs[i].folds.set(a.files[t].doc.text, r.from, true) } }
+    a.refold()
+    a.reveal()
+}
+
+/// Opens what hides a caret: a search, a jump or an edit has gone in there.
+fn App.uncover(mut a: App) {
+    let i = a.panes[a.pane].active
+    let t = a.here()
+    if a.panes[a.pane].tabs[i].folds.hidden.is_empty() { return }
+    let opened = false
+    for c in a.files[t].doc.carets.clone() {
+        let line = a.files[t].doc.text.line_of(c.head)
+        while bolt.fold.covers(a.panes[a.pane].tabs[i].folds.hidden, line) {
+            let shut = a.panes[a.pane].tabs[i].folds.lines(a.files[t].doc.text)
+            let r = bolt.fold.around(a.files[t].regions, line, { r => shut.contains(r.from) && r.from < line }) ?? break
+            a.panes[a.pane].tabs[i].folds.set(a.files[t].doc.text, r.from, false)
+            a.panes[a.pane].tabs[i].folds.lay(a.files[t].doc.text, a.files[t].regions)
+            opened = true
+        }
+    }
+    if opened { a.reveal() }
+}

@@ -1,0 +1,263 @@
+/// The Mac's keys for texts, and what else moves carets or works on lines and pieces of them. The rules are Zed's.
+namespace bolt.doc
+
+/// Where a part of a word starts between two characters: `fooBar_baz` has three, and the `_`.
+fn part_edge(left: u8, right: u8) -> bool {
+    left == '_' && right != '_' || left != '_' && right == '_' || left >= 'a' && left <= 'z' && right >= 'A' && right <= 'Z'
+}
+
+fn Doc.part_left(d: Doc, from: u64) -> u64 {
+    if from == 0 { return 0 }
+    let b = d.text.bytes.view_of()
+    let at = from - 1
+    while at > 0 {
+        let (l, r) = (b[at - 1], b[at])
+        if l == '\n' || r == '\n' || class(l) != class(r) && class(r) != 0 || part_edge(l, r) { break }
+        at -= 1
+    }
+    d.whole(at)
+}
+
+fn Doc.part_right(d: Doc, from: u64) -> u64 {
+    let b = d.text.bytes.view_of()
+    if from >= b.len { return b.len }
+    let at = from + 1
+    while at < b.len {
+        let (l, r) = (b[at - 1], b[at])
+        if l == '\n' || r == '\n' || class(l) != class(r) && class(l) != 0 || part_edge(l, r) { break }
+        at += 1
+    }
+    at
+}
+
+fn Doc.is_blank(d: Doc, line: u64) -> bool { d.ink(line) == d.text.line_end(line) }
+
+/// The empty line before the lines around `line`, or the start of the text.
+fn Doc.paragraph_up(d: Doc, line: u64) -> u64 {
+    let words = false
+    for k in 0..line + 1 {
+        let blank = d.is_blank(line - k)
+        if words && blank { return d.text.line_start(line - k) }
+        words = words || !blank
+    }
+    0
+}
+
+fn Doc.paragraph_down(d: Doc, line: u64) -> u64 {
+    let words = false
+    for k in line..d.text.lines() {
+        let blank = d.is_blank(k)
+        if words && blank { return d.text.line_start(k) }
+        words = words || !blank
+    }
+    d.text.len()
+}
+
+/// The lines of the selections, whole; once more takes the next ones too.
+pub fn Doc.select_lines(mut d: Doc) {
+    d.carets = [Caret { anchor: d.text.line_start(d.text.line_of(c.lo())), head: std.num.min(d.text.line_end(d.text.line_of(c.hi())) + 1, d.text.len()) } for c in d.carets]
+    d.merge()
+}
+
+/// A caret at the end of each line selected; on the last one, where the selection ends.
+pub fn Doc.carets_at_ends(mut d: Doc) {
+    let out: Vec<Caret> = []
+    for c in d.ordered() {
+        let last = d.text.line_of(c.hi())
+        for line in d.text.line_of(c.lo())..last { out.push(Caret.at(d.text.line_end(line))) }
+        if d.text.line_of(c.lo()) == last || c.hi() > d.text.line_start(last) { out.push(Caret.at(c.hi())) }
+    }
+    d.carets = move out
+    d.merge()
+}
+
+/// Swaps the characters around each caret, which goes after them; at the end of a line, the two before it.
+pub fn Doc.transpose(mut d: Doc) {
+    let patches: Vec<Patch> = []
+    let after: Vec<Caret> = []
+    let low: u64 = 0
+    for c in d.ordered() {
+        let line = d.text.line_of(c.head)
+        let start = d.text.line_start(line)
+        let at = if c.head == d.text.line_end(line) && c.head > start { d.text.before(c.head) } else { c.head }
+        if !c.is_empty() || at == start || d.text.before(at) < low { after.push(c); continue }
+        let (from, to) = (d.text.before(at), d.text.after(at))
+        let text = d.bytes(at, to)
+        text.append_copy(d.bytes(from, at))
+        patches.push(Patch { from, to, text: move text })
+        after.push(Caret.at(to))
+        low = to
+    }
+    if !patches.is_empty() { d.apply(move patches, .Some(after)) }
+}
+
+/// The lines selected, or the one of the caret and the next, become one: with a space between them, and without the mark of the comment or
+/// of the list that both begin with.
+pub fn Doc.join_lines(mut d: Doc, lang: str) {
+    let spans: Vec<(u64, u64)> = []
+    for c in d.ordered() {
+        let first = d.text.line_of(c.lo())
+        let last = std.num.min(std.num.max(d.span(c).1, first + 1), d.text.lines() - 1)
+        let n = spans.len()
+        if n > 0 && first <= spans[n - 1].1 { spans[n - 1].1 = std.num.max(spans[n - 1].1, last) } else if last > first { spans.push((first, last)) }
+    }
+    let patches: Vec<Patch> = []
+    let after: Vec<Caret> = []
+    let (line_mark, close) = comment_marks(lang)
+    let marks: Vec<str> = if lang.starts_with("markdown") { ["- ", "* ", "+ "] } else if close.is_empty() && !line_mark.is_empty() { ["$line_mark ", line_mark, "* "] } else { ["* "] }
+    for s in spans {
+        for line in s.0..s.1 {
+            let end = d.text.line_end(line)
+            let from = end
+            while from > d.text.line_start(line) && class(d.text.bytes[from - 1]) == 0 { from -= 1 }
+            let to = d.ink(line + 1)
+            let stop = d.text.line_end(line + 1)
+            for m in marks { if d.has(to, stop, m) && (d.has(d.ink(line), end, m) || m == "* " && d.has(d.ink(line), end, "/*")) { to += m.len(); break } }
+            patches.push(Patch { from, to, text: if to < stop && from > d.text.line_start(line) { [' '] } else { [] } })
+        }
+        after.push(Caret.at(landed(patches, patches.len() - 1, 0)))
+    }
+    if !patches.is_empty() { d.apply(move patches, .Some(after)) }
+}
+
+/// Puts a comment around what is selected, or takes away the one it is in. `langs` are the languages of the carets, from the first in the text.
+pub fn Doc.toggle_block(mut d: Doc, langs: Vec<str>) {
+    let patches: Vec<Patch> = []
+    let order = d.ordered()
+    // Which patches opened a comment, for the caret in it.
+    let opened: Vec<Option<u64>> = []
+    for i in 0..order.len() {
+        let (lo, hi) = (order[i].lo(), order[i].hi())
+        let (open, close) = match langs[i] { "typescript" | "tsx" | "scss" | "json" => ("/*", "*/"), _ => comment_marks(langs[i]) }
+        if close.is_empty() { opened.push(.None); continue }
+        if d.block_around(lo, hi, open, close) is .Some((p, s)) {
+            let head = p + open.len()
+            let tail = s
+            if head < tail && d.text.bytes[head] == ' ' { head += 1 }
+            if tail > head && d.text.bytes[tail - 1] == ' ' { tail -= 1 }
+            opened.push(.None)
+            // Two carets in the same comment.
+            if patches.view_of().any({ x => x.from == p }) { continue }
+            patches.push(Patch { from: p, to: head, text: [] })
+            patches.push(Patch { from: tail, to: s + close.len(), text: [] })
+        } else {
+            opened.push(.Some(patches.len()))
+            patches.push(Patch { from: lo, to: lo, text: std.bytes.of_str("$open ") })
+            patches.push(Patch { from: hi, to: hi, text: std.bytes.of_str(" $close"), tail: true })
+        }
+    }
+    if patches.is_empty() { return }
+    let after: Vec<Caret> = []
+    for i in 0..order.len() {
+        let c = order[i]
+        if opened[i] is .Some(k) {
+            let from = landed(patches, k, patches[k].text.len())
+            let to = from + c.hi() - c.lo()
+            after.push(if c.head < c.anchor { Caret { anchor: to, head: from } } else { Caret { anchor: from, head: to } })
+        } else { after.push(Caret { anchor: kept(c.anchor, patches, false), head: kept(c.head, patches, false) }) }
+    }
+    d.apply(move patches, .Some(after))
+}
+
+/// The comment that `lo..hi` is in, or that is all there is in it: where it opens and where it closes.
+fn Doc.block_around(d: Doc, lo: u64, hi: u64, open: str, close: str) -> Option<(u64, u64)> {
+    let from = d.text.line_start(d.text.line_of(lo))
+    let end = d.text.line_end(d.text.line_of(hi))
+    let b = d.text.bytes.view_of()
+    let mark = std.bytes.of_str(open)
+    let p: Option<u64> = .None
+    let at = from
+    while find(b[0..hi], mark, at) is .Some(k) { p = .Some(k); at = k + 1 }
+    let p = p?
+    let s = find(b[0..end], std.bytes.of_str(close), p + open.len())?
+    let stop = s + close.len()
+    let within = p <= lo && stop >= hi && lo < stop
+    let holds = lo <= p && stop <= hi && !b[lo..p].any({ x => class(x) != 0 }) && !b[stop..hi].any({ x => class(x) != 0 })
+    if within || holds { .Some((p, s)) } else { .None }
+}
+
+/// Deletes from each caret to the end of its line, or the line break when it is there already. Answers what is gone.
+pub fn Doc.kill(mut d: Doc) -> str {
+    let out = std.bytes.Bytes.new()
+    let patches: Vec<Patch> = []
+    let low: u64 = 0
+    for c in d.ordered() {
+        let end = d.text.line_end(d.text.line_of(c.head))
+        let from = std.num.max(c.lo(), low)
+        let to = if !c.is_empty() { c.hi() } else if c.head == end { std.num.min(end + 1, d.text.len()) } else { end }
+        if to <= from { continue }
+        if !patches.is_empty() { out.push_byte('\n') }
+        out.push_bytes(d.bytes(from, to))
+        patches.push(Patch { from, to, text: [] })
+        low = to
+    }
+    if patches.is_empty() || d.locked { return "" }
+    d.apply(move patches, .None)
+    out.to_str() ?? ""
+}
+
+namespace bolt.app
+
+/// The Mac's keys with Control as the ones they stand for.
+fn as_mac(key: ui.KeyIn, mods: ui.Mods) -> (ui.KeyIn, ui.Mods) {
+    let .Char { ch } = key else { return (key, mods) }
+    if !mods.ctrl || mods.cmd { return (key, mods) }
+    // With Option they are about parts of words.
+    let m = if mods.opt { mods } else { ui.Mods { shift: mods.shift } }
+    match ch {
+        'b' => (.Left, m)
+        'f' => (.Right, m)
+        'h' => (.Backspace, m)
+        'd' => (.Delete, m)
+        'a' if !mods.opt => (.Home, m)
+        'e' if !mods.opt => (.End, m)
+        'n' if !mods.opt => (.Down, m)
+        'p' if !mods.opt => (.Up, m)
+        _ => (key, mods)
+    }
+}
+
+fn App.kill(mut a: App) {
+    let t = a.here()
+    let path = a.files[t].path.clone()
+    let one = a.files[t].doc.carets.len() == 1 && a.files[t].doc.main().is_empty()
+    let more = one && a.killed_at == .Some((path.clone(), a.files[t].doc.version, a.files[t].doc.main().head))
+    let gone = a.files[t].doc.kill()
+    if gone.is_empty() { return }
+    a.killed = if more { "${a.killed}$gone" } else { move gone }
+    a.killed_at = if one { .Some((path, a.files[t].doc.version, a.files[t].doc.main().head)) } else { .None }
+}
+
+/// Where the carets of a text have been since its last edit, to go back there.
+struct Strolls { path: str = "", version: u64 = 0, past: Vec<Vec<bolt.doc.Caret>> = [], future: Vec<Vec<bolt.doc.Caret>> = [], stepping: bool = false }
+
+const STROLLS: u64 = 50
+
+/// The carets as they are, unless the mouse is selecting: that is one step.
+fn App.stands(a: App) -> Option<(str, u64, Vec<bolt.doc.Caret>)> {
+    if a.files.is_empty() || !(a.drag is .Idle) { return .None }
+    let t = a.files[a.here()]
+    .Some((t.path.clone(), t.doc.version, t.doc.carets.clone()))
+}
+
+fn App.note_stroll(mut a: App, stood: Option<(str, u64, Vec<bolt.doc.Caret>)>) {
+    if std.mem.replace(mut a.strolls.stepping, false) || a.files.is_empty() { return }
+    let .Some((path, version, was)) = stood else { return }
+    let t = a.here()
+    if a.files[t].path != path || a.files[t].doc.version != version || a.files[t].doc.carets == was { return }
+    if a.strolls.path != path || a.strolls.version != version { a.strolls = Strolls { path: path.clone(), version } }
+    a.strolls.future.clear()
+    a.strolls.past.push(was.clone())
+    if a.strolls.past.len() > STROLLS { let _ = a.strolls.past.try_remove(0) }
+}
+
+/// The carets as they were before their last move, or after it again.
+fn App.caret_back(mut a: App, back: bool) {
+    let t = a.here()
+    if a.strolls.path != a.files[t].path || a.strolls.version != a.files[t].doc.version { return }
+    let to = (if back { a.strolls.past.try_pop() } else { a.strolls.future.try_pop() }) ?? return
+    let now = a.files[t].doc.carets.clone()
+    if back { a.strolls.future.push(now) } else { a.strolls.past.push(now) }
+    a.files[t].doc.carets = move to
+    a.strolls.stepping = true
+}

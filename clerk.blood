@@ -1,0 +1,79 @@
+/// Looks for labels and icons in the open files, on a thread of its own.
+namespace bolt.clerk
+
+/// A text to read. Icons are drawn at `px` pixels, in `color` where they have none of their own.
+pub struct Ask { pub path: str, pub version: u64, pub text: Vec<u8>, pub i18n: bolt.label.Settings, pub iconify: bool, pub px: u64, pub color: str }
+
+/// What was read so far. `drawn` says which icons were sent, or can't be drawn.
+pub struct Mind { pub home: str, labels: bolt.label.Shelf = bolt.label.Shelf {}, icons: bolt.iconify.Shelf = bolt.iconify.Shelf {}, drawn: Map<str, bool> = Map.new() }
+
+/// An icon takes two columns: a square as high as the letters is less than that in any code font.
+const ICON_W: u64 = 2
+
+pub fn Mind.read(mut m: Mind, ask: Ask) -> (Vec<bolt.swap.Swap>, Vec<bolt.iconify.Art>) needs { std.sys.Fs, bolt.iconify.Canvas } {
+    let found: Vec<bolt.swap.Swap> = []
+    let art: Vec<bolt.iconify.Art> = []
+    if ask.i18n.enabled {
+        let own = ask.i18n.of(ask.path, m.home)
+        let files = bolt.label.sources(ask.path, own)
+        m.labels.fill(files)
+        found = bolt.label.scan(ask.text, own, m.labels, files)
+    }
+    if ask.iconify {
+        for (from, to, c, name) in bolt.iconify.scan(ask.text, bolt.iconify.collections(ask.path), mut m.icons) {
+            let text = "${c.path}:$name@${ask.px}"
+            if !m.drawn.contains(text) {
+                let pixels: Vec<u8> = if m.icons.document(c, name, ask.color) is .Some(d) { bolt.iconify.draw(d, ask.px) } else { [] }
+                let _ = m.drawn.insert(text.clone(), !pixels.is_empty())
+                if !pixels.is_empty() { art.push(bolt.iconify.Art { name: text.clone(), px: ask.px, pixels: move pixels }) }
+            }
+            if m.drawn.lookup(text) ?? false { found.push(bolt.swap.Swap { from, to, look: .Icon, w: ICON_W, text }) }
+        }
+        found.sort_by { x, y => x.from.cmp(y.from) }
+    }
+    // `t('ph:bed')`: the first to start wins, and of two together the label, which comes first.
+    let out: Vec<bolt.swap.Swap> = []
+    for s in move found { if out.is_empty() || out[out.len() - 1].to <= s.from { out.push(move s) } }
+    (out, art)
+}
+
+/// The window's end of the thread.
+pub linear struct Clerk { asks: std.sync.Channel<Ask>, thread: Option<std.sys.Thread<()>> }
+
+linear struct Job { home: str, queue: std.sync.Receiver<Ask>, post: bolt.mail.Post<bolt.mail.News> }
+
+fn run(move j: Job) needs { std.sys.Fs, std.os.Libc, bolt.iconify.Canvas } {
+    let Job { home, queue, post } = move j
+    let m = Mind { home: move home }
+    loop {
+        let ask = queue.recv() catch { std.sync.ChannelClosed { .. } => break }
+        let (swaps, art) = m.read(ask)
+        if !post.send(.Labelled { path: ask.path.clone(), version: ask.version, swaps: move swaps, art: move art }) { break }
+    }
+    std.sync.Receiver.release(move queue)
+    bolt.mail.Post.close(move post)
+}
+
+fn drop_job(move j: Job) needs { std.os.Libc } {
+    let Job { home: _, queue, post } = move j
+    std.sync.Receiver.release(move queue)
+    bolt.mail.Post.close(move post)
+}
+
+pub fn Clerk.start(home: str, mail: bolt.mail.Mail<bolt.mail.News>) -> Clerk needs { bolt.iconify.Canvas, std.sys.Fs, std.os.Libc, std.sys.Threads } fails { std.os.Errno } {
+    let post = mail.post()?
+    let asks = std.sync.Channel.unbounded<Ask>()
+    let queue = asks.with_receiver { rx => rx.share() }
+    let thread = bolt.program.thread(Job { home: home.clone(), queue: move queue, post: move post }, { move j => run(move j) }, { move j => drop_job(move j) })
+    Clerk { asks: move asks, thread: move thread }
+}
+
+/// The answer comes by mail.
+pub fn Clerk.ask(c: Clerk, move ask: Ask) { let _ = c.asks.send(move ask) }
+
+pub fn Clerk.close(move c: Clerk) {
+    let Clerk { asks, thread } = move c
+    asks.close()
+    if move thread is .Some(t) { std.sys.Thread.join(move t) }
+    std.sync.Channel.release(move asks)
+}

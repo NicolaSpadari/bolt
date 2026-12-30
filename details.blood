@@ -1,0 +1,219 @@
+/// More about the completion that is picked: its type and its documentation in a box beside the menu, and the edits it makes elsewhere, such
+/// as an import. The rules are VS Code's.
+namespace bolt.app
+
+const ABOUT_MIN: f32 = 260.0
+const ABOUT_MAX: f32 = 500.0
+const ABOUT_ROWS: f32 = 16.0
+/// Between the menu and the box.
+const ABOUT_GAP: f32 = 4.0
+
+/// Markdown, as it was said and then laid out in lines.
+pub struct Sheet { pub said: str = "", paras: Vec<bolt.hover.Para> = [], pub laid: bool = false, pub lines: Vec<bolt.hover.Line> = [], pub w: f32 = 0.0, pub h: f32 = 0.0, pub top: f32 = 0.0 }
+
+/// A completion put in the text before its edits elsewhere were known. `first` is the earliest place changed since, `version` the text it left.
+pub struct Adding { token: u64 = 0, path: str = "", first: u64 = 0, version: u64 = 0 }
+
+/// What the box says about a completion.
+fn about(it: bolt.lsp.Item, server: str) -> str {
+    let lang = if server == "vtsls" { "typescript" } else if server.starts_with("tailwindcss") { "css" } else { "" }
+    let full = it.full.trim()
+    let parts: Vec<str> = []
+    // Tailwind says in its text what it says first.
+    if !full.is_empty() && full != it.label && !it.about.contains(full) { parts.push("```$lang\n$full\n```") }
+    if !it.about.trim().is_empty() { parts.push(it.about.clone()) }
+    std.text.join(parts, "\n\n")
+}
+
+/// Asks about the picked completion, once, and shows what is known of it.
+fn App.ask_details(mut a: App) {
+    if !a.menu.open { a.menu.sheet = Sheet {}; return }
+    let i = a.menu.shown[a.menu.pick]
+    let k = a.menu.items[i].server
+    let said = if k == NOBODY { "" } else { about(a.menu.items[i], a.servers[k].name) }
+    if a.menu.sheet.said != said { a.menu.sheet = Sheet { said } }
+    if a.menu.items[i].known || !a.servers[k].details || a.menu.items[i].asked > 0 && a.menu.items[i].asked == a.menu.asked { return }
+    a.forget_details()
+    a.details += 1
+    a.menu.asked = a.details
+    a.menu.items[i].asked = a.details
+    a.servers[k].detail(a.menu.items[i].raw, a.details)
+}
+
+/// Whoever is asked about a completion that is not picked any more may stop.
+fn App.forget_details(mut a: App) {
+    if a.menu.asked == 0 { return }
+    for s in mut a.servers { s.forget_detail(a.menu.asked) }
+    a.menu.asked = 0
+}
+
+fn App.take_details(mut a: App, token: u64, item: Option<bolt.lsp.Item>) {
+    if token == a.adding.token {
+        let to = std.mem.replace(mut a.adding, Adding {})
+        if item is .Some(x) { a.add_edits(to, x.edits) }
+        return
+    }
+    let i = a.menu.items.view_of().find_index({ x => x.asked == token }) ?? return
+    a.menu.items[i].known = true
+    if item is .Some(x) {
+        if !x.full.is_empty() { a.menu.items[i].full = x.full.clone() }
+        if !x.about.is_empty() { a.menu.items[i].about = x.about.clone() }
+        if !x.edits.is_empty() { a.menu.items[i].edits = x.edits.clone() }
+    }
+    a.ask_details()
+}
+
+/// Makes the edits that came after their completion, unless the text before one of them has changed meanwhile.
+fn App.add_edits(mut a: App, to: Adding, edits: Vec<bolt.lsp.Edit>) {
+    let i = a.files.view_of().find_index({ t => t.path == to.path }) ?? return
+    a.flush(i)
+    let made = patches(a.files[i].doc.text, edits)
+    if made.is_empty() || made.view_of().any({ p => p.from > to.first }) { return }
+    a.also(i, move made, if a.files[i].doc.version == to.version { .Fused } else { .Apart })
+}
+
+/// How edits go with the last step: part of it, a step of their own, or that and carets go after what is put where they are.
+@derive(Copy, Eq)
+enum Beside { Fused, Apart, Pushing }
+
+/// Makes edits beside the one just made. What is on screen stays where it is.
+fn App.also(mut a: App, i: u64, move made: Vec<bolt.doc.Patch>, how: Beside) {
+    let shown = !a.files.is_empty() && a.here() == i
+    let before = if shown { a.line_y(a.pane, a.files[i].doc.text.line_of(a.files[i].doc.main().head)) } else { 0.0 }
+    let lines = a.files[i].doc.text.lines()
+    a.files[i].doc.apply(move made, .None, how is .Pushing)
+    if how is .Fused { a.files[i].doc.fuse() }
+    a.flush(i)
+    if !shown || lines == a.files[i].doc.text.lines() { return }
+    let after = a.line_y(a.pane, a.files[i].doc.text.line_of(a.files[i].doc.main().head))
+    let k = a.panes[a.pane].active
+    if a.panes[a.pane].tabs[k].folds.hidden.is_empty() { let (top, left) = a.scrolled(a.pane); a.scroll_to(a.pane, top + after - before, left) }
+}
+
+/// The picked completion goes in the text, and what it needs elsewhere with it.
+/// Puts the picked completion in the text; `whole`: in the place of the rest of the word too.
+fn App.accept(mut a: App, whole: bool = false) needs { bolt.syntax.Sitter } {
+    let t = a.here()
+    let twin = a.twin_here()
+    let it = a.menu.items[a.menu.shown[a.menu.pick]].clone()
+    let head = a.files[t].doc.main().head
+    let d = a.files[t].doc.text
+    let from = std.num.min(if it.at is .Some(s) { d.at16(s.line, s.col) } else { a.menu.from }, head)
+    // What is replaced may go past the caret: a whole class, the closing quote of a name.
+    let line = d.line_of(head)
+    let to = if it.at is .Some(s) { if s.end_line == s.line && s.end_col > a.menu.col { d.at16(line, d.col16(head) + s.end_col - a.menu.col) } else { head } } else { head }
+    if whole { to = std.num.max(to, a.token_end(head)) }
+    // The edits are for the text before the last letters were typed.
+    let typed = d.col16(head) - std.num.min(a.menu.col, d.col16(head))
+    let col = a.menu.col
+    let made = patches(d, [bolt.lsp.Edit { at: bolt.lsp.Span { line: e.at.line, col: e.at.col + (if e.at.line == line && e.at.col > col { typed } else { 0 }), end_line: e.at.end_line, end_col: e.at.end_col + (if e.at.end_line == line && e.at.end_col > col { typed } else { 0 }) }, text: e.text.clone() } for e in it.edits])
+    let size = d.len()
+    let waits = !it.known && it.edits.is_empty() && a.servers[it.server].details
+    if waits {
+        if it.asked == 0 || it.asked != a.menu.asked { a.forget_details(); a.details += 1; a.servers[it.server].detail(it.raw, a.details); a.menu.asked = a.details }
+        a.adding = Adding { token: a.menu.asked, path: a.files[t].path.clone() }
+    } else { a.forget_details() }
+    a.menu = Menu {}
+    if it.snippet { a.fill(from, to, it.text) } else { let edits = a.files[t].doc.splices.len(); a.files[t].doc.put(from, to, it.text); a.follow_twin(twin, edits); a.flush(t); a.after() }
+    let now = a.files[t].doc.text.len()
+    if waits { a.adding.first = to; a.adding.version = a.files[t].doc.version }
+    if !made.is_empty() {
+        for p in mut made { if p.from >= to { p.from = p.from + now - size; p.to = p.to + now - size } }
+        a.also(t, move made, .Fused)
+        a.after()
+    }
+    if it.again { a.ask("") }
+}
+
+/// The edits of file `t` that come before those awaited.
+fn App.note_changes(mut a: App, t: u64) {
+    if a.adding.token == 0 || a.adding.path != a.files[t].path { return }
+    for s in a.files[t].doc.splices { a.adding.first = std.num.min(a.adding.first, s.edit.old_end.to_u64()) }
+}
+
+/// Where the menu is.
+pub fn App.menu_box(a: App) -> ui.Rect {
+    let f = a.frame()
+    let m = a.menu
+    let lh = a.settings.line_height
+    let rows = std.num.min(m.shown.len() - m.top, MENU_ROWS)
+    let widest: u64 = 0
+    for k in m.top..m.top + rows {
+        let it = m.items[m.shown[k]]
+        widest = std.num.max(widest, it.label.len() + it.detail.len() + 2)
+    }
+    let w = std.num.clamp(widest.to_f32() * a.cell + 24.0, 280.0, 540.0)
+    let h = rows.to_f32() * lh + 8.0
+    let (px, py) = a.point(f, m.from)
+    let x = std.num.max(std.num.min(px - 8.0, a.w - w - 8.0), f.text.x)
+    ui.Rect { x, y: if py + lh + h > f.status.y { py - h } else { py + lh }, w, h }
+}
+
+/// The room beside the menu, on the right when it is enough; nothing when neither side is.
+fn App.about_room(a: App) -> Option<(bool, f32)> {
+    let m = a.menu_box()
+    let right = a.w - 8.0 - (m.x + m.w + ABOUT_GAP)
+    let left = m.x - ABOUT_GAP - 8.0
+    if right >= ABOUT_MIN { .Some((true, std.num.min(right, ABOUT_MAX))) } else if left >= ABOUT_MIN { .Some((false, std.num.min(left, ABOUT_MAX))) } else { .None }
+}
+
+pub fn App.about_box(a: App) -> Option<ui.Rect> {
+    let s = a.menu.sheet
+    if !a.menu.open || !s.laid || s.lines.is_empty() { return .None }
+    let (right, _) = a.about_room()?
+    let m = a.menu_box()
+    let w = std.num.max(s.w + HOVER_PAD * 2.0, ABOUT_MIN)
+    let h = std.num.min(s.h, ABOUT_ROWS * 18.0) + HOVER_PAD * 2.0
+    let y = std.num.max(std.num.min(m.y, a.frame().status.y - h - 4.0), TITLE_H)
+    .Some(ui.Rect { x: std.f32.round(if right { m.x + m.w + ABOUT_GAP } else { m.x - ABOUT_GAP - w }), y: std.f32.round(y), w, h })
+}
+
+/// There is something to lay out: `read_about` says which widths it needs.
+pub fn App.about_waits(a: App) -> bool { a.menu.open && !a.menu.sheet.laid && !a.menu.sheet.said.is_empty() }
+
+pub fn App.read_about(mut a: App) -> Vec<(str, f32, u8)> needs { bolt.syntax.Sitter, std.sys.Fs } {
+    let paras = a.read_said(a.menu.sheet.said)
+    let out = widths_of(paras)
+    a.menu.sheet.paras = move paras
+    out
+}
+
+pub fn App.lay_about(mut a: App, widths: Vec<f32>) {
+    a.menu.sheet.laid = true
+    let (_, room) = a.about_room() ?? return
+    let lines: Vec<bolt.hover.Line> = []
+    let (w, h) = lay_paras(a.menu.sheet.paras, room - HOVER_PAD * 2.0, a.cell, a.settings.line_height, widths, mut lines)
+    a.menu.sheet.lines = move lines
+    a.menu.sheet.w = std.num.min(w, room - HOVER_PAD * 2.0)
+    a.menu.sheet.h = h
+}
+
+/// The mouse on the menu and on the box. True when it keeps the event.
+fn App.on_menu(mut a: App, ev: ui.InputEvent) -> bool needs { bolt.syntax.Sitter } {
+    let m = a.menu_box()
+    let on = inside(m, ev.x, ev.y)
+    let beside = if a.about_box() is .Some(r) { inside(r, ev.x, ev.y) } else { false }
+    if !on && !beside { return false }
+    match ev.kind {
+        .Down { button, .. } => {
+            let k = a.menu.top + (std.num.max(ev.y - m.y - 4.0, 0.0) / a.settings.line_height).to_u64()
+            if on && button is .Left && k < a.menu.shown.len() { a.menu.pick = k; a.accept() }
+            true
+        }
+        .Wheel { dy, .. } => {
+            if beside {
+                let room = (a.about_box() ?? m).h - HOVER_PAD * 2.0
+                a.menu.sheet.top = std.num.clamp(a.menu.sheet.top + dy, 0.0, std.num.max(a.menu.sheet.h - room, 0.0))
+                return true
+            }
+            a.menu.slide += dy / a.settings.line_height
+            let most = a.menu.shown.len() - std.num.min(a.menu.shown.len(), MENU_ROWS)
+            let to = std.num.clamp(a.menu.top.to_f32() + std.f32.trunc(a.menu.slide), 0.0, most.to_f32())
+            a.menu.slide -= std.f32.trunc(a.menu.slide)
+            a.menu.top = to.to_u64()
+            true
+        }
+        .Up { .. } | .Move => a.drag is .Idle
+        _ => false
+    }
+}

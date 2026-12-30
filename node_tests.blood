@@ -1,0 +1,14 @@
+namespace bolt.node_tests
+
+test "node is found where version managers put it, the newest first" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("bolt")?
+        let home = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        for v in ["v9.1.0", "v24.3.0", "v24.21.0"] { std.sys.Fs.make_dir_all("$home/.nvm/versions/node/$v/bin")?; std.sys.write_text("$home/.nvm/versions/node/$v/bin/node", "")? }
+        assert bolt.node.search("/nowhere", home) == .Some("$home/.nvm/versions/node/v24.21.0/bin/node")
+        std.sys.Fs.make_dir_all("$home/own")?
+        std.sys.write_text("$home/own/node", "")?
+        assert bolt.node.search("/nowhere:$home/own", home) == .Some("$home/own/node")
+    }
+}

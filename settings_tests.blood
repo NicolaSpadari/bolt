@@ -1,0 +1,46 @@
+namespace bolt.settings_tests
+
+test "settings read as people write them" {
+    let s = bolt.settings.read("""
+    {
+        // a "comment"
+        "editor.fontFamily": "A // B", /* and
+        another */ "editor.fontSize": 28,
+        "editor.tabSize": 99,
+        "files.autoSave": "off",
+        "diagnostics.button": true,
+    }
+    """) ?? bolt.settings.Settings {}
+    assert "${s.font} ${s.font_size} ${s.line_height} ${s.tab} ${s.autosave}" == "A // B 28.0 46.0 16 false"
+    let first = bolt.settings.read(bolt.settings.EMPTY_SETTINGS) ?? bolt.settings.Settings { tab: 1 }
+    assert s.count && !first.count
+    assert first.tab == 4 && first.autosave && first.line_height == 23.0
+}
+
+test "what the menus turn off stays so, whatever else is read again" {
+    let old = bolt.settings.Settings { numbers: false, problems: false, selections: false, auto_hint: false }
+    let new = bolt.settings.read("{ \"editor.fontSize\": 20 }")?
+    new.keep_switches(old)
+    assert new.font_size == 20.0 && !new.numbers && !new.problems && !new.selections && !new.auto_hint
+    let s = bolt.settings.read("{ \"problems.visibility\": false, \"toolbar\": { \"selections_menu\": false }, \"editor.parameterHints.enabled\": false }")?
+    assert !s.problems && !s.selections && !s.auto_hint
+}
+
+test "keys have one name, whatever their order" {
+    let k = bolt.settings.read_keys("""
+    [{ "key": "Cmd+Shift+P", "command": "x" }, { "key": "cmd+k", "command": "-y" }, { "key": "shift+cmd+p", "command": "z" }]
+    """) ?? []
+    assert [("${i.keys}=${i.command}") for i in k] == ["cmd+k=", "shift+cmd+p=z"]
+    assert (bolt.settings.read_keys(bolt.settings.EMPTY_KEYS) ?? [bolt.settings.Key { keys: "", command: "" }]).is_empty()
+    assert bolt.settings.name_of(.Char { ch: 'P' }, ui.Mods { cmd: true, shift: true }) == "shift+cmd+p"
+    for s in ["⇧⌘P", "⌥↑", "⌃⇥", "⌘⌫"] { assert bolt.settings.to_signs(bolt.settings.from_signs(s)) == s }
+}
+
+test "Markdown and plain text break long lines, unless it is said of them" {
+    let s = bolt.settings.read("{}")?
+    assert s.wraps("markdown") && s.wraps("") && !s.wraps("vue")
+    let s = bolt.settings.read(r#"{ "editor.wordWrap": "off", "[css][scss]": { "editor.wordWrap": "on" } }"#)?
+    assert s.wraps("markdown") && s.wraps("scss") && !s.wraps("vue")
+    let s = bolt.settings.read(r#"{ "editor.wordWrap": "bounded", "[markdown][plaintext]": { "editor.wordWrap": "off" } }"#)?
+    assert !s.wraps("markdown") && !s.wraps("") && s.wraps("vue")
+}

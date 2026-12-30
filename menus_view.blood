@@ -1,0 +1,38 @@
+/// The menus that open over the window.
+namespace bolt.view
+
+const CHECK: u32 = 0xe06c
+
+fn context(a: bolt.app.App, c: bolt.app.Context, mut v: ui.View<bolt.app.Msg>) {
+    menu_box(a, c, "context", mut v)
+    for b in c.beside { menu_box(a, b, "beside", mut v) }
+}
+
+fn menu_box(a: bolt.app.App, c: bolt.app.Context, key: str, mut v: ui.View<bolt.app.Msg>) {
+    let r = a.menu_rect(c)
+    let pad = v.style(ui.Style { pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 } })
+    // The fields of the kit that stand below must not get the mouse.
+    v.col(key, ui.Box { w: .Fill, h: .Fill, style: pad }) { mut v =>
+        let box = v.style(ui.Style { overlay: true, clip_children: true, radius: 7.5, shadow_blur: 6.0, shadow_dy: 2.0, shadow_alpha: 0.3, bg: .Some(a.theme.get("elevated_surface.background")), border_w: 1.0, border: .Some(a.theme.get("border.variant")) })
+        v.stack("box", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: box }) { mut v =>
+            let lines = a.menu_lines(c)
+            let left: f32 = 12.0 + (if lines.view_of().any({ l => l.on.is_some() }) { bolt.app.MENU_CHECK } else { 0.0 })
+            let y = bolt.app.MENU_PAD - c.top
+            for i in 0..lines.len() {
+                let l = lines[i]
+                if l.rule { rect(mut v, 0.0, y + 4.0, r.w, 1.0, a.theme.get("border.variant"), 0.0); y += bolt.app.MENU_RULE; continue }
+                let h = bolt.app.MENU_ROW
+                if c.pick == .Some(i) { rect(mut v, 4.0, y, r.w - 8.0, h, a.theme.get("element.selected"), 3.75) }
+                let ink = a.theme.get(if l.off { "text.disabled" } else if l.danger { "error" } else { "text" })
+                if l.on == .Some(true) { glyph(mut v, CHECK, 11.0, y, h, a.theme.get("text.accent"), FACE_ICONS, 13.13) }
+                let end = r.w - 12.0
+                if l.more { glyph(mut v, CHEVRON_RIGHT, r.w - 22.0, y, h, a.theme.get("text.muted"), FACE_ICONS, 13.13); end -= 18.0 }
+                if !l.keys.is_empty() { end -= v.measure_text(l.keys, label(SMALL)); put(mut v, l.keys, end, y, h, a.theme.get(if l.off { "text.disabled" } else { "text.muted" }), label(SMALL)); end -= 12.0 }
+                put(mut v, fit(mut v, l.label, end - left), left, y, h, ink, label(LABEL))
+                y += h
+            }
+        }
+        // The place comes counted from this box, the app counts from the window.
+        v.on_input() { move ev => ui.Reply.Send(.In(a.win, .Event(ui.InputEvent { x: ev.x + ev.rect.x, y: ev.y + ev.rect.y, rect: ui.Rect { x: 0.0, y: 0.0, w: a.w, h: a.h }, ..ev }))) }
+    }
+}

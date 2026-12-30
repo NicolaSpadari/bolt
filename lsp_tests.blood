@@ -1,0 +1,97 @@
+namespace bolt.lsp_tests
+
+fn heard(bytes: Vec<u8>) -> Vec<bolt.lsp.Heard> { let b = bolt.lsp.Inbox {}; b.take(bytes) }
+
+fn framed(s: str) -> Vec<u8> { std.bytes.of_str("Content-Length: ${s.len()}\r\n\r\n$s") }
+
+fn server() -> bolt.lsp.Server {
+    let settings = std.json.Value.parse("{\"a\":{\"b\":7}}") ?? std.json.Value.Null
+    bolt.lsp.Server.new("test", ["vue"], "/tmp/a b", 1, "{}", settings)
+}
+
+fn sent(mut s: bolt.lsp.Server) -> str {
+    let out = std.text.from_utf8_slice(s.out.view_of()) ?? ""
+    s.out.clear()
+    out
+}
+
+test "paths survive as addresses" {
+    assert bolt.lsp.uri_of("/a b/[id].vue") == "file:///a%20b/%5Bid%5D.vue"
+    assert bolt.lsp.path_of("file:///a%20b/%5Bid%5D.vue") == "/a b/[id].vue"
+}
+
+test "requests wait for the handshake, and messages may arrive in pieces" {
+    let s = server()
+    s.did_open("/a.vue", "vue", 1, "x")
+    assert !sent(mut s).contains("didOpen")
+    let hello = framed("{\"id\":1,\"result\":{\"capabilities\":{\"completionProvider\":{\"triggerCharacters\":[\".\"]}}}}")
+    let inbox = bolt.lsp.Inbox {}
+    for i in 0..hello.len() { let _ = s.hear(inbox.take(hello.view_of()[i..i + 1])) }
+    assert s.phase is .Ready
+    assert s.triggers == ["."]
+    let out = sent(mut s)
+    assert out.find("initialized")? < out.find("didOpen")?
+    let _ = s.hear(heard(framed("{\"id\":\"q\",\"method\":\"workspace/configuration\",\"params\":{\"items\":[{\"section\":\"a.b\"},{\"section\":\"z\"}]}}")))
+    assert sent(mut s).ends_with("\"id\":\"q\",\"result\":[7,null]}")
+}
+
+test "the Vue server's questions are forwarded" {
+    let s = server()
+    let news = s.hear(heard(framed("{\"method\":\"tsserver/request\",\"params\":[[4,\"_vue:projectInfo\",{\"file\":\"/a.vue\"}]]}")))
+    assert news.len() == 1
+    assert news[0] is .Forward { .. }
+    if news[0] is .Forward { id, command, args } {
+        assert id == "4"
+        assert command == "\"_vue:projectInfo\""
+        assert args == "{\"file\":\"/a.vue\"}"
+    }
+}
+
+test "changed files are told to a server that asked" {
+    let s = server()
+    let changes: Vec<bolt.mail.Change> = [bolt.mail.Change { path: "/a b.ts", kind: 2 }]
+    let _ = s.hear(heard(framed("{\"id\":1,\"result\":{\"capabilities\":{}}}")))
+    let _ = sent(mut s)
+    s.did_change_files(changes)
+    assert sent(mut s).is_empty()
+    let _ = s.hear(heard(framed("{\"id\":7,\"method\":\"client/registerCapability\",\"params\":{\"registrations\":[{\"id\":\"w\",\"method\":\"workspace/didChangeWatchedFiles\"}]}}")))
+    let _ = sent(mut s)
+    s.did_change_files(changes)
+    assert sent(mut s).contains("{\"uri\":\"file:///a%20b.ts\",\"type\":2}")
+}
+
+/// The numbers of the first tokens told.
+fn told(news: Vec<bolt.lsp.News>) -> Vec<u32> {
+    for n in news { if n is .Tokens { data, .. } { return data.clone() } }
+    []
+}
+
+test "tokens come whole the first time and then as changes, and whole again when the changes don't fit" {
+    let s = server()
+    let _ = s.hear(heard(framed("{\"id\":1,\"result\":{\"capabilities\":{\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":[\"variable\"],\"tokenModifiers\":[]},\"full\":{\"delta\":true}}}}}")))
+    assert s.tints() && s.legend.types == ["variable"]
+    s.tokens("/a.vue", 1, .Some((0, 9)))
+    let asked = sent(mut s)
+    assert asked.contains("semanticTokens/full\"") && !asked.contains("/range")
+    assert told(s.hear(heard(framed("{\"id\":2,\"result\":{\"resultId\":\"r1\",\"data\":[0,0,1,0,0]}}")))) == [0, 0, 1, 0, 0]
+    s.tokens("/a.vue", 2, .None)
+    let more = sent(mut s)
+    assert more.contains("semanticTokens/full/delta") && more.contains("\"previousResultId\":\"r1\"")
+    assert told(s.hear(heard(framed("{\"id\":3,\"result\":{\"resultId\":\"r2\",\"edits\":[{\"start\":1,\"deleteCount\":1,\"data\":[4]}]}}")))) == [0, 4, 1, 0, 0]
+    s.tokens("/a.vue", 3, .None)
+    let _ = sent(mut s)
+    assert s.hear(heard(framed("{\"id\":4,\"result\":{\"resultId\":\"r3\",\"edits\":[{\"start\":9,\"deleteCount\":1}]}}"))).is_empty()
+    assert sent(mut s).contains("semanticTokens/full\"")
+}
+
+test "a parameter named by its text is a whole word of the signature" {
+    let s = server()
+    let _ = s.hear(heard(framed("{\"id\":1,\"result\":{\"capabilities\":{\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\"]}}}}")))
+    assert s.signs("/a.vue", 0, 0, 1, "", false, .None, 7)
+    let news = s.hear(heard(framed("{\"id\":2,\"result\":{\"signatures\":[{\"label\":\"cab(a, b)\",\"parameters\":[{\"label\":\"a\"},{\"label\":[7,8]}],\"activeParameter\":0}],\"activeParameter\":1}}")))
+    let help: Option<bolt.lsp.Help> = if news[0] is .Signs { help, .. } { help.clone() } else { .None }
+    let .Some(h) = help else { assert false; return }
+    assert h.signs[0].params[0].from == 4 && h.signs[0].params[0].to == 5
+    assert if h.active() is .Some(p) { p.from == 4 } else { false }
+    assert h.signs[0].params[1].from == 7
+}

@@ -1,0 +1,153 @@
+/// Draws the page of the settings, see `prefs_page.blood`. The switch and the fields have Bolt's colors.
+namespace bolt.view
+
+const UNDO: u32 = 0xe2a1
+const MINUS: u32 = 0xe11c
+const PLUS: u32 = 0xe13d
+const FIND: u32 = 0xe151
+
+fn prefs(a: bolt.app.App, f: bolt.app.Frame, mut v: ui.View<bolt.app.Msg>) {
+    let plan = a.pref_plan(f)
+    let hot: Option<bolt.app.Stop> = if a.pref_hot() is .Some(h) { if a.pane_at(a.px, a.py) == .Some(f.pane) { .Some(h.0) } else { .None } } else { .None }
+    let mine = a.pane == f.pane
+    let fill = ui.Box { h: .Fill }
+    v.stack("prefs", fill) { mut v =>
+        rect(mut v, f.text.x, f.text.y, f.text.w, f.text.h, a.theme.get("editor.background"), 0.0)
+        for l in plan.lines { if l.at.y + l.at.h > plan.room.y && l.at.y - 32.0 < plan.room.y + plan.room.h { pref_line(a, l, mut v) } }
+        for s in plan.spots { if !(s.0 is .Search | .Clear | .Section(_) | .Json) { pref_spot(a, s.0, s.1, hot == .Some(s.0), mine, mut v) } }
+        if plan.lines.is_empty() {
+            for (text, y, size, color) in [("No Results", 0.0f32, LABEL, "text"), ("No settings match \"${a.prefs.query.value}\"", 22.0f32, SMALL, "text.muted")] {
+                put(mut v, text, plan.room.x + (plan.room.w - v.measure_text(text, label(size))) / 2.0, plan.room.y + plan.room.h * 0.35 + y, 21.0, a.theme.get(color), label(size))
+            }
+        }
+    }
+    if mine && a.prefs.typing { if a.prefs.at is .Some(.Control(i)) { for s in plan.spots { if s.0 == .Control(i) { pref_field(a, i + 1, "", a.prefs.own, s.1, mut v) } } } }
+    v.stack("prefs head", fill) { mut v =>
+        let back = a.theme.get("editor.background")
+        rect(mut v, plan.head.x, plan.head.y, plan.head.w, plan.head.h, back, 0.0)
+        if plan.top > 0.0 { rect(mut v, plan.head.x, plan.head.y + plan.head.h - 1.0, plan.head.w, 1.0, a.theme.get("border.variant"), 0.0) }
+        if plan.nav.w > 0.0 {
+            rect(mut v, plan.nav.x, f.text.y, plan.nav.w, f.text.h, a.theme.get("panel.background"), 0.0)
+            rect(mut v, plan.nav.x + plan.nav.w - 1.0, f.text.y, 1.0, f.text.h, a.theme.get("border"), 0.0)
+        }
+        if a.prefs.broken {
+            let y = plan.head.y + plan.head.h - 27.0 - 7.0
+            glyph(mut v, LEVELS[1], plan.head.x + bolt.app.PREF_SIDE, y, 27.0, a.theme.get("warning"), FACE_ICONS, 13.13)
+            put(mut v, fit(mut v, "settings.json has a mistake and is not used. Correct it to change the settings here.", plan.head.w - bolt.app.PREF_SIDE * 2.0 - 19.0), plan.head.x + bolt.app.PREF_SIDE + 19.0, y, 27.0, a.theme.get("text"), label(LABEL))
+        }
+        let names = bolt.app.pref_sections()
+        for s in plan.spots {
+            let r = s.1
+            let over = hot == .Some(s.0)
+            match s.0 {
+                .Search => {
+                    let typing = mine && a.prefs.typing && a.prefs.at == .Some(.Search)
+                    let _ = v.paint_rect(ui.PaintRect { at: r, fill: back, radius: 3.75, border_w: 1.0, border_color: a.theme.get(if typing { "text.accent" } else if over { "border.focused" } else { "border" }) })
+                    glyph(mut v, FIND, r.x + 6.0, r.y, r.h, a.theme.get("text.muted"), FACE_ICONS, 13.13)
+                    if !typing { let q = a.prefs.query.value.clone(); put(mut v, fit(mut v, if q.is_empty() { "Search settings…" } else { q.clone() }, r.w - 50.0), r.x + 26.0, r.y, r.h, a.theme.get(if q.is_empty() { "text.placeholder" } else { "text" }), label(LABEL)) }
+                }
+                .Clear => {
+                    if over { rect(mut v, r.x, r.y, r.w, r.h, a.theme.get("element.hover"), 3.75) }
+                    glyph(mut v, CLOSE, r.x + 2.4, r.y, r.h, a.theme.get("text.muted"), FACE_ICONS, 12.0)
+                }
+                .Section(n) => {
+                    let on = n == plan.section
+                    if on || over { rect(mut v, r.x, r.y, r.w, r.h, a.theme.get(if on { "element.selected" } else { "element.hover" }), 3.75) }
+                    if mine && a.prefs.ringed && a.prefs.at is .Some(.Section(_)) && on { ring(a, r, 3.75, mut v) }
+                    put(mut v, names[n], r.x + 9.38, r.y, r.h, a.theme.get(if on { "text" } else { "text.muted" }), label(LABEL))
+                }
+                .Json => pref_button(a, bolt.app.file_words(false), r, over, mine && a.prefs.ringed && a.prefs.at == .Some(.Json), mut v)
+                _ => ()
+            }
+        }
+        if plan.thumb.h > 0.0 {
+            let on = a.drag is .Prefs(_) && mine || hot.is_none() && a.px >= 0.0 && a.pane_at(a.px, a.py) == .Some(f.pane) && a.px >= a.frame_of(f.pane).text.x + f.text.w - bolt.app.BAR_W && a.py >= a.frame_of(f.pane).text.y + plan.head.h
+            rect(mut v, plan.thumb.x + 4.0, plan.thumb.y, plan.thumb.w - 7.0, plan.thumb.h, a.theme.get(if on { "scrollbar.thumb.hover_background" } else { "scrollbar.thumb.background" }), 3.75)
+        }
+    }
+    if mine && a.prefs.typing && a.prefs.at == .Some(.Search) { for s in plan.spots { if s.0 is .Search { pref_field(a, 0, "Search settings…", a.prefs.query, ui.Rect { x: s.1.x + 20.0, w: s.1.w - 44.0, ..s.1 }, mut v) } } }
+}
+
+/// The line around what the keyboard is on.
+fn ring(a: bolt.app.App, r: ui.Rect, radius: f32, mut v: ui.View<bolt.app.Msg>) { let _ = v.paint_rect(ui.PaintRect { at: r, fill: ui.Color.clear(), radius, border_w: 1.0, border_color: a.theme.get("text.accent") }) }
+
+/// What is said of a setting, and the title of its section over the first.
+fn pref_line(a: bolt.app.App, l: bolt.app.PrefLine, mut v: ui.View<bolt.app.Msg>) {
+    let p = bolt.prefs.TABLE[l.pref]
+    let muted = a.theme.get("text.muted")
+    let faint = a.theme.get("border.variant")
+    if l.first {
+        put(mut v, p.section, l.at.x, l.at.y - 25.0, 18.0, muted, ui.Font.sized(SMALL, FACE_CODE))
+        rect(mut v, l.at.x, l.at.y - 1.0, l.at.w, 1.0, faint, 0.0)
+    }
+    put(mut v, p.title, l.at.x, l.at.y + 15.0, 21.0, a.theme.get("text"), label(LABEL))
+    for k in 0..l.said.len() { put(mut v, l.said[k], l.at.x, l.at.y + 36.0 + 18.0 * k.to_f32(), 18.0, muted, label(SMALL)) }
+    if !l.last { rect(mut v, l.at.x, l.at.y + l.at.h - 1.0, l.at.w, 1.0, faint, 0.0) }
+}
+
+fn pref_button(a: bolt.app.App, text: str, r: ui.Rect, over: bool, ringed: bool, mut v: ui.View<bolt.app.Msg>) {
+    let _ = v.paint_rect(ui.PaintRect { at: r, fill: if over { a.theme.get("element.active") } else { ui.Color.clear() }, radius: 3.75, border_w: 1.0, border_color: a.theme.get(if ringed { "text.accent" } else if over { "border.focused" } else { "border" }) })
+    put(mut v, text, r.x + (r.w - v.measure_text(text, label(SMALL))) / 2.0, r.y, r.h, a.theme.get("text"), label(SMALL))
+}
+
+fn pref_spot(a: bolt.app.App, s: bolt.app.Stop, r: ui.Rect, over: bool, mine: bool, mut v: ui.View<bolt.app.Msg>) {
+    let i = match s { .Reset(i) | .Control(i) | .Part(i, _) | .Less(i) | .More(i) => i, _ => return }
+    let p = bolt.prefs.TABLE[i]
+    let now = a.pref_value(i)
+    let ringed = mine && a.prefs.ringed && a.prefs.at == .Some(s)
+    // `element.hover` can hardly be told from the text's background.
+    let hover = a.theme.get("element.active")
+    let edge = a.theme.get(if over { "border.focused" } else { "border" })
+    match s {
+        .Reset(_) => {
+            if over { rect(mut v, r.x, r.y, r.w, r.h, hover, 3.75) }
+            if ringed { ring(a, r, 3.75, mut v) }
+            glyph(mut v, UNDO, r.x + 3.75, r.y, r.h, a.theme.get("text.muted"), FACE_ICONS, 13.13)
+        }
+        .Less(_) | .More(_) => {
+            let _ = v.paint_rect(ui.PaintRect { at: r, fill: if over { hover } else { ui.Color.clear() }, radius: 3.75, border_w: 1.0, border_color: edge })
+            glyph(mut v, if s is .Less(_) { MINUS } else { PLUS }, r.x + 6.56, r.y, r.h, a.theme.get("text"), FACE_ICONS, 13.13)
+        }
+        .Part(_, k) => {
+            let on = p.words.split("|")[k] == now
+            let _ = v.paint_rect(ui.PaintRect { at: r, fill: if on { a.theme.get("element.selected") } else if over { hover } else { ui.Color.clear() }, radius: 3.75, border_w: 1.0, border_color: if on && mine && a.prefs.ringed && a.prefs.at == .Some(.Control(i)) { a.theme.get("text.accent") } else { edge } })
+            let name = p.names.split("|")[k].clone()
+            put(mut v, name, r.x + (r.w - v.measure_text(name, label(SMALL))) / 2.0, r.y, r.h, a.theme.get(if on { "text.accent" } else { "text" }), label(SMALL))
+        }
+        .Control(_) => match p.kind {
+            .Switch => {
+                let on = p.words.split("|")[0] == now
+                let accent = a.theme.get("text.accent")
+                let text = a.theme.get("text")
+                let _ = v.paint_rect(ui.PaintRect { at: r, fill: if on { accent.with_alpha(if over { 0.55 } else { 0.4 }) } else { a.theme.get(if over { "element.active" } else { "element.disabled" }) }, radius: r.h / 2.0, border_w: 1.0, border_color: if on { accent.with_alpha(0.3) } else { a.theme.get(if over { "border.focused" } else { "border" }) } })
+                rect(mut v, if on { r.x + r.w - 15.0 } else { r.x + 3.75 }, r.y + 3.75, 11.25, 11.25, if on { text } else { text.with_alpha(0.5) }, 5.63)
+                if ringed { ring(a, ui.Rect { x: r.x - 3.0, y: r.y - 3.0, w: r.w + 6.0, h: r.h + 6.0 }, r.h / 2.0 + 3.0, mut v) }
+            }
+            .File { keys } => pref_button(a, bolt.app.file_words(keys), r, over, ringed, mut v)
+            _ => {
+                let typing = mine && a.prefs.typing && a.prefs.at == .Some(s)
+                let _ = v.paint_rect(ui.PaintRect { at: r, fill: if over && !typing { hover } else { a.theme.get("editor.background") }, radius: 3.75, border_w: 1.0, border_color: if typing || ringed { a.theme.get("text.accent") } else { edge } })
+                if typing { return }
+                let said = fit(mut v, if now.is_empty() { "None" } else { now.clone() }, r.w - 15.0)
+                let x = if p.kind is .Text { r.x + 7.5 } else { r.x + (r.w - v.measure_text(said, label(LABEL))) / 2.0 }
+                put(mut v, said, x, r.y, r.h, a.theme.get(if now.is_empty() { "text.placeholder" } else { "text" }), label(LABEL))
+            }
+        }
+        _ => ()
+    }
+}
+
+/// The kit's field over its box, which is drawn with the rest.
+fn pref_field(a: bolt.app.App, n: u64, hint: str, f: ui.TextField, r: ui.Rect, mut v: ui.View<bolt.app.Msg>) {
+    v.stack("pref$n", ui.Box { h: .Fill }) { mut v =>
+        let at = v.style(ui.Style { pad: ui.Insets { left: r.x, top: std.num.max(r.y, 0.0), right: 0.0, bottom: 0.0 } })
+        let style = v.style(field(a, ui.Style { font: label(LABEL), color: .Some(a.theme.get(if f.value.is_empty() { "text.placeholder" } else { "text" })), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(7.0, 0.0) }, r.h, LABEL))
+        v.col("box", ui.Box { w: .Hug, h: .Hug, style: at }) { mut v =>
+            v.text_field("field", hint, f, ui.FieldSpec { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style }) { move c => .Preferred(move c) }
+            for k in [ui.KeyIn.Enter, ui.KeyIn.Escape, ui.KeyIn.Up, ui.KeyIn.Down] { v.on_key(k, ui.Mods {}, .Pressed(k)) }
+            v.on_key(.Tab, ui.Mods {}, .Stroll(true))
+            v.on_key(.Tab, ui.Mods { shift: true }, .Stroll(false))
+            for k in a.field_keys() { v.on_key(k.0, k.1, .Run(k.2)) }
+        }
+    }
+}

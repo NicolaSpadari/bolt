@@ -1,0 +1,26 @@
+namespace bolt.links_tests
+
+test "a link says a file and a place in it" {
+    assert bolt.desk.target("/a b/c:3") == .Some(bolt.desk.Target { path: "/a b/c:3" })
+    assert bolt.desk.target("bolt://file/a%20b/c.ts:12:4") == .Some(bolt.desk.Target { path: "/a b/c.ts", line: 12, col: 4 })
+    assert bolt.desk.target("bolt://file/a.ts:12") == .Some(bolt.desk.Target { path: "/a.ts", line: 12 })
+    assert bolt.desk.target("BOLT://file/a%3A7/../b?x=1") == .Some(bolt.desk.Target { path: "/b" })
+    assert bolt.desk.target("bolt://git/x") == .None && bolt.desk.target("file:///a") == .None
+}
+
+test "a file goes to the window of its project, a folder becomes a project" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc } {
+        let root = std.path.resolve(".")?
+        let d = bolt.desk.Desk {}
+        for r in ["", root.clone(), "$root/servers"] { let a = bolt.files_tests.app(r); d.last += 1; a.win = d.last; d.apps.push(move a) }
+        d.front = 1
+        let _ = d.place("bolt://file$root/servers/package.json:2")
+        let first = d.front
+        let _ = d.place("$root/app.blood")
+        let _ = d.place("$root/notes")
+        let _ = d.place("$root/nothing")
+        assert first == 3 && d.front == 2
+        assert d.apps[2].effects[0] is .Open { line: 2, .. } && d.apps[1].effects[0] is .Open { .. } && d.apps[1].effects[1] is .Folder(_)
+        assert d.apps[1].toasts.items().len == 1
+    }
+}

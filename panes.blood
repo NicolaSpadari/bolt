@@ -1,0 +1,321 @@
+/// The panes: which one has the keyboard, what each shows, splitting them and carrying tabs between them. The rules are VS Code's.
+namespace bolt.app
+
+/// How far from the line between two panes the pointer can grab it.
+const GRAB: f32 = 2.0
+
+/// A file as one pane shows it. For the active tab of the pane with the keyboard the carets in use are those of its `Doc`.
+pub struct Tab {
+    pub file: u64
+    pub preview: bool = false
+    /// It stays at the left, and closes only by itself.
+    pub pinned: bool = false
+    /// It shows what changed, against the index. `opened` are the changes open in the text, by their first old line.
+    pub diff: bool = false
+    pub opened: Vec<u64> = []
+    /// Only the changes, with a few lines around.
+    pub brief: bool = false
+    /// It shows its Markdown as a page.
+    pub page: Option<Page> = .None
+    /// Still to be scrolled to its first change.
+    fresh: bool = false
+    pub carets: Vec<bolt.doc.Caret> = [bolt.doc.Caret { anchor: 0, head: 0 }]
+    pub top: f32 = 0.0
+    pub left: f32 = 0.0
+    pub folds: bolt.fold.Folds = bolt.fold.Folds {}
+    /// Whether long lines are broken, when it was said for this tab.
+    pub wrap: Option<bool> = .None
+    pub bar: Bar = Bar {}
+    /// Of an image: zero is as large as it fits.
+    pub zoom: f32 = 0.0
+    pub paint: bolt.syntax.Paint = bolt.syntax.Paint {}
+    painted: u64 = 0
+    /// What can be run from the lines on screen.
+    pub runs: Vec<bolt.syntax.Spot> = []
+}
+
+/// Only the last pane left can be without tabs. `used` grows with every pane that gets the keyboard.
+pub struct Pane { pub tabs: Vec<Tab> = [], pub active: u64 = 0, pub scroll: f32 = 0.0, pub show: bool = false, pub find: bolt.find.Find = bolt.find.Find {}, used: u64 = 0 }
+
+/// Where a dragged tab goes: before tab `at` of the pane, to a new pane at its `side`, or just into it.
+@derive(Copy, Eq)
+pub struct Goal { pub pane: u64, pub at: Option<u64> = .None, pub side: Option<bolt.grid.Side> = .None }
+
+/// The file with the keyboard. There is one whenever `files` is not empty.
+pub fn App.here(a: App) -> u64 { a.panes[a.pane].tabs[a.panes[a.pane].active].file }
+
+/// The room of all the panes.
+pub fn App.area(a: App) -> ui.Rect {
+    let x = RAIL_W + a.side_room()
+    ui.Rect { x, y: TITLE_H, w: std.num.max(a.w - x, 0.0), h: std.num.max(a.h - TITLE_H - STATUS_H - a.panel_room(), 0.0) }
+}
+
+fn App.pane_at(a: App, x: f32, y: f32) -> Option<u64> {
+    for p in 0..a.panes.len() { if inside(a.frame_of(p).whole, x, y) { return .Some(p) } }
+    .None
+}
+
+/// The tab of pane `p` with this file.
+fn App.tab_in(a: App, p: u64, path: str) -> Option<u64> { a.panes[p].tabs.view_of().find_index({ t => a.key_of(t) == path }) }
+
+/// Any tab with file `f`: the one with the keyboard first.
+fn App.tab_of(a: App, f: u64) -> Option<(u64, u64)> {
+    if a.here() == f { return .Some((a.pane, a.panes[a.pane].active)) }
+    for p in 0..a.panes.len() { if a.panes[p].tabs.view_of().find_index({ t => t.file == f }) is .Some(i) { return .Some((p, i)) } }
+    .None
+}
+
+fn App.path_of(a: App, p: u64, i: u64) -> str { a.key_of(a.panes[p].tabs[i]) }
+
+/// What tells a tab from the others: the path of its file, with `diff:` before it when it shows the changes and `preview:` when it is a page,
+/// `follow:` when that follows the active file.
+fn App.key_of(a: App, t: Tab) -> str { if t.page is .Some(g) { "${if g.follows { "follow" } else { "preview" }}:${a.files[t.file].path}" } else if t.diff { "diff:${a.files[t.file].path}" } else { a.files[t.file].path.clone() } }
+
+/// Puts the carets in use back into their tab. Whoever changes the tab with the keyboard parks first and loads after.
+fn App.park(mut a: App) {
+    let p = a.pane
+    let i = a.panes[p].active
+    if i >= a.panes[p].tabs.len() { return }
+    let f = a.panes[p].tabs[i].file
+    a.flush(f)
+    a.panes[p].tabs[i].carets = a.files[f].doc.carets.clone()
+}
+
+fn App.load(mut a: App) {
+    let p = a.pane
+    let i = a.panes[p].active
+    if i >= a.panes[p].tabs.len() { return }
+    let f = a.panes[p].tabs[i].file
+    a.files[f].doc.carets = a.panes[p].tabs[i].carets.clone()
+}
+
+/// Shows tab `i` of pane `p` and gives it the keyboard.
+pub fn App.show_in(mut a: App, p: u64, i: u64) {
+    a.end_pref(true)
+    a.park()
+    if p != a.pane { a.zoomed = false }
+    a.grown.clear()
+    a.grown_to.clear()
+    a.pane = p
+    a.panes[p].active = i
+    a.load()
+    a.turns += 1
+    a.panes[p].used = a.turns
+    a.panes[p].show = true
+    a.composing = ""
+    a.menu.open = false
+    a.drag = .Idle
+    a.lit_at = a.now
+    let path = a.path_of(p, i)
+    a.recent.retain { r => r != path }
+    a.recent.push(move path)
+    a.find_in_tree()
+}
+
+/// Shows a tab of the pane with the keyboard.
+pub fn App.show(mut a: App, i: u64) { a.show_in(a.pane, i) }
+
+/// Gives pane `p` the keyboard.
+pub fn App.enter(mut a: App, p: u64) {
+    if p == a.pane { return }
+    a.show_in(p, a.panes[p].active)
+    a.panes[p].find.focus = .None
+}
+
+/// The pane after or before the one with the keyboard; at the end it starts over.
+fn App.beyond(a: App, ahead: bool) -> u64 {
+    let order: Vec<u64> = []
+    a.grid.panes(mut order)
+    let n = order.len()
+    let at = order.view_of().find_index({ p => p == a.pane }) ?? 0
+    order[if ahead { (at + 1) % n } else { (at + n - 1) % n }]
+}
+
+/// The tab next to the active one, also in another pane.
+fn App.step_tab(mut a: App, ahead: bool) {
+    if a.files.is_empty() { return }
+    let i = a.panes[a.pane].active
+    if ahead && i + 1 < a.panes[a.pane].tabs.len() { a.show(i + 1); return }
+    if !ahead && i > 0 { a.show(i - 1); return }
+    let p = a.beyond(ahead)
+    a.show_in(p, if ahead { 0 } else { a.panes[p].tabs.len() - 1 })
+}
+
+/// Shows the active tab in a new pane too.
+fn App.split(mut a: App, side: bolt.grid.Side) needs { bolt.syntax.Sitter } {
+    if !a.files.is_empty() { a.carry(Goal { pane: a.pane, side: .Some(side) }, true) }
+}
+
+/// Takes the active tab to `goal`, or a copy of it.
+fn App.carry(mut a: App, goal: Goal, copy: bool) needs { bolt.syntax.Sitter } {
+    a.zoomed = false
+    let from = a.pane
+    let i = a.panes[from].active
+    if goal.pane == from && goal.side.is_none() {
+        if goal.at is .Some(at) { a.move_tab(at) }
+        return
+    }
+    if goal.side.is_some() && goal.pane == from && !copy && a.panes[from].tabs.len() == 1 { return }
+    a.park()
+    let to = goal.pane
+    if goal.side is .Some(side) {
+        to = a.panes.len()
+        a.panes.push(Pane {})
+        let _ = a.grid.split(goal.pane, side, to)
+    }
+    let f = a.panes[from].tabs[i].file
+    if a.tab_in(to, a.path_of(from, i)) is .Some(old) { a.panes[to].active = old } else {
+        let t = a.panes[from].tabs[i]
+        let new = Tab { file: f, preview: t.preview && !copy && !a.panes[to].tabs.view_of().any({ t => t.preview }), carets: t.carets.clone(), top: t.top, left: t.left, folds: t.folds.clone(), wrap: t.wrap, diff: t.diff, opened: t.opened.clone(), brief: t.brief, page: t.page.clone() }
+        let at = std.num.max(goal.at ?? std.num.min(a.panes[to].active + 1, a.panes[to].tabs.len()), a.pinned(to))
+        let _ = try a.panes[to].tabs.insert(at, move new)
+        a.panes[to].active = at
+    }
+    if !copy {
+        a.discard(from, i)
+        if a.panes[from].tabs.is_empty() {
+            a.close_pane(from)
+            if from < to { to -= 1 }
+        }
+    }
+    a.show_in(to, a.panes[to].active)
+}
+
+/// Takes out a pane without tabs. The keyboard goes to the pane that had it before.
+fn App.close_pane(mut a: App, p: u64) {
+    if a.panes.len() == 1 { return }
+    a.grid.remove(p)
+    let _ = a.panes.try_remove(p)
+    if a.pane != p {
+        if a.pane > p { a.pane -= 1 }
+        return
+    }
+    let last: u64 = 0
+    for k in 0..a.panes.len() { if a.panes[k].used > a.panes[last].used { last = k } }
+    a.pane = last
+    a.load()
+    a.show(a.panes[last].active)
+}
+
+/// Where the tab dragged to this point would go.
+fn App.goal_at(a: App, x: f32, y: f32, copy: bool) -> Option<Goal> {
+    let pane = a.pane_at(x, y)?
+    let f = a.frame_of(pane)
+    if y < f.crumbs.y {
+        let left = a.tab_left(f, 0)
+        for i in 0..a.panes[pane].tabs.len() {
+            let w = a.tab_w(pane, i)
+            if x < left + w / 2.0 { return .Some(Goal { pane, at: .Some(i) }) }
+            left += w
+        }
+        return .Some(Goal { pane, at: .Some(a.panes[pane].tabs.len()) })
+    }
+    // Alone in its pane, it has nowhere to go there.
+    if pane == a.pane && !copy && a.panes[pane].tabs.len() == 1 { return .None }
+    .Some(Goal { pane, side: side_at(x - f.whole.x, y - f.crumbs.y, f.whole.w, f.whole.y + f.whole.h - f.crumbs.y) })
+}
+
+/// The middle takes the tab as it is; the tenth around it splits, left and right first.
+pub fn side_at(x: f32, y: f32, w: f32, h: f32) -> Option<bolt.grid.Side> {
+    if x > w * 0.1 && x < w * 0.9 && y > h * 0.1 && y < h * 0.9 { return .None }
+    .Some(if x < w / 3.0 { .Left } else if x > w / 3.0 * 2.0 { .Right } else if y < h / 2.0 { .Up } else { .Down })
+}
+
+/// The lines between the panes of the text, then those between the terminals.
+pub fn App.edges(a: App) -> Vec<bolt.grid.Edge> {
+    if a.zoomed { return [] }
+    let out: Vec<bolt.grid.Edge> = []
+    a.grid.edges(a.area(), mut out)
+    if a.panel.open && a.terms.shown { a.terms.grid.edges(a.panel_rect(), mut out) }
+    out
+}
+
+/// The pointer for what is under it.
+pub fn App.cursor(a: App) -> ui.PointerCursor {
+    if a.on_edge { return .ResizeEW }
+    if a.panel.on_edge || a.drag is .Panel { return .ResizeNS }
+    if a.view is .Git && a.source.hot is .Message { return .Text }
+    if a.link.is_some() || a.pages.on_link || a.on_shell_link() || a.hover.open && a.hover.on_link { return .Pointer }
+    if a.edge is .Some(n) { let edges = a.edges(); if n < edges.len() { return if edges[n].down { .ResizeNS } else { .ResizeEW } } }
+    if a.drag is .Text(_) | .Lift { .. } { return .Text }
+    if a.context.is_some() { return if a.on_line(a.px, a.py) { .Pointer } else { .Default } }
+    if !(a.drag is .Idle) || a.ask.is_some() { return .Default }
+    if a.byline_box() is .Some(r) { if inside(r, a.px, a.py) { return if a.byline_over().is_some() || !a.byline_link(a.px, a.py).is_empty() { .Pointer } else { .Default } } }
+    if a.finder.open { return if a.finder_over().is_some() || a.press_over().is_some() { .Pointer } else { .Default } }
+    if a.clickable() { return .Pointer }
+    if a.pref_hot().is_some() { return a.pref_cursor() }
+    if a.over_words() { .Text } else { .Default }
+}
+
+/// The pointer is on something that a click does something with.
+fn App.clickable(a: App) -> bool {
+    let (x, y) = (a.px, a.py)
+    if x < 0.0 { return false }
+    if a.menu.open && inside(a.menu_box(), x, y) { return true }
+    if a.hover.open && inside(a.hover_box(), x, y) { return if a.copy_box() is .Some(b) { inside(b, x, y) } else { false } }
+    if a.rail_hover.is_some() || a.tab_hover.is_some() || a.source.foot_hot.is_some() || a.find_hot.is_some() { return true }
+    if a.on_blame(x, y) || a.blamed_at(x, y).is_some() { return true }
+    if a.knobs().view_of().any({ k => !k.off && inside(k.at, x, y) }) { return true }
+    if a.files.is_empty() && a.offer.is_some() { return true }
+    let side = a.frame().side
+    if side.w > 0.0 && inside(side, x, y) {
+        return match a.view { .Files => a.tree.hover.is_some() && !a.over_side_bar(x, y), .Search => !(a.hunt.hot is .Nothing), .Git => !(a.source.hot is .Nothing | .Message) && !a.source_off() }
+    }
+    if a.panel.open { if inside(a.panel_rect(), x, y) { return if a.terms.shown { a.terms.hover.is_some() } else { a.panel.hover.is_some() } } }
+    let p = a.pane_at(x, y) ?? return false
+    if a.over_crumbs(p) { return true }
+    if a.files.is_empty() || a.on_page(p) || a.files[a.panes[p].tabs[a.panes[p].active].file].picture.is_some() { return false }
+    let f = a.frame_of(p)
+    if a.hunk_buttons(f).view_of().any({ b => inside(b.2, x, y) }) { return true }
+    // The arrows that fold.
+    if !inside(f.text, x, y) || x <= f.text.x + f.gutter - FOLD_W || x >= f.text.x + f.gutter - 4.0 { return false }
+    let t = a.panes[p].tabs[a.panes[p].active]
+    let (line, nth) = a.row_at(p, y)
+    nth == 0 && y < f.text.y + a.line_y(p, line) + a.settings.line_height - t.top && bolt.fold.starting(a.files[t.file].regions, line).is_some()
+}
+
+/// The path, where a click lists the symbols: up to the buttons at its end.
+pub fn App.over_crumbs(a: App, p: u64) -> bool {
+    if a.files.is_empty() || p >= a.panes.len() || a.on_page(p) || a.files[a.panes[p].tabs[a.panes[p].active].file].picture.is_some() { return false }
+    if !(a.drag is .Idle) || a.finder.open || a.context.is_some() || a.edge.is_some() || a.panel.on_edge { return false }
+    inside(a.frame_of(p).crumbs, a.px, a.py) && !a.knobs().view_of().any({ k => inside(k.at, a.px, a.py) })
+}
+
+/// The pointer is on a text that can be selected.
+fn App.over_words(a: App) -> bool {
+    let (x, y) = (a.px, a.py)
+    if a.hover.open && inside(a.hover_box(), x, y) { return true }
+    if a.panel.open && a.terms.shown && a.term_rects().view_of().any({ r => inside(r, x, y) }) { return true }
+    let p = a.pane_at(x, y) ?? return false
+    if a.files.is_empty() || a.files[a.panes[p].tabs[a.panes[p].active].file].picture.is_some() { return false }
+    let f = a.frame_of(p)
+    // Over its own fields the kit shows the right one.
+    if f.find.h > 0.0 && inside(f.find, x, y) { return false }
+    inside(f.text, x, y) && x < f.text.x + f.text.w - BAR_W && !a.on_slider(p) && (a.on_page(p) || x >= f.text.x + f.gutter - 4.0)
+}
+
+fn App.pull_edge(mut a: App, n: u64, to: Option<(f32, f32)>) {
+    let area = a.area()
+    let bar = a.panel_rect()
+    if a.grid.pull(area, n, to) is .Some(rest) { let _ = a.terms.grid.pull(bar, rest, to) }
+}
+
+/// The lines between the panes. False when the event is for something else.
+fn App.on_edges(mut a: App, ev: ui.InputEvent) -> bool {
+    match ev.kind {
+        .Move => {
+            if a.drag is .Split(n) { a.pull_edge(n, .Some((ev.x, ev.y))); return true }
+            a.edge = if a.drag is .Idle { a.edges().view_of().find_index({ e => inside(ui.Rect { x: e.at.x - GRAB, y: e.at.y - GRAB, w: e.at.w + GRAB * 2.0 - 1.0, h: e.at.h + GRAB * 2.0 - 1.0 }, ev.x, ev.y) }) } else { .None }
+            false
+        }
+        .Leave => { if !(a.drag is .Split(_)) { a.edge = .None }; false }
+        .Down { button, clicks } => {
+            let n = a.edge ?? return false
+            if !(button is .Left) { return false }
+            if clicks == 2 { a.pull_edge(n, .None) } else { a.drag = .Split(n) }
+            true
+        }
+        .Up { .. } | .Cancel => { if !(a.drag is .Split(_)) { return false }; a.drag = .Idle; true }
+        _ => false
+    }
+}

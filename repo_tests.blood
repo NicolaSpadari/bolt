@@ -1,0 +1,195 @@
+/// What the panel asks of git, on real repositories made for the occasion.
+namespace bolt.repo
+
+pub fn git_in(dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let all: Vec<str> = ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", "-c", "protocol.file.allow=always"]
+    for a in args { all.push(a.clone()) }
+    std.sys.Process.run(std.sys.Command { args: move all, cwd: dir.clone(), ..std.sys.command("git") })?.stdout
+}
+
+/// `M a.ts` in the changes, `=M a.ts` staged, `!C a.ts` in conflict.
+fn told(s: State) -> str {
+    std.text.join(["${match r.group { .Merge => "!", .Staged => "=", .Changes => "" }}${match r.kind { .Modified => "M", .Added => "A", .Deleted => "D", .Renamed => "R", .Untracked => "?", .Conflict => "C" }} ${r.rel}" for r in s.rows], ", ")
+}
+
+pub fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write(path, std.bytes.of_str(text))? }
+
+/// A repository `a` with one commit, pushed to `far.git`.
+pub fn begin(top: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let dir = "$top/a"
+    std.sys.Fs.make_dir_all(dir)?
+    let _ = git_in(top, ["init", "-q", "--bare", "far.git"])?
+    let _ = git_in(dir, ["init", "-q"])?
+    for c in [("user.name", "T"), ("user.email", "t@example.com")] { let _ = git_in(dir, ["config", c.0.clone(), c.1.clone()])? }
+    put("$dir/a.ts", "one\ntwo\nthree\nfour\nfive\nsix\n")?
+    let _ = git_in(dir, ["add", "-A"])?
+    let _ = git_in(dir, ["commit", "-q", "-m", "first"])?
+    let _ = git_in(dir, ["remote", "add", "origin", "$top/far.git"])?
+    dir
+}
+
+pub fn act(dir: str, a: Act) -> Report needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.ProcSys } {
+    let env: Vec<str> = ["LC_ALL=C"]
+    for (k, v) in std.sys.Env.vars() { if k != "LC_ALL" { env.push("$k=$v") } }
+    let h = Hand { env: move env, pid: std.sync.Shared.new_atomic(0i32) }
+    let r = h.act(dir, a)
+    h.close()
+    r
+}
+
+pub fn with_repo(body: |str| -> Vec<str> fails E) -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, E } {
+    let t = std.r#test.TempDir.with_prefix("bolt")?
+    let link = t.path().clone()
+    defer std.r#test.TempDir.close_quiet(move t)
+    body(std.path.resolve(link)?)?
+}
+
+test "rows, staging, discarding, committing" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let seen = with_repo() { top =>
+            let dir = begin(top)?
+            let out: Vec<str> = []
+            put("$dir/a.ts", "ONE\ntwo\nthree\nfour\nfive\nsix\n")?
+            put("$dir/new [1].ts", "x")?
+            out.push(told(read(dir)))
+            out.push("${act(dir, .Stage { paths: ["$dir/a.ts", "$dir/new [1].ts"], clash: [] }).ok} ${told(read(dir))}")
+            put("$dir/a.ts", "ONE\ntwo\nthree\nfour\nfive\nSIX\n")?
+            out.push(told(read(dir)))
+            // The staged part survives.
+            let _ = act(dir, .Discard { tracked: ["$dir/a.ts"], untracked: [] })
+            out.push("${told(read(dir))} ${std.sys.Fs.read_text("$dir/a.ts") ?? ""}")
+            let _ = act(dir, .Unstage(["$dir/new [1].ts"]))
+            out.push(told(read(dir)))
+            let c = act(dir, .Commit { message: "second\n\nbody", amend: false, all: false, then: .Nothing })
+            out.push("${c.ok} ${told(read(dir))} ${git_in(dir, ["log", "-1", "--format=%s"])?.trim()}")
+            let u = act(dir, .Undo { sure: false })
+            out.push("${u.message.replace("\n", "/")} ${told(read(dir))}")
+            // All of it, new files included; without a message amending keeps the old one.
+            let _ = act(dir, .Commit { message: "", amend: true, all: true, then: .Nothing })
+            out.push("${told(read(dir))} ${git_in(dir, ["log", "--format=%s"])?.trim()}")
+            let _ = act(dir, .Undo { sure: false })
+            out.push("${read(dir).oid.is_empty()} ${told(read(dir))}")
+            out.push("${act(dir, .Unstage(["$dir/a.ts"])).ok} ${told(read(dir))}")
+            out
+        }?
+        assert seen == [
+            "M a.ts, ? new [1].ts",
+            "true =M a.ts, =A new [1].ts",
+            "=M a.ts, =A new [1].ts, M a.ts",
+            "=M a.ts, =A new [1].ts ONE\ntwo\nthree\nfour\nfive\nsix\n",
+            "=M a.ts, ? new [1].ts",
+            "true ? new [1].ts second",
+            "second//body =M a.ts, ? new [1].ts",
+            " first",
+            "true =A a.ts, =A new [1].ts",
+            "true =A new [1].ts, ? a.ts",
+        ]
+    }
+}
+
+test "a file comes back from the last commit, and one is left out only here" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let seen = with_repo() { top =>
+            let dir = begin(top)?
+            let was = std.sys.Fs.read_text("$dir/a.ts")?
+            put("$dir/a.ts", "staged")?
+            let _ = act(dir, .Stage { paths: ["$dir/a.ts"], clash: [] })
+            put("$dir/a.ts", "later")?
+            let out: Vec<str> = ["${read(dir).rows.len()} ${act(dir, .Restore(["$dir/a.ts"])).ok} ${read(dir).rows.len()} ${std.sys.Fs.read_text("$dir/a.ts")? == was}"]
+            put("$dir/new [1].ts", "x")?
+            out.push(told(read(dir)))
+            for _ in 0..2 { let _ = bolt.scout.perform(.Ignore { root: dir.clone(), path: "$dir/new [1].ts", dir: false, local: true }) }
+            out.push("${told(read(dir))} ${std.sys.Fs.read_text("$dir/.git/info/exclude")?.split("ts\n").len() - 1} ${std.sys.Fs.exists("$dir/.gitignore")?}")
+            out
+        }?
+        assert seen == ["2 true 0 true", "? new [1].ts", " 1 false"]
+    }
+}
+
+test "publishing, syncing and branches never touch the wrong branch" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let seen = with_repo() { top =>
+            let dir = begin(top)?
+            let out: Vec<str> = []
+            out.push("${read(dir).branch} ${read(dir).tracked}")
+            out.push("${act(dir, .Sync).note}")
+            out.push("${read(dir).upstream} ${act(dir, .Sync).note}")
+            // Someone else pushes.
+            let _ = git_in(top, ["clone", "-q", "far.git", "b"])?
+            put("$top/b/b.ts", "b")?
+            let _ = git_in("$top/b", ["add", "-A"])?
+            let _ = git_in("$top/b", ["commit", "-q", "-m", "theirs"])?
+            let _ = git_in("$top/b", ["push", "-q"])?
+            out.push("${act(dir, .Fetch).note} ${read(dir).behind}")
+            out.push("${act(dir, .Sync).note}")
+            let r = act(dir, .Create { name: "feature", base: "origin/main" })
+            out.push("${r.ok} ${read(dir).branch} '${read(dir).upstream}'")
+            put("$dir/c.ts", "c")?
+            let p = act(dir, .Commit { message: "mine", amend: false, all: true, then: .Push })
+            out.push("${p.ok} ${p.note} ${read(dir).upstream}")
+            let far = git_in("$top/far.git", ["log", "--format=%s", "main"])?.trim().replace("\n", "/")
+            out.push(far)
+            let u = act(dir, .Undo { sure: false })
+            out.push("${u.ok} ${u.doubt}")
+            let _ = act(dir, .Checkout(Ref { name: "main", remote: false, upstream: "", ahead: 0, behind: 0, date: "", author: "", subject: "" }))
+            let _ = act(dir, .DeleteRemote("origin/feature"))
+            let d = act(dir, .Delete { name: "feature", force: false })
+            out.push("${d.ok} ${d.doubt}")
+            out.push("${act(dir, d.act).ok} ${std.text.join([x.name.clone() for x in refs(dir)], " ")}")
+            out
+        }?
+        assert seen == [
+            "main false",
+            "Pushed main to origin",
+            "origin/main Pull: Already up to date",
+            "Synchronized with remotes 1",
+            "Received 1 file change from origin",
+            "true feature ''",
+            "true Pushed feature to origin origin/feature",
+            "theirs/first",
+            "false This commit was already pushed to origin/feature.",
+            "false The branch \"feature\" is not fully merged. Delete anyway?",
+            "true main origin/main",
+        ]
+    }
+}
+
+test "merges stay to be committed, conflicts stop a commit, stashes come back, renames show" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let seen = with_repo() { top =>
+            let dir = begin(top)?
+            let out: Vec<str> = []
+            let _ = act(dir, .Create { name: "other", base: "" })
+            put("$dir/a.ts", "ONE\ntwo\nthree\nfour\nfive\nsix\n")?
+            let _ = act(dir, .Commit { message: "other", amend: false, all: true, then: .Nothing })
+            let _ = git_in(dir, ["checkout", "-q", "main"])?
+            out.push("${act(dir, .Merge("other")).note} ${told(read(dir))} ${read(dir).merging} ${read(dir).message}")
+            let _ = git_in(dir, ["merge", "--abort"])?
+            put("$dir/a.ts", "uno\ntwo\nthree\nfour\nfive\nsix\n")?
+            let _ = act(dir, .Commit { message: "main", amend: false, all: true, then: .Nothing })
+            out.push("${act(dir, .Merge("other")).note} ${told(read(dir))}")
+            let no = act(dir, .Commit { message: "no", amend: false, all: false, then: .Nothing }); out.push(no.said.clone())
+            let _ = git_in(dir, ["merge", "--abort"])?
+            put("$dir/new.ts", "n")?
+            put("$dir/a.ts", "due\n")?
+            let _ = act(dir, .Stash { message: "kept: this", what: .Everything })
+            let s = stashes(dir)
+            out.push("${told(read(dir))}| ${s[0].message} on ${s[0].branch}")
+            let _ = act(dir, .Pop(0))
+            out.push("${told(read(dir))} ${stashes(dir).len()}")
+            let _ = act(dir, .Discard { tracked: ["$dir/a.ts"], untracked: [] })
+            std.sys.Fs.rename_os(std.path.OsPath.from_str("$dir/a.ts"), std.path.OsPath.from_str("$dir/b.ts"))?
+            let _ = act(dir, .Stage { paths: ["$dir/a.ts", "$dir/b.ts"], clash: [] })
+            out.push(told(read(dir)))
+            out
+        }?
+        assert seen == [
+            "Merged \"other\" into \"main\" (not committed: review and commit). =M a.ts true Merge branch 'other'",
+            "Merging \"other\" into \"main\" has conflicts: resolve them in Merge Changes. !C a.ts",
+            "There are still merge conflicts. Resolve and stage them before committing.",
+            "| kept: this on main",
+            "M a.ts, ? new.ts 0",
+            "=R b.ts, ? new.ts",
+        ]
+    }
+}

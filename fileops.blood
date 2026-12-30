@@ -1,0 +1,155 @@
+/// What the explorer does to files, one or many at once, and taking it back.
+namespace bolt.app
+
+/// New, or taking back, or making again.
+@derive(Copy, Eq)
+pub enum Way { New, Undo, Redo }
+
+/// Operations that take something back, in the order to do them. `batch` tells what was done together.
+struct Undoing { batch: u64, ops: Vec<bolt.scout.Op> }
+
+/// How many steps back are remembered.
+const STEPS_BACK: u64 = 50
+
+/// Hands operations to the thread as one step.
+fn App.do_ops(mut a: App, ops: Vec<bolt.scout.Op>, way: Way = .New) {
+    a.turns += 1
+    for op in ops {
+        a.awaited.push((a.turns, way))
+        a.asks.push(.Do(op.clone()))
+    }
+}
+
+/// `⌘Z` and `⇧⌘Z` in the explorer.
+fn App.undo_files(mut a: App, back: bool) {
+    // What is on its way has to be known first.
+    if !a.awaited.is_empty() { return }
+    let last = if back { a.file_undo.try_pop() } else { a.file_redo.try_pop() }
+    if move last is .Some(u) { a.do_ops(u.ops, if back { .Undo } else { .Redo }) }
+}
+
+/// An operation is done: `back` takes it back.
+fn App.note_op(mut a: App, back: Vec<bolt.scout.Op>) -> Way {
+    let none: (u64, Way) = (0, .New)
+    let (batch, way) = if a.awaited.is_empty() { none } else { a.awaited.try_remove(0) ?? none }
+    if back.is_empty() { return way }
+    if way is .New { a.file_redo.clear() }
+    let list = if way is .Undo { std.mem.take(mut a.file_redo) } else { std.mem.take(mut a.file_undo) }
+    let n = list.len()
+    if n > 0 && batch > 0 && list[n - 1].batch == batch {
+        let ops = back.clone()
+        for o in list[n - 1].ops { ops.push(o.clone()) }
+        list[n - 1].ops = move ops
+    } else { list.push(Undoing { batch, ops: back.clone() }) }
+    if list.len() > STEPS_BACK { let _ = list.try_remove(0) }
+    if way is .Undo { a.file_redo = move list } else { a.file_undo = move list }
+    way
+}
+
+/// `sure`: without asking, unless changes would be lost: the tabs close too.
+fn App.ask_trash(mut a: App, sure: bool = false) {
+    let paths = a.tree.picks()
+    if paths.is_empty() { return }
+    let ops: Vec<bolt.scout.Op> = [.Trash { path: p.clone() } for p in paths]
+    if sure && !a.files.view_of().any({ t => t.doc.is_dirty() && paths.view_of().any({ p => under(t.path, p) }) }) { a.trash(ops); return }
+    a.pending = move ops
+    a.ask = .Some(.Trash)
+}
+
+fn App.trash(mut a: App, ops: Vec<bolt.scout.Op>) {
+    let h = a.frame().side.h
+    a.tree.step_aside(h)
+    a.do_ops(ops)
+}
+
+/// A copy made alone opens when it is a file. Its name is there to be typed over when it couldn't be the one of the original.
+fn App.note_copy(mut a: App, from: str, to: str) {
+    let n = a.file_undo.len()
+    if n == 0 || a.file_undo[n - 1].ops.len() != 1 { return }
+    let batch = a.file_undo[n - 1].batch
+    if a.awaited.view_of().any({ w => w.0 == batch }) { return }
+    a.born = .Some((to.clone(), (std.path.file_name(from) ?? "") != (std.path.file_name(to) ?? "")))
+}
+
+/// Goes on with it once its line is there.
+fn App.greet_copy(mut a: App) {
+    let (path, named) = a.born.clone() ?? return
+    let i = a.tree.index(path) ?? return
+    a.born = .None
+    if !a.tree.rows[i].at.dir { a.effects.push(.Open { path, keep: true, line: 0, col: 0 }) }
+    if a.tree.edit.is_some() || !(a.view is .Files) { return }
+    if !named { if !a.tree.rows[i].at.dir { a.seat = .Text }; return }
+    let h = a.frame().side.h
+    a.seat = .Side
+    a.tree.go(i, h)
+    a.tree.begin(.Rename, h)
+}
+
+fn App.ask_move(mut a: App, paths: Vec<str>, dir: str) {
+    a.pending = [bolt.scout.Op.Move { from: p.clone(), to: "$dir/${std.path.file_name(p) ?? ""}", over: false } for p in paths if fits(p, dir)]
+    if !a.pending.is_empty() { a.ask = .Some(.Move) }
+}
+
+/// The question about the files in `pending` was answered. Files in the way of others are asked about one at a time.
+fn App.answer_ops(mut a: App, ask: Ask, move ops: Vec<bolt.scout.Op>, by: Answer) {
+    if ask is .Replace {
+        if by is .Yes { a.do_ops([ops[0].clone()]) }
+        if by is .Cancel { return }
+        let _ = ops.try_remove(0)
+        if !ops.is_empty() { a.pending = move ops; a.ask = .Some(.Replace) }
+        return
+    }
+    if by is .Yes { if ask is .Trash { a.trash(ops) } else { a.do_ops(ops) } }
+}
+
+/// What was cut moves, what was copied is copied, next to the pick.
+pub fn App.paste_file(mut a: App) {
+    let .Some((paths, cut)) = a.clip.clone() else { return }
+    let dir = a.tree.dir_of(a.tree.pick)
+    // Pasting on the copied folder itself means beside it.
+    if paths.len() == 1 && dir == paths[0] { dir = std.path.parent(dir) ?? return }
+    if paths.view_of().any({ p => under(dir, p) }) { a.warn("A folder can't go into itself"); return }
+    if !cut { a.do_ops([.Copy { from: p.clone(), to: "$dir/${std.path.file_name(p) ?? ""}" } for p in paths]); return }
+    a.clip = .None
+    a.do_ops([.Move { from: p.clone(), to: "$dir/${std.path.file_name(p) ?? ""}", over: false } for p in paths if fits(p, dir)])
+}
+
+/// Files copied in the Finder.
+pub fn App.paste_outside(mut a: App, paths: Vec<str>) {
+    let dir = a.tree.dir_of(a.tree.pick)
+    if paths.view_of().any({ p => under(dir, p) }) { a.warn("A folder can't go into itself"); return }
+    a.do_ops([.Copy { from: p.clone(), to: "$dir/${std.path.file_name(p) ?? ""}" } for p in paths])
+}
+
+/// Whether `path` was cut, and is drawn pale.
+pub fn App.is_cut(a: App, path: str) -> bool { if a.clip is .Some((paths, true)) { paths.contains(path) } else { false } }
+
+/// The title, the text and the names listed in the question about `pending`.
+pub fn App.ops_question(a: App, ask: Ask) -> (str, str, Vec<str>) {
+    let names: Vec<str> = []
+    let into = ""
+    let first = ""
+    for op in a.pending {
+        match op {
+            .Trash { path } => { names.push(std.path.file_name(path) ?? path.clone()); if first.is_empty() { first = path.clone() } }
+            .Move { from, to, .. } => { names.push(std.path.file_name(from) ?? from.clone()); into = std.path.file_name(std.path.parent(to) ?? "") ?? ""; if first.is_empty() { first = from.clone() } }
+            .Bring { from, .. } => names.push(std.path.file_name(from) ?? from.clone())
+            _ => ()
+        }
+    }
+    if names.is_empty() { return ("", "", []) }
+    if ask is .Replace { return ("Replace", "A file or folder with the name '${names[0]}' already exists in the destination folder. Do you want to replace it? What is there goes to the Trash.", []) }
+    if ask is .Move {
+        return if names.len() == 1 { ("Move", "Are you sure you want to move '${names[0]}' into '$into'?", []) } else { ("Move", "Are you sure you want to move the following ${names.len()} files into '$into'?", names) }
+    }
+    let lost: u64 = 0
+    let dirs: u64 = 0
+    for op in a.pending { if op is .Trash { path } {
+        for t in a.files { if t.doc.is_dirty() && under(t.path, path) { lost += 1 } }
+        if a.tree.rows.view_of().any({ r => r.at.path == path && r.at.dir }) { dirs += 1 }
+    } }
+    let warning = if lost == 0 { "" } else if names.len() == 1 && dirs == 0 { "It has unsaved changes. " } else if lost == 1 { "There are unsaved changes in 1 file. " } else { "There are unsaved changes in $lost files. " }
+    if names.len() == 1 { return ("Delete", "${warning}Are you sure you want to delete '${names[0]}'${if dirs > 0 { " and its contents" } else { "" }}? You can restore it from the Trash.", []) }
+    let what = if dirs == 0 { "files" } else if dirs == names.len() { "directories and their contents" } else { "files/directories and their contents" }
+    ("Delete", "${warning}Are you sure you want to delete the following ${names.len()} $what? You can restore them from the Trash.", names)
+}

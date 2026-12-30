@@ -1,0 +1,1489 @@
+namespace bolt.app
+
+pub const TITLE_H: f32 = 35.0
+pub const RAIL_W: f32 = 40.0
+/// The buttons of the activity bar, from the top.
+pub const RAIL_TOP: f32 = 3.75
+pub const RAIL_STEP: f32 = 33.75
+pub const RAIL_BUTTON: f32 = 30.0
+const SIDE_MIN: f32 = 150.0
+/// How far from the edge of the sidebar the pointer can grab it.
+const EDGE: f32 = 3.0
+pub const TABS_H: f32 = 30.0
+pub const CRUMBS_H: f32 = 42.0
+pub const STATUS_H: f32 = 29.0
+pub const BAR_W: f32 = 15.0
+pub const MENU_ROWS: u64 = 12
+const BLINK_NS: u64 = 500_000_000
+const FADE_NS: u64 = 200_000_000
+
+/// An open file, whatever the panes that show it.
+pub struct File {
+    pub doc: bolt.doc.Doc
+    pub path: str
+    /// Where the text is, when `path` goes through a link.
+    pub real: str = ""
+    pub name: str
+    pub lang: str
+    pub tree: bolt.syntax.Tree = bolt.syntax.Tree {}
+    /// The version of the text the tree is for.
+    parsed: u64 = 0
+    /// When to ask the linters again; zero is not now.
+    pub pull_at: u64 = 0
+    pub regions: Vec<bolt.fold.Region> = []
+    /// Edits the servers already have and the tree does not.
+    unparsed: Vec<bolt.syntax.Edit> = []
+    /// The file as last read or written here.
+    pub disk_ns: u64 = 0
+    pub disk_len: u64 = 0
+    /// Changed on disk while it has unsaved changes.
+    pub stale: bool = false
+    pub gone: bool = false
+    /// The bracket at the caret and its partner, and the text and caret they are for.
+    pub pair: Option<(u64, u64)> = .None
+    paired: Option<(u64, u64, bool)> = .None
+    /// The name as the bar shows it, the folder that tells it from another, and how wide it all is: zero is not measured yet.
+    pub label: str = ""
+    pub hint: str = ""
+    pub w: f32 = 0.0
+    pub problems: Vec<bolt.lsp.Problem> = []
+    /// What it declares, and the version of the text that is for.
+    pub symbols: Vec<bolt.lsp.Symbol> = []
+    outlined: Option<u64> = .None
+    /// Colors from a server, the version of the text they were asked for, and the setting as it was.
+    tokens: Vec<bolt.semantic.Token> = []
+    tinted: Option<u64> = .None
+    tinting: bool = true
+    /// For an image: its text is empty, and never written.
+    pub picture: Option<Picture> = .None
+    /// Of a text never saved: its language is told from what is in it, until the user says it or it gets a name. `guess_at` is when,
+    /// `guessed` for which version of the text.
+    pub guess: bool = false
+    guessed: u64 = 1
+    guess_at: u64 = 0
+    pub match_: Match = Match {}
+    pub tags: Tags = Tags {}
+    hinted: Hinted = Hinted {}
+}
+
+/// An image shown in a tab, `w` by `h` pixels, `scale` to a point. `pixels` are here only until the window has them, as `image`. `next_at` is when one that moves changes.
+pub struct Picture { pub w: u64 = 0, pub h: u64 = 0, pub pixels: Vec<u8> = [], pub image: Option<ui.ImageId> = .None, pub broken: bool = false, pub next_at: u64 = 0, pub scale: u64 = 1, pub colors: str = "" }
+
+/// The completions on offer. `from` is where the word being typed starts, `col` where the caret was when they were asked,
+/// `left` how many servers have still to answer, `asked` the question about the picked one.
+pub struct Menu { pub open: bool = false, pub from: u64 = 0, pub items: Vec<bolt.lsp.Item> = [], pub shown: Vec<u64> = [], pub pick: u64 = 0, pub top: u64 = 0, partial: bool = false, col: u64 = 0, left: u64 = 0, asked: u64 = 0, pub sheet: Sheet = Sheet {}, slide: f32 = 0.0 }
+
+@derive(Copy, Eq)
+pub enum Drag { Idle, Text(bolt.doc.Caret), Bar(f32), Slide(f32), Edge, Tab { from: (f32, f32), live: bool }, Hover, Page(bolt.doc.Caret), Row { x: f32, y: f32, clicks: u64, live: bool }, Split(u64), Panel, Note(u64), Shell, SideBar { down: bool, grab: f32 }, Lift { x: f32, y: f32 }, Carry, Prefs(f32), TermTab { from: (f32, f32), live: bool } }
+
+/// What saving leads to.
+@derive(Copy, Eq)
+pub enum Next { Stay, Close, Quit, All }
+
+@derive(Copy, Eq)
+pub enum Answer { Yes, No, Cancel }
+
+/// `Unsaved`: save before leaving? `Stale`: the file of the active tab changed on disk, overwrite it?
+/// `Everywhere`: undo in all the files of a change?
+/// `Git` is about `source.doubt`, `ReplaceAll` about the search in the project.
+/// The others are about the `pending` operation: delete, move, or replace what is there.
+@derive(Copy, Eq)
+pub enum Ask { Unsaved(Next), Stale(Next), Trash, Move, Replace, Everywhere, Git, ReplaceAll }
+
+/// `Away` keeps what is unsaved for the next time, and leaves; `Folder` opens a project in a window of its own, `Move` in this one.
+pub enum Effect { Open { path: str, keep: bool, line: u64, col: u64 }, Recheck, Copy(str), Paste, Save(Next), SaveAs(Next), Overwrite(Next), Revert(Next), Keep(str), Plain(str), Finish(str), Browse(str), Forget(str), Output(str), Log { name: str, text: str }, Goto { path: str, at: bolt.lsp.Span }, Config(bool), Set(str, str), Configure, Remember, Pick, About, Folder(str), Window, QuitAll, Quit, Look(str), Drop { paths: Vec<str>, goal: Goal }, Away, Move(str), PasteFiles, DragOut(Vec<str>), Restart, OfProject(bool), Habits }
+
+/// What a window says. The rest of the messages are for the one with the keyboard.
+pub enum Told { Event(ui.InputEvent), Window(ui.WindowInfo), Close }
+
+pub enum Msg { In(u64, Told), QuitAll, Input(ui.InputEvent), Info(ui.WindowInfo), Answer(Answer), Typed(ui.FieldChange), Sought(u64, bolt.find.Box, ui.FieldChange), Pressed(ui.KeyIn), Dismiss(u64), Take(u64), Searched(Slot, ui.FieldChange), Chosen(u64), Press(Deed), Run(Cmd), RunIn(u64, Cmd), Close, Blink, Read, Preferred(ui.FieldChange), Stroll(bool) }
+
+/// Quitting asks one window after the other.
+@derive(Copy, Eq)
+pub enum Leaving { No, Asked, Ready }
+
+pub struct App {
+    /// The number of its window, and how large it opens.
+    pub win: u64 = 1
+    pub want_w: f32 = 1280.0
+    pub want_h: f32 = 860.0
+    pub want_at: Option<(f32, f32)> = .None
+    pub pipe: i32 = -1
+    pub measured: bool = false
+    /// Points added to the size of the code font until the app closes.
+    pub grow: f32 = 0.0
+    pub shown_cursor: ui.PointerCursor = .Default
+    pub leaving: Leaving = .No
+    /// What was unsaved when it became ready.
+    pub kept_as: str = ""
+    /// Its session is kept on the disk. `den` is the name of the one of a window without a project, `holds` that the last one has unsaved texts.
+    pub keeps: bool = false
+    pub den: str = ""
+    pub holds: bool = false
+    /// The project that takes the place of this one at the end of the turn.
+    pub bound: str = ""
+    /// Where the window stands on the screens, when it isn't as large as one of them; and if it is.
+    pub spot: Option<(f32, f32)> = .None
+    pub full: bool = false
+    pub want_full: bool = false
+    pub look_at_window: bool = true
+    /// The window goes away at the end of the turn.
+    pub closed_window: bool = false
+    pub theme: bolt.theme.Theme
+    pub engine: bolt.syntax.Engine
+    pub files: Vec<File> = []
+    pub panes: Vec<Pane> = [Pane {}]
+    /// The pane with the keyboard.
+    pub pane: u64 = 0
+    pub grid: bolt.grid.Grid = bolt.grid.Grid {}
+    turns: u64 = 0
+    /// The line between two panes under the pointer.
+    edge: Option<u64> = .None
+    pub root: str = ""
+    pub settings: bolt.settings.Settings = bolt.settings.Settings {}
+    pub prefs: Prefs = Prefs {}
+    pub keys: Vec<bolt.settings.Key> = []
+    /// The first of two strokes, while the second is awaited.
+    waiting: str = ""
+    /// The folder of the settings.
+    pub config: str = ""
+    /// The projects opened, the last one first.
+    pub projects: Vec<str> = []
+    /// The line of the welcome page under the pointer.
+    pub offer: Option<u64> = .None
+    pub servers: Vec<bolt.lsp.Server> = []
+    pub menu: Menu = Menu {}
+    filling: Filling = Filling {}
+    adding: Adding = Adding {}
+    /// The number of the last question about a completion.
+    details: u64 = 0
+    pub tree: bolt.tree.Tree = bolt.tree.Tree {}
+    pub side_open: bool = true
+    /// What the sidebar shows.
+    pub view: View = .Files
+    pub source: Source = Source {}
+    /// For the threads of git: what to read, what to do; and how many of the latter aren't done yet.
+    pub reads: Vec<bolt.repo.Ask> = []
+    pub acts: Vec<bolt.repo.Ask> = []
+    /// For a third one: who wrote what, and when.
+    pub studies: Vec<bolt.repo.Ask> = []
+    deeds: u64 = 0
+    wants_all: bool = false
+    pub hunt: Hunt = Hunt {}
+    pub side_w: f32 = 240.0
+    /// Where the keyboard is.
+    pub seat: Seat = .Text
+    pub panel: Panel = Panel {}
+    pub terms: Terms = Terms {}
+    pub runs: Runs = Runs {}
+    arrival: Arrival = .Go
+    /// The button of the activity bar under the pointer.
+    pub rail_hover: Option<u64> = .None
+    /// The pointer can drag the edge of the sidebar.
+    pub on_edge: bool = false
+    pub w: f32 = 1200.0
+    pub h: f32 = 800.0
+    pub cell: f32 = 8.4
+    pub focused: bool = true
+    /// The caret stays lit until half a second after the last key.
+    pub lit_at: u64 = 0
+    pub now: u64 = 0
+    /// The time of the day, in seconds since 1970.
+    pub wall: u64 = 0
+    pub composing: str = ""
+    pub note: str = ""
+    /// What went wrong, shown for a while.
+    pub toasts: ui.kit.ToastQueue = ui.kit.ToastQueue.with_max(4)
+    /// What a message offers to do, by its number.
+    pub deals: Vec<(u64, Deal)> = []
+    ticked: u64 = 0
+    pub ask: Option<Ask> = .None
+    pub effects: Vec<Effect> = []
+    /// For the thread that reads folders and moves files.
+    pub asks: Vec<bolt.scout.Ask> = []
+    pub hover: Hover = Hover {}
+    pub byline: Byline = Byline {}
+    pub labels: Labels = Labels {}
+    pub pages: Pages = Pages {}
+    pub hint: Hint = Hint {}
+    /// The character of ⇧⌥F on this keyboard, which formats instead.
+    pub format_sign: str = ""
+    /// The same for the other commands with ⇧⌥ and a letter.
+    pub signed: Vec<(str, Cmd)> = []
+    /// What ⌃K has cut and ⌃Y writes, and where: the next ⌃K there adds to it.
+    killed: str = ""
+    killed_at: Option<(str, u64, u64)> = .None
+    strolls: Strolls = Strolls {}
+    twin: Option<Twin> = .None
+    pub uses: Uses = Uses {}
+    pub sign: Sign = Sign {}
+    reach: Reach = Reach {}
+    /// The number of the last question about a call or about formatting.
+    questions: u64 = 0
+    /// The name under the pointer while Cmd is held: a click goes to its definition.
+    pub link: Option<(u64, u64, u64)> = .None
+    pub renaming: Option<Renaming> = .None
+    old_name: str = ""
+    new_name: str = ""
+    /// The number of the last question about a name.
+    token: u64 = 0
+    quest: Quest = Quest {}
+    pub places: Vec<bolt.lsp.Place> = []
+    place_texts: Vec<str> = []
+    /// Places gone through, where one is among them, and whether one is on the way to another.
+    /// Changes made to several files at once.
+    joints: Vec<Joint> = []
+    trail: Vec<Step> = []
+    trail_at: u64 = 0
+    traveling: bool = false
+    pub saves: Vec<Saving> = []
+    formats: Vec<Format> = []
+    /// What the project says in its settings for Zed, and their text.
+    pub project: bolt.zed.Project = bolt.zed.Project {}
+    project_text: str = ""
+    /// The hints turned on or off by hand.
+    hinting: Option<bool> = .None
+    /// The open files are indented as `.editorconfig` and the project's settings say now.
+    guided: bool = true
+    /// All the servers are to be started again.
+    pub restart: bool = false
+    /// Single ones to start again, or only to stop.
+    pub renew: Vec<(u64, bool)> = []
+    /// Where the pointer is, and whether the Mac is asked to move things less.
+    pub px: f32 = -1.0
+    pub py: f32 = -1.0
+    pub calm: bool = false
+    /// A key was pressed: the pointer can go away until it moves.
+    pub typing: bool = false
+    /// Languages and folders whose linters were looked for.
+    pub looked: Vec<str> = []
+    /// The quick fixes on offer, for which file and version, and how many servers have still to answer.
+    actions: Vec<bolt.lsp.Action> = []
+    actions_left: u64 = 0
+    actions_at: Option<(str, u64)> = .None
+    /// What was searched in the texts.
+    sought: bolt.find.Past = bolt.find.Past {}
+    pub finder: bolt.finder.Finder = bolt.finder.Finder {}
+    pub habits: Habits = Habits {}
+    /// While `↑` and `↓` bring back the words of the palette: what had been typed, and the ones brought.
+    recalled: Option<(str, str)> = .None
+    pub glimpse: Glimpse = Glimpse {}
+    /// While the list of tabs is open: the tab that was active and the order of use.
+    kept: Option<(u64, Vec<str>)> = .None
+    /// The line the finder shows, counted from zero.
+    pub peeked: Option<u64> = .None
+    /// The symbols of the project found for `globals_of`; the answers still to come, and what the others said.
+    globals: Vec<bolt.lsp.Symbol> = []
+    globals_of: str = ""
+    globals_left: u64 = 0
+    globals_new: Vec<bolt.lsp.Symbol> = []
+    pub context: Option<Context> = .None
+    /// The path the open menu is about, while its command runs.
+    about: str = ""
+    pub pending: Vec<bolt.scout.Op> = []
+    /// Files cut (true) or copied in the explorer.
+    clip: Option<(Vec<str>, bool)> = .None
+    /// The clipboard has files copied in another app, as far as is known.
+    pub outside: bool = false
+    /// Who wrote each line, before the numbers.
+    pub blame_column: bool = false
+    /// The text of the settings that were read last.
+    pub settings_text: str = ""
+    /// A copy just made whose line is still to come, and whether it needs a name of its own.
+    born: Option<(str, bool)> = .None
+    /// Operations on files not answered yet, in order: the step they belong to and its way.
+    awaited: Vec<(u64, Way)> = []
+    file_undo: Vec<Undoing> = []
+    file_redo: Vec<Undoing> = []
+    /// Paths of the files used, the last one at the end; of the closed tabs; of the tabs still to close.
+    recent: Vec<str> = []
+    closed: Vec<str> = []
+    lefts: Vec<Left> = []
+    /// The file on screen is shown in the explorer once git has said what it ignores.
+    unrevealed: bool = false
+    closing: Vec<str> = []
+    /// The pane and the tab under the pointer, and whether on its close button.
+    pub tab_hover: Option<(u64, u64, bool)> = .None
+    /// Since when it is there; zero once it has been pressed.
+    tab_since: u64 = 0
+    /// Where a dragged tab goes.
+    pub tab_goal: Option<Goal> = .None
+    /// Images the window can forget.
+    pub unused: Vec<ui.ImageId> = []
+    /// The pointer while a line of the explorer is dragged, and the folder about to open under it.
+    pub at_x: f32 = 0.0
+    pub at_y: f32 = 0.0
+    pub spring: Option<(u64, u64)> = .None
+    files_old: bool = true
+    git_busy: bool = false
+    git_again: bool = false
+    /// What the text has given to the clipboard, while that still has it.
+    pub copied: bolt.doc.Copied = bolt.doc.Copied {}
+    pub drag: Drag = .Idle
+    /// What a selection made with the mouse takes at a time, the carets that stay beside it, and when it last scrolled: zero is while the
+    /// mouse is still where it went down.
+    grain: Grain = .Letters
+    beside: Vec<bolt.doc.Caret> = []
+    pulled_at: u64 = 0
+    /// When the button went down on the selected text, and where that would be dropped.
+    lifted_at: u64 = 0
+    pub drop: Option<u64> = .None
+    /// The button of a find box under the pointer, and its pane.
+    pub find_hot: Option<(u64, Cmd)> = .None
+    /// The pane whose line numbers are under the pointer.
+    pub over_gutter: Option<u64> = .None
+    /// The button under the pointer, and where it is: every pane has its own.
+    pub knob_hot: Option<(Cmd, f32, f32)> = .None
+    /// The pane with the keyboard has the whole window.
+    pub zoomed: bool = false
+    /// The widths of the characters of a small label, from the space on.
+    pub small: Vec<f32> = []
+    /// What was selected before each growth of the selection, and what the last one gave.
+    grown: Vec<Vec<bolt.doc.Caret>> = []
+    grown_to: Vec<bolt.doc.Caret> = []
+    /// The file that waits for a name, and what comes after saving it.
+    pub saving: Option<(str, Next)> = .None
+}
+
+/// A text that was never saved has this before its name.
+pub const UNTITLED: str = "untitled:"
+
+pub fn File.is_new(t: File) -> bool { t.path.starts_with(UNTITLED) }
+
+/// `whole` is the room of the pane, `tools` the buttons at the end of its tabs, `find` the box that floats over the text.
+pub struct Frame { pub pane: u64, pub whole: ui.Rect, pub side: ui.Rect, pub find: ui.Rect, pub tabs: ui.Rect, pub nav: ui.Rect, pub tools: ui.Rect, pub crumbs: ui.Rect, pub text: ui.Rect, pub status: ui.Rect, pub gutter: f32 }
+
+fn App.side_room(a: App) -> f32 { if a.side_open && !a.zoomed && !a.tree.root.is_empty() { std.num.min(a.side_w, std.num.max(a.w - RAIL_W - SIDE_MIN, 0.0)) } else { 0.0 } }
+
+fn back(r: ui.Rect, from: ui.Rect) -> ui.Rect { ui.Rect { x: r.x - from.x, y: r.y - from.y, w: r.w, h: r.h } }
+
+/// The same, counted from the corner of the pane.
+pub fn Frame.from_corner(f: Frame) -> Frame {
+    let c = f.whole
+    Frame { pane: f.pane, whole: back(f.whole, c), side: back(f.side, c), find: back(f.find, c), tabs: back(f.tabs, c), nav: back(f.nav, c), tools: back(f.tools, c), crumbs: back(f.crumbs, c), text: back(f.text, c), status: back(f.status, c), gutter: f.gutter }
+}
+
+/// The pane with the keyboard.
+pub fn App.frame(a: App) -> Frame { a.frame_of(a.pane) }
+
+pub fn App.frame_of(a: App, p: u64) -> Frame {
+    let area = a.area()
+    let r = if a.zoomed { if p == a.pane { area } else { ui.Rect { x: area.x, y: area.y, w: 0.0, h: 0.0 } } } else { a.grid.rect(area, p) ?? area }
+    let digits: u64 = 1
+    if !a.files.is_empty() {
+        let n = a.files[a.panes[p].tabs[a.panes[p].active].file].doc.text.lines()
+        while n >= 10 { n /= 10; digits += 1 }
+    }
+    let crumbs = if a.on_prefs(p) { 0.0 } else { CRUMBS_H }
+    let top = r.y + TABS_H + crumbs
+    let tools = if p == a.pane && !a.files.is_empty() && r.w >= KNOBS_LEAST { TOOLS_W } else { 0.0 }
+    let nav = if !a.files.is_empty() && r.w >= KNOBS_LEAST { NAV_W } else { 0.0 }
+    Frame {
+        pane: p
+        whole: r
+        side: ui.Rect { x: RAIL_W, y: TITLE_H, w: a.side_room(), h: std.num.max(a.h - TITLE_H - STATUS_H, 0.0) }
+        nav: ui.Rect { x: r.x, y: r.y, w: nav, h: TABS_H }
+        tabs: ui.Rect { x: r.x + nav, y: r.y, w: r.w - nav - tools, h: TABS_H }
+        tools: ui.Rect { x: r.x + r.w - tools, y: r.y, w: tools, h: TABS_H }
+        find: a.find_box(p, r.x + r.w, top, r.w)
+        crumbs: ui.Rect { x: r.x, y: r.y + TABS_H, w: r.w, h: crumbs }
+        text: ui.Rect { x: r.x, y: top, w: r.w, h: std.num.max(r.y + r.h - top, 0.0) }
+        status: ui.Rect { x: 0.0, y: a.h - STATUS_H, w: a.w, h: STATUS_H }
+        gutter: a.blame_w(p) + std.f32.round(21.7 + (if a.settings.numbers { std.num.max(digits, 4).to_f32() * a.cell } else { 0.0 }) + 33.0)
+    }
+}
+
+pub fn inside(r: ui.Rect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
+
+/// How much of a caret is seen: whole for half a second after the last key, then on and off every half second, fading for a fifth of one.
+/// The measures are Bolt's.
+pub fn App.glow(a: App) -> f32 {
+    let since = a.now - std.num.min(a.lit_at, a.now)
+    if !a.focused { return 0.0 }
+    if since < BLINK_NS { return 1.0 }
+    let t = if a.calm { 1.0 } else { std.num.min((since % BLINK_NS).to_f32() / FADE_NS.to_f32(), 1.0) }
+    let k = t * t * (3.0 - 2.0 * t)
+    if since / BLINK_NS % 2 == 1 { 1.0 - k } else { k }
+}
+
+/// The caret of the text, not of a field.
+pub fn App.caret_glow(a: App) -> f32 { if a.seat is .Text && a.focus() is .Main { a.glow() } else { 0.0 } }
+
+pub fn App.next_blink(a: App) -> u64 {
+    let since = a.now - std.num.min(a.lit_at, a.now)
+    if !a.calm && since >= BLINK_NS && since % BLINK_NS < FADE_NS { a.now + 16_000_000 } else { a.now + BLINK_NS - since % BLINK_NS }
+}
+
+/// Saves the active tab, or every changed one before quitting or when `next` is `All`, then does `next`. Stops at the first file that can't be saved.
+pub fn App.save(mut a: App, next: Next) needs { std.sys.Fs, std.os.Libc, bolt.syntax.Sitter } {
+    if a.files.is_empty() { return }
+    if next is .Quit | .All {
+        // The ones with nothing to ask stay where they are; the others show, one after the other.
+        if next is .All { for i in 0..a.files.len() { if a.files[i].doc.is_dirty() && !a.files[i].is_new() && !a.is_saving(i) && !a.files[i].is_stale() { if !a.fix_on_save(i, .Stay, false) { let _ = a.write(i) } } } }
+        while a.next_unsaved(next) is .Some(i) {
+            if a.tab_of(i) is .Some((p, k)) { a.show_in(p, k) }
+            if !a.save_active(next) { return }
+        }
+    } else if !a.save_active(next) { return }
+    a.proceed(next)
+}
+
+/// It waits for its fixes, and is written when they are in.
+fn App.is_saving(a: App, i: u64) -> bool { a.saves.view_of().any({ s => s.path == a.files[i].path }) }
+
+fn App.next_unsaved(a: App, next: Next) -> Option<u64> {
+    for i in 0..a.files.len() { if a.files[i].doc.is_dirty() && !(next is .All && a.is_saving(i)) { return .Some(i) } }
+    .None
+}
+
+fn App.save_active(mut a: App, next: Next) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if a.files[a.here()].is_new() { a.effects.push(.SaveAs(next)); return false }
+    if a.files[a.here()].is_stale() { a.ask = .Some(.Stale(next)); return false }
+    // It goes on when the fixes are in. Closing doesn't wait for them, as in VS Code.
+    if next is .Quit { let i = a.here(); a.tidy(i, a.files[i].path) } else if a.fix_on_save(a.here(), next, false) { return false }
+    a.write(a.here())
+}
+
+/// Writes the file that waits for a name to `to`, and goes on. Without a name it stays as it was.
+pub fn App.save_to(mut a: App, to: str) needs { std.sys.Fs, std.os.Libc, bolt.syntax.Sitter } {
+    let (from, next) = std.mem.take(mut a.saving) ?? return
+    if to.is_empty() { a.closing.clear(); return }
+    let mine = a.files.view_of().find_index({ t => t.path == from }) ?? return
+    a.tidy(mine, to)
+    let text = a.files[mine].doc.raw()
+    try {
+        if std.sys.Fs.exists(to)? { std.os.save_atomic(std.path.resolve(to)?, text)? } else { std.sys.Fs.write(to, text)? }
+    } catch {
+        std.sys.IoError { .. } => { a.warn("Can't save $to"); a.closing.clear(); return }
+        std.os.Errno { .. } => { a.warn("Can't save $to"); a.closing.clear(); return }
+    }
+    if to != from {
+        // Another tab may show the file just replaced: this one takes its place.
+        for p in 0..a.panes.len() { while a.panes[p].tabs.view_of().find_index({ t => a.files[t.file].path == to }) is .Some(i) { a.discard(p, i) } }
+        a.retarget(from, to)
+    }
+    let i = a.files.view_of().find_index({ t => t.path == to }) ?? return
+    a.files[i].real = ""
+    a.guide(i)
+    let disk = try std.sys.Fs.stat(std.path.resolve(to) ?? to)
+    if disk is .Ok(d) { a.files[i].on_disk(d) }
+    if a.tab_of(i) is .Some((p, k)) { a.show_in(p, k) }
+    a.want_sides([i])
+    a.resume(next)
+}
+
+/// Where its date and length are: `stat` doesn't follow links.
+pub fn File.place(t: File) -> str { if t.real.is_empty() { t.path.clone() } else { t.real.clone() } }
+
+/// The file changed on disk since it was read: its date is newer, and the content is not what is about to be written. VS Code wants
+/// another length too, and so loses a change that keeps it; Bolt doesn't.
+fn File.is_stale(t: File) -> bool needs { std.sys.Fs } {
+    let disk = std.sys.Fs.stat(t.place()) catch { std.sys.IoError { .. } => return false }
+    if disk.modified.ns.to_u64() <= t.disk_ns { return false }
+    let ours = t.doc.raw()
+    if disk.len != ours.len() { return true }
+    let bytes = std.sys.Fs.read(t.path) catch { std.sys.IoError { .. } => return true }
+    bytes.view_of() != ours.view_of()
+}
+
+/// Replaces the file in one step, keeping its permissions. A link stays a link: its target is replaced.
+fn App.write(mut a: App, t: u64) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if a.files[t].picture.is_some() || a.files[t].is_ghost() || a.files[t].is_new() { return true }
+    let path = a.files[t].path.clone()
+    try {
+        if std.sys.Fs.exists(path)? { std.os.save_atomic(std.path.resolve(path)?, a.files[t].doc.raw())? } else { std.sys.Fs.write(path, a.files[t].doc.raw())? }
+        a.files[t].on_disk(std.sys.Fs.stat(a.files[t].place())?)
+    } catch {
+        std.sys.IoError { .. } => { a.warn("Can't save ${a.files[t].name}"); a.closing.clear(); return false }
+        std.os.Errno { .. } => { a.warn("Can't save ${a.files[t].name}"); a.closing.clear(); return false }
+    }
+    a.note = ""
+    for s in mut a.servers { if s.open.contains(path) { s.did_save(path) } }
+    a.files[t].pull_at = std.perf.now_ns()
+    if !a.config.is_empty() && under(path, a.config) { a.effects.push(.Configure) }
+    true
+}
+
+fn File.on_disk(mut t: File, disk: std.sys.Stat) {
+    t.disk_ns = disk.modified.ns.to_u64()
+    t.disk_len = disk.len
+    t.stale = false
+    t.gone = false
+    t.doc.saved = t.doc.stamp()
+}
+
+/// Saves over a file that changed on disk, then goes on with `next`.
+pub fn App.overwrite(mut a: App, next: Next) needs { std.sys.Fs, std.os.Libc, bolt.syntax.Sitter } {
+    if a.write(a.here()) { a.resume(next) }
+}
+
+/// Takes the text on disk in place of the active tab's, as an edit that can be undone, then goes on with `next`.
+pub fn App.revert(mut a: App, next: Next) needs { std.sys.Fs, std.os.Libc, bolt.syntax.Sitter } {
+    let t = a.here()
+    let path = a.files[t].path.clone()
+    try {
+        let disk = std.sys.Fs.stat(a.files[t].place())?
+        let text = std.sys.Fs.read_text(path)?
+        a.files[t].doc.become(text)
+        a.files[t].doc.crlf = bolt.doc.ends_crlf(std.bytes.of_str(text))
+        a.files[t].on_disk(disk)
+    } catch {
+        std.sys.IoError { .. } => { a.warn("Can't read ${a.files[t].name}"); return }
+        Malformed { .. } => { a.warn("Can't read ${a.files[t].name}"); return }
+    }
+    a.after()
+    a.resume(next)
+}
+
+/// Starts on the project in `root`.
+pub fn App.start(mut a: App, root: str) {
+    a.root = root.clone()
+    a.tree = bolt.tree.Tree.new(root)
+    if !root.is_empty() { a.want_git(); a.want_source() }
+}
+
+/// One reading of git at a time; what changes meanwhile asks for one more.
+fn App.want_git(mut a: App) {
+    if a.root.is_empty() { return }
+    if a.git_busy { a.git_again = true; return }
+    a.git_busy = true
+    a.asks.push(.Git(a.root.clone()))
+}
+
+pub fn App.take_git(mut a: App, marks: Vec<bolt.scout.Mark>) {
+    a.tree.set_states(marks)
+    a.git_busy = false
+    if std.mem.replace(mut a.unrevealed, false) && !a.files.is_empty() { a.find_in_tree() }
+    if std.mem.replace(mut a.git_again, false) { a.want_git() }
+}
+
+pub fn App.take_channels(mut a: App, path: str, said: str) { for t in mut a.files { if t.path == path { if t.picture is .Some(p) { t.picture = .Some(Picture { colors: said.clone(), ..p.clone() }) } } } }
+
+/// `48x48 • 1.2KiB • 4 channels, 32 bits per pixel • PNG`
+pub fn File.portrait(t: File, p: Picture) -> str {
+    let kind = (std.path.extension(t.path) ?? "").upper()
+    let n = t.disk_len
+    let size = if n < 1024 { "${n}B" } else if n < 1024 * 1024 { "${tenths(n, 1024)}KiB" } else { "${tenths(n, 1024 * 1024)}MiB" }
+    let out: Vec<str> = ["${p.w}x${p.h}", size]
+    if !p.colors.is_empty() { out.push(p.colors.clone()) }
+    out.push(match kind { "JPG" => "JPEG", "WEBP" => "WebP", _ => kind })
+    std.text.join(out, " • ")
+}
+
+fn tenths(n: u64, unit: u64) -> str { let k = (n * 10 + unit / 2) / unit; "${k / 10}.${k % 10}" }
+
+pub fn App.take_picture(mut a: App, path: str, w: u64, h: u64, move pixels: Vec<u8>, rest_ms: u64 = 0, scale: u64 = 1) {
+    let next_at = if rest_ms == 0 { 0 } else { std.perf.now_ns() + rest_ms * 1_000_000 }
+    a.take_shot(path, Picture { w, h, broken: pixels.is_empty(), pixels: pixels.clone(), next_at, scale })
+    // An SVG can be open as a text while a page shows it as an image.
+    let i = a.files.view_of().find_index({ t => t.path == path && t.picture.is_some() }) ?? return
+    let (old, colors): (Option<ui.ImageId>, str) = if a.files[i].picture is .Some(p) { (p.image, p.colors.clone()) } else { (.None, "") }
+    a.files[i].picture = .Some(Picture { w, h, broken: pixels.is_empty(), pixels: move pixels, image: old, next_at, colors })
+}
+
+/// The moving images on screen, and when each changes. They rest while the window is behind, and when nobody shows them.
+fn App.moving(a: App) -> Vec<(str, u64)> {
+    let out: Vec<(str, u64)> = []
+    if !a.focused || a.files.is_empty() { return out }
+    for p in 0..a.panes.len() {
+        let t = a.panes[p].tabs[a.panes[p].active]
+        if t.page is .Some(g) { a.moving_in(p, g, mut out) } else if a.files[t.file].picture is .Some(x) { if x.next_at > 0 { out.push((a.files[t.file].path.clone(), x.next_at)) } }
+    }
+    out
+}
+
+/// When the next frame is due.
+pub fn App.next_frame(a: App) -> Option<u64> {
+    let least: Option<u64> = .None
+    for x in a.moving() { least = .Some(std.num.min(least ?? x.1, x.1)) }
+    least
+}
+
+/// Asks for the frames that are due, once for each image: a tab and a page can show the same.
+pub fn App.play(mut a: App) {
+    for (path, at) in a.moving() {
+        if at > a.now || a.asks.view_of().any({ k => if k is .Frame(old) { old == path } else { false } }) { continue }
+        a.asks.push(.Frame(path.clone()))
+        for i in 0..a.files.len() { if a.files[i].path == path { if a.files[i].picture is .Some(x) { a.files[i].picture = .Some(Picture { next_at: 0, ..x.clone() }) } } }
+        for s in mut a.pages.shots { if s.0 == path { s.1.next_at = 0 } }
+    }
+}
+
+pub fn App.take_files(mut a: App, move list: Vec<bolt.scout.File>) {
+    if a.finder.open && a.finder.every { a.files_old = true; return }
+    a.finder.set_files(move list)
+    if a.finder.open && a.finder.kind() is .Files { a.renew_finder() }
+}
+
+/// Files changed outside. The tabs are looked at later, as an effect.
+pub fn App.changed(mut a: App, changes: Vec<bolt.mail.Change>, lost: bool) {
+    a.want_git()
+    a.want_source()
+    if lost { a.tree.refresh(); a.files_old = true }
+    let changes: Vec<bolt.mail.Change> = [bolt.mail.Change { path: c.path.clone(), kind: c.kind } for c in changes if !c.path.contains("/.git/") && !c.path.ends_with("/.git")]
+    for c in changes {
+        if c.path.ends_with("/.editorconfig") || c.path == "${a.root}/.zed/settings.json" { a.guided = false; a.effects.push(.Recheck) }
+        a.note_tasks(c.path)
+        a.tree.touch(c.path)
+        a.tree.touch_links(c.path)
+        if c.kind != 2 { a.files_old = true }
+    }
+    a.hunt_changed(changes, lost)
+    for s in mut a.servers { s.did_change_files(changes) }
+    if lost || a.files.view_of().any({ t => changes.view_of().any({ c => c.path == t.path || c.path == t.real || t.path.starts_with("${c.path}/") }) }) { a.effects.push(.Recheck) }
+}
+
+/// Folders inside `node_modules`, or outside of the project through a link, whose changes matter: the open ones, and those of the open files.
+pub fn App.near(a: App) -> Vec<str> {
+    let out: Vec<str> = a.tree.far()
+    for t in a.files {
+        let real = t.place()
+        if real.contains("/node_modules/") && under(real, a.root) { let dir = std.path.parent(real) ?? continue; if !out.contains(dir) { out.push(dir) } }
+    }
+    out
+}
+
+/// What the watcher has to follow besides the project: also the open files that are out of it.
+pub fn App.followed(a: App) -> bolt.watcher.More {
+    bolt.watcher.More { near: a.near(), files: [t.place() for t in a.files if !t.is_ghost() && !t.is_new() && (a.root.is_empty() || !under(t.place(), a.root))] }
+}
+
+/// Brings the tabs up to date with the disk, as VS Code does: one without changes takes the new text, one with changes is left
+/// alone, and a file that is gone stays open.
+pub fn App.recheck(mut a: App) needs { std.sys.Fs } {
+    if !a.guided { a.guided = true; a.heed_project(); for i in 0..a.files.len() { a.guide(i) } }
+    for i in 0..a.files.len() {
+        let path = a.files[i].path.clone()
+        if a.files[i].is_ghost() || a.files[i].is_new() { continue }
+        let disk = std.sys.Fs.stat(a.files[i].place()) catch { std.sys.IoError { .. } => { a.files[i].gone = true; continue } }
+        a.files[i].gone = false
+        if disk.modified.ns.to_u64() == a.files[i].disk_ns && disk.len == a.files[i].disk_len { continue }
+        if a.files[i].picture.is_some() { a.files[i].on_disk(disk); a.asks.push(.Picture(path)); continue }
+        if a.files[i].doc.is_dirty() { a.files[i].stale = a.files[i].is_stale(); continue }
+        let text = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } => continue, Malformed { .. } => continue }
+        a.files[i].doc.become(text)
+        a.files[i].doc.crlf = bolt.doc.ends_crlf(std.bytes.of_str(text))
+        a.files[i].on_disk(disk)
+        a.flush(i)
+        if i == a.here() { a.menu.open = false; let (top, left) = a.scrolled(a.pane); a.scroll_to(a.pane, top, left) }
+    }
+}
+
+/// The active tab is dealt with; quitting may have more to save.
+fn App.resume(mut a: App, next: Next) needs { std.sys.Fs, std.os.Libc, bolt.syntax.Sitter } {
+    if next is .Quit | .All { a.save(next) } else { a.proceed(next) }
+}
+
+fn App.proceed(mut a: App, next: Next) needs { bolt.syntax.Sitter } {
+    match next {
+        .Stay | .All => ()
+        .Close => { a.drop_tab(a.pane, a.panes[a.pane].active); a.close_next() }
+        .Quit => a.effects.push(.Quit)
+    }
+}
+
+pub fn App.quit(mut a: App) needs { bolt.syntax.Sitter } { a.leave(.Quit) }
+
+/// Closes the active tab or the window, asking first when changes would be lost.
+fn App.leave(mut a: App, next: Next) needs { bolt.syntax.Sitter } {
+    a.menu.open = false
+    a.drag = .Idle
+    // It comes back as it is: nothing to ask. A window without a project would not be found again, unless they are all closing.
+    if next is .Quit && a.keeps && a.unsaved() > 0 && (!a.root.is_empty() || a.leaving is .Asked) { a.effects.push(.Away); return }
+    let losing: Vec<bool> = if next is .Quit { [t.gone || t.is_new() for t in a.files if t.doc.is_dirty()] } else { let t = a.files[a.here()]; if t.doc.is_dirty() { [t.gone || t.is_new()] } else { [] } }
+    // Like VS Code, what is saved when the keyboard leaves it is not asked about.
+    if !losing.is_empty() && a.saves_itself() && !losing.contains(true) { a.effects.push(.Save(next)); return }
+    if !losing.is_empty() { a.ask = .Some(.Unsaved(next)) } else { a.proceed(next) }
+}
+
+/// Enter never picks an answer that destroys what is on disk.
+pub fn Ask.by_enter(k: Ask) -> bool { !(k is .Stale(_)) && !(k is .Replace) && !(k is .Git) }
+
+fn App.answer(mut a: App, by: Answer) needs { bolt.syntax.Sitter } {
+    let .Some(ask) = std.mem.take(mut a.ask) else { return }
+    let pending = std.mem.take(mut a.pending)
+    a.lit_at = a.now
+    if by is .Cancel { a.closing.clear() }
+    match ask {
+        .Unsaved(next) => match by {
+            .Yes => a.effects.push(.Save(next))
+            .No => a.proceed(next)
+            .Cancel => ()
+        }
+        .Stale(next) => match by {
+            .Yes => a.effects.push(.Overwrite(next))
+            .No => a.effects.push(.Revert(next))
+            .Cancel => ()
+        }
+        .Everywhere => match by { .Yes => a.undo_all(true), .No => a.undo_here(), .Cancel => () }
+        .Trash | .Move | .Replace => a.answer_ops(ask, move pending, by)
+        .Git => a.answer_git(by)
+        .ReplaceAll => if by is .Yes { a.hunt_replace(.None) }
+    }
+}
+
+/// Brings the trees, the servers and the colors on screen up to date. Runs once per turn, before drawing.
+pub fn App.settle(mut a: App) needs { bolt.syntax.Sitter, std.sys.Fs } {
+    a.follow_hint()
+    a.follow_active()
+    a.fit_side()
+    a.greet_copy()
+    a.paint_glimpse()
+    if a.files.is_empty() { return }
+    let t = a.here()
+    if a.files[t].doc.is_dirty() { for p in mut a.panes { for i in mut p.tabs { if i.file == t { i.preview = false } } } }
+    a.watch_runs()
+    // It can scroll a text, which is then colored.
+    a.follow_pages()
+    for p in 0..a.panes.len() {
+        a.refresh(p)
+        a.search(p, false)
+    }
+    a.follow_bars()
+    a.files[t].doc.forget_pairs()
+    a.pair_up()
+    a.leave_holes()
+    a.want_labels()
+    a.watch_caret()
+    a.want_tips()
+}
+
+/// The part of `settle` for what pane `p` shows.
+fn App.refresh(mut a: App, p: u64) needs { bolt.syntax.Sitter, std.sys.Fs } {
+    let i = a.panes[p].active
+    let t = a.panes[p].tabs[i].file
+    a.flush(t)
+    a.heed_tokens(t)
+    for e in std.mem.take(mut a.files[t].unparsed) { a.files[t].tree.edit(e) }
+    let version = a.files[t].doc.version
+    if a.files[t].guess && a.files[t].guessed != version { a.files[t].guessed = version; a.files[t].guess_at = std.perf.now_ns() + GUESS_NS }
+    if a.files[t].parsed != version && !a.files[t].lang.is_empty() {
+        let tree = std.mem.replace(mut a.files[t].tree, bolt.syntax.Tree {})
+        a.engine.parse(mut tree, a.files[t].lang, a.files[t].doc.text.bytes)
+        a.files[t].tree = move tree
+    }
+    let old = a.panes[p].tabs[i].painted != version
+    if a.files[t].parsed != version { a.files[t].regions = bolt.fold.regions(a.files[t].doc.text, a.files[t].doc.tab) }
+    if old { a.panes[p].tabs[i].folds.lay(a.files[t].doc.text, a.files[t].regions) }
+    a.lay_wraps(p)
+    a.lay_match(p, old)
+    if p == a.pane { a.uncover() }
+    a.unpin(p)
+    a.files[t].parsed = version
+    for k in 0..a.servers.len() {
+        if !a.servers[k].speaks(a.files[t].lang) || a.files[t].is_ghost() || a.files[t].is_new() { continue }
+        if !a.servers[k].open.contains(a.files[t].path) && a.serves(k, t) {
+            a.servers[k].did_open(a.files[t].path, server_lang(a.files[t].path, a.files[t].lang), version, std.text.from_utf8_slice(a.files[t].doc.text.bytes.view_of()) ?? "")
+            a.files[t].tinted = .None
+            a.files[t].pull_at = std.perf.now_ns()
+        }
+    }
+    let (first, last) = a.visible(a.frame_of(p))
+    let from = a.files[t].doc.text.line_start(first)
+    let to = a.files[t].doc.text.line_end(last)
+    if old || a.panes[p].tabs[i].paint.from != from || a.panes[p].tabs[i].paint.styles.len() != to - from {
+        let paint = std.mem.replace(mut a.panes[p].tabs[i].paint, bolt.syntax.Paint {})
+        a.engine.paint(a.files[t].tree, a.files[t].doc.text.bytes, from, to, mut paint)
+        bolt.semantic.cover(a.files[t].tokens, mut paint)
+        a.fade(t, mut paint)
+        a.panes[p].tabs[i].paint = move paint
+        a.panes[p].tabs[i].painted = version
+        a.panes[p].tabs[i].runs = a.find_spots(p, from, to)
+    }
+}
+
+/// Servers tell JavaScript from TypeScript; the grammar does not.
+fn server_lang(path: str, lang: str) -> str {
+    let name = std.path.file_name(path) ?? ""
+    // The JSON files that may have comments, as VS Code knows them.
+    if lang == "json" && (name.ends_with(".jsonc") || name.starts_with("tsconfig") || name.starts_with("jsconfig") || name.starts_with(".") || name == "settings.json" || name == "keybindings.json" || path.contains("/.vscode/")) { return "jsonc" }
+    match std.path.extension(path) ?? "" {
+        "js" | "mjs" | "cjs" => "javascript"
+        "jsx" => "javascriptreact"
+        "tsx" => "typescriptreact"
+        _ => lang.clone()
+    }
+}
+
+/// The number of the last line of pane `p`, without counting the hidden ones.
+fn App.last_row(a: App, p: u64) -> u64 {
+    let t = a.panes[p].tabs[a.panes[p].active]
+    t.folds.rows(a.files[t.file].doc.text.lines()) - 1
+}
+
+/// How far from the top of its text a line of pane `p` is.
+pub fn App.line_y(a: App, p: u64, line: u64) -> f32 { a.panes[p].tabs[a.panes[p].active].folds.row(line).to_f32() * a.settings.line_height }
+
+/// The first and last line on screen.
+pub fn App.visible(a: App, f: Frame) -> (u64, u64) {
+    let t = a.panes[f.pane].tabs[a.panes[f.pane].active]
+    let last = a.last_row(f.pane)
+    let first = std.num.min((std.num.max(t.top, 0.0) / a.settings.line_height).to_u64(), last)
+    let end = std.num.min(first + (f.text.h / a.settings.line_height).to_u64() + 1, last)
+    let least = a.files[t.file].doc.text.lines() - 1
+    (std.num.min(t.folds.line(first), least), std.num.min(t.folds.line(end), least))
+}
+
+fn App.scrolled(a: App, p: u64) -> (f32, f32) { (a.panes[p].tabs[a.panes[p].active].top, a.panes[p].tabs[a.panes[p].active].left) }
+
+fn App.scroll_to(mut a: App, p: u64, top: f32, left: f32) {
+    let i = a.panes[p].active
+    let left = if a.panes[p].tabs[i].folds.wraps.cols > 0 { 0.0 } else { left }
+    let most = a.last_row(p).to_f32() * a.settings.line_height
+    // The first lines can come out from under the find box, as in VS Code.
+    a.panes[p].tabs[i].top = std.num.clamp(top, 0.0 - a.frame_of(p).find.h, most)
+    a.panes[p].tabs[i].left = std.num.max(left, 0.0)
+}
+
+pub fn App.reveal(mut a: App) {
+    // Which row it is on is known once the lines are broken again.
+    if a.wrap_cols(a.pane) > 0 { let i = a.panes[a.pane].active; a.panes[a.pane].tabs[i].folds.wraps.reveal = true } else { a.reveal_now() }
+}
+
+fn App.reveal_now(mut a: App) {
+    let f = a.frame()
+    let t = a.here()
+    let head = a.files[t].doc.main().head
+    let line = a.files[t].doc.text.line_of(head)
+    let y = a.line_y(a.pane, line) + a.offset(a.pane, line, a.col_of(a.pane, head)).1
+    let (top, left) = a.scrolled(a.pane)
+    let margin = std.num.min(a.settings.line_height * 3.0, f.text.h / 3.0)
+    if y < top - f.text.h || y > top + f.text.h * 2.0 { top = y - f.text.h / 2.0 } else if y < top + margin { top = y - margin } else if y + a.settings.line_height > top + f.text.h - margin { top = y + a.settings.line_height - f.text.h + margin }
+    let x = a.col_of(a.pane, head).to_f32() * a.cell
+    let wide = f.text.w - f.gutter - BAR_W
+    if x < left { left = x - a.cell * 4.0 } else if x > left + wide - a.cell * 4.0 { left = x - wide + a.cell * 4.0 }
+    a.scroll_to(a.pane, top, left)
+}
+
+pub fn App.point(a: App, f: Frame, at: u64) -> (f32, f32) {
+    let t = a.panes[f.pane].tabs[a.panes[f.pane].active]
+    let line = a.files[t.file].doc.text.line_of(at)
+    let (x, y) = a.offset(f.pane, line, a.col_of(f.pane, at))
+    (f.text.x + f.gutter + x - t.left, f.text.y + a.line_y(f.pane, line) + y - t.top)
+}
+
+fn App.at(a: App, x: f32, y: f32) -> u64 {
+    let f = a.frame()
+    let t = a.panes[a.pane].tabs[a.panes[a.pane].active]
+    let (line, row) = a.row_at(a.pane, y)
+    a.at_row(a.pane, line, row, std.f32.round(std.num.max(x - f.text.x - f.gutter + t.left, 0.0) / a.cell).to_u64())
+}
+
+pub fn update(mut a: App, move m: Msg) needs { bolt.syntax.Sitter, std.sys.Fs } {
+    a.now = std.perf.now_ns()
+    a.age_toasts()
+    a.spring_open()
+    a.tick_hunt()
+    a.rest_git()
+    a.play()
+    a.go_on_pulling()
+    a.guess_languages()
+    let was = a.typing_in()
+    let stood = a.stands()
+    if m is .Input(ev) { if ev.kind is .Key { .. } | .Text { .. } | .Composing { .. } { a.typing = true } } else if m is .Typed(_) | .Sought(_, _, _) | .Searched(_, _) | .Preferred(_) | .Pressed(_) { a.typing = true }
+    if m is .Typed(_) || m is .Sought(_, _, _) || m is .Searched(_, _) || m is .Preferred(_) || m is .Pressed(_) { a.lit_at = a.now }
+    match move m {
+        .Info(i) => {
+            if i.focused && !a.focused { a.effects.push(.Configure); a.effects.push(.Recheck) }
+            if !i.focused && a.focused && a.saves_itself() { for t in a.files { if t.doc.is_dirty() { a.effects.push(.Keep(t.path.clone())) } } }
+            if !i.focused && a.focused { a.effects.push(.Remember) }
+            a.focused = i.focused
+            if i.w > 0.0 { a.w = i.w; a.h = i.h }
+            a.look_at_window = true
+            a.lit_at = a.now
+        }
+        .Close => a.leave(.Quit)
+        .Answer(by) => a.answer(by)
+        .Typed(change) => if a.renaming is .Some(r) {
+            let r = r.clone()
+            let _ = r.field.apply_change(change)
+            a.renaming = .Some(move r)
+        } else if a.finder.open {
+            if a.ask.is_some() || a.finder.bare { return }
+            // The caret moving in the field is a change too, and the pick stays.
+            let was = a.finder.field.value.clone()
+            let _ = a.finder.field.apply_change(change)
+            if a.finder.field.value != was { a.refresh_finder(); a.peek() }
+        } else if a.tree.edit.is_some() { a.tree.typed(change) } else if a.term_name_box().is_some() { if std.mem.take(mut a.terms.naming) is .Some((id, field)) { let field = field.clone(); let _ = field.apply_change(change); a.terms.naming = .Some((id, move field)) } } else if a.panel.open {
+            // The field keeps the click that enters it, and tells it this way.
+            a.panel.typing = true
+            a.seat = .Panel
+            let was = a.panel.filter.value.clone()
+            let _ = a.panel.filter.apply_change(change)
+            if a.panel.filter.value != was { a.panel.top = 0.0 }
+        }
+        .Sought(p, b, change) => {
+            a.enter(p)
+            a.panes[p].find.focus = .Some(b)
+            if b is .With { let _ = a.panes[p].find.with.apply_change(change) } else {
+                let was = a.panes[p].find.what.value.clone()
+                let _ = a.panes[p].find.what.apply_change(change)
+                if a.panes[p].find.what.value != was { a.sought.note(a.panes[p].find.what.value); a.look() }
+            }
+        }
+        .Searched(s, change) => a.hunt_typed(s, change)
+        .Pressed(key) => a.pressed(key)
+        .Preferred(change) => a.pref_typed(change)
+        .Stroll(ahead) => a.stroll_prefs(ahead)
+        .Dismiss(id) => { let _ = a.toasts.dismiss(id) }
+        .Take(id) => a.take_toast(id)
+        .Chosen(i) => a.choose(i)
+        .Press(d) => a.do_deed(d)
+        .Run(c) => a.run(c)
+        .RunIn(p, c) => { a.enter(p); a.run(c) }
+        .In(_, _) | .QuitAll | .Blink | .Read => ()
+        .Input(ev) => {
+            if ev.rect.w > 0.0 { a.w = ev.rect.w; a.h = ev.rect.h }
+            if ev.kind is .Move | .Down { .. } | .Up { .. } | .Wheel { .. } { a.px = ev.x; a.py = ev.y } else if ev.kind is .Leave { a.px = -1.0; a.py = -1.0 }
+            a.take(ev)
+        }
+    }
+    a.leave_trail()
+    a.note_stroll(stood)
+    if a.saves_itself() && was.is_some() && a.typing_in() != was { a.effects.push(.Keep(was ?? "")) }
+    a.settle()
+}
+
+/// How long a message stays.
+const TOAST_MS: u32 = 8000
+
+pub fn App.warn(mut a: App, text: str) {
+    a.age_toasts()
+    // Said again, it stays longer instead of showing twice.
+    for t in a.toasts.items().to_vec() { if t.title == text { let _ = a.toasts.dismiss(t.id) } }
+    let _ = a.toasts.push(.Error, text.clone(), "", TOAST_MS, true)
+}
+
+/// A page of the web, or all that a program said.
+pub enum Deal { Browse(str), Output(str) }
+
+/// Does what a message offers.
+fn App.take_toast(mut a: App, id: u64) {
+    let _ = a.toasts.dismiss(id)
+    if a.deals.view_of().find_index({ d => d.0 == id }) is .Some(i) { if a.deals.try_remove(i) is .Some((_, deal)) { a.effects.push(match deal { .Browse(url) => .Browse(url), .Output(text) => .Output(text) }) } }
+}
+
+/// Says that something went well, maybe with something to do about it.
+pub fn App.tell(mut a: App, text: str, deal: Option<Deal> = .None) {
+    a.age_toasts()
+    let id = a.toasts.push(.Info, text.clone(), "", TOAST_MS, true)
+    if deal is .Some(d) { a.deals.push((id, d.clone())) }
+}
+
+/// Shows why a program failed: the first line that says it, and all of it on request.
+pub fn App.complain(mut a: App, said: str) {
+    let lines: Vec<str> = [l.trim() for l in said.lines() if !l.trim().is_empty() && !l.trim().starts_with("hint:")]
+    let first = if lines.is_empty() { "Git failed without a word" } else { lines[lines.view_of().find_index({ l => l.starts_with("error:") || l.starts_with("fatal:") || l.contains("[rejected]") }) ?? 0].clone() }
+    a.warn("Git: $first")
+    let shown = a.toasts.items()
+    if lines.len() > 1 && shown.len > 0 { a.deals.push((shown[shown.len - 1].id, .Output(said.clone()))) }
+}
+
+fn App.age_toasts(mut a: App) {
+    let now = std.perf.now_ns()
+    if !a.toasts.is_empty() { let _ = a.toasts.tick(((now - a.ticked) / 1_000_000).to_u32()) }
+    a.ticked = now
+    let items = a.toasts.items()
+    let ids: Vec<u64> = [t.id for t in items]
+    a.deals.retain { d => ids.contains(d.0) }
+}
+
+/// When the next message goes away.
+pub fn App.next_toast(a: App) -> Option<u64> {
+    let least: Option<u64> = .None
+    for t in a.toasts.items() {
+        let left = (t.ttl_ms - std.num.min(t.elapsed_ms, t.ttl_ms)).to_u64() + 1
+        least = .Some(std.num.min(least ?? left, left))
+    }
+    let left = least?
+    .Some(a.ticked + left * 1_000_000)
+}
+
+/// The file whose text has the keyboard. The find bar is part of it.
+fn App.typing_in(a: App) -> Option<str> {
+    if a.files.is_empty() || !(a.seat is .Text) || a.panel.typing || a.finder.open || a.tree.edit.is_some() { .None } else { .Some(a.files[a.here()].path.clone()) }
+}
+
+/// Saves a file without asking anything: not over what changed on disk, and not one that was deleted. `plain`: without its fixes.
+pub fn App.keep(mut a: App, path: str, plain: bool = false) needs { std.sys.Fs, std.os.Libc } {
+    let i = a.files.view_of().find_index({ t => t.path == path }) ?? return
+    if a.files[i].doc.is_dirty() && !a.files[i].is_new() && !a.files[i].gone && !a.files[i].is_stale() { if plain || !a.fix_on_save(i, .Stay, true) { let _ = a.write(i) } }
+}
+
+/// Before the unsaved texts are put away: what is saved by itself, or was about to be, is written, unless that would ask something.
+pub fn App.save_quietly(mut a: App) needs { std.sys.Fs, std.os.Libc } {
+    for path in [t.path.clone() for t in a.files if t.doc.is_dirty()] {
+        if !a.settings.autosave && !a.saves.view_of().any({ s => s.write && s.path == path }) { continue }
+        let i = a.files.view_of().find_index({ t => t.path == path }) ?? continue
+        if a.files[i].is_new() || a.files[i].gone || a.files[i].is_stale() { continue }
+        a.tidy(i, path)
+        let _ = a.write(i)
+    }
+}
+
+/// What is on top takes the event: a question, a menu, the finder, a name being typed, then the keys that work everywhere.
+fn App.take(mut a: App, ev: ui.InputEvent) needs { bolt.syntax.Sitter } {
+    // The question has its own keys and buttons, see `view.question`.
+    if a.ask.is_some() { return }
+    if a.context.is_some() { a.context_input(ev); return }
+    if a.finder.open { a.finder_input(ev); return }
+    if a.tree.edit.is_some() && ev.kind is .Down { .. } {
+        let side = a.frame().side
+        let on = inside(side, ev.x, ev.y) && a.tree.at(ev.y - side.y) == a.tree.input_row()
+        if on { return }
+        a.end_naming(true)
+    }
+    if a.renaming.is_some() && ev.kind is .Down { .. } { a.end_rename(false) }
+    if a.prefs.typing && ev.kind is .Down { .. } && !inside(a.frame().text, ev.x, ev.y) { a.end_pref(true) }
+    if a.terms.naming.is_some() && ev.kind is .Down { .. } {
+        if a.term_name_box() is .Some(r) { if inside(r, ev.x, ev.y) { return } }
+        a.end_term_name(false)
+    }
+    if a.menu.open && a.on_menu(ev) { return }
+    if a.on_byline(ev) { return }
+    if a.on_hint(ev) || a.hover_select(ev) || a.hover_input(ev) { return }
+    if ev.kind is .Move { if a.drag is .Idle && !a.menu.open && a.renaming.is_none() { a.hover_move(ev) } else { a.link = .None; a.hover.due = 0 } }
+    if a.on_panel_edge(ev) || a.on_edges(ev) { return }
+    if ev.kind is .Down { .. } { if a.pane_at(ev.x, ev.y) is .Some(p) { a.enter(p) } }
+    if a.on_knob(ev) || a.find_click(ev) { return }
+    let ev = ev.clone()
+    if ev.kind is .Text { text } { if a.seat is .Text && !text.is_empty() && text == a.format_sign && a.focus() is .Main { a.run(.Format); return }; if a.seat is .Text && a.focus() is .Main { if a.signed.view_of().find_index({ s => s.0 == text }) is .Some(i) { a.run(a.signed[i].1); return } } }
+    match a.stroke(ev) {
+        .Nothing => return
+        .Do(c) => if a.seat is .Terminal { if c.past_shell(ev.mods) is .Some(x) { a.run(x); if x is .LastTab | .FirstTab { a.finder.held = ev.mods.ctrl }; return } } else if a.seat is .Text || !c.on_text() || a.seat is .Panel && c is .QuickFix { a.run(c); if c is .LastTab | .FirstTab { a.finder.held = ev.mods.ctrl }; return }
+        .As(key, mods) => { ev.kind = .Key { key, repeat: false }; ev.mods = mods }
+        .Free => ()
+    }
+    if a.on_foot(ev) || a.on_panel(ev) || a.on_tabs(ev) || a.beside(ev) || a.on_crumbs(ev) { return }
+    if a.files.is_empty() { a.on_welcome(ev); return }
+    a.input(ev)
+}
+
+fn App.input(mut a: App, ev: ui.InputEvent) needs { bolt.syntax.Sitter } {
+    if a.page_input(ev) || a.prefs_input(ev) { return }
+    let t = a.here()
+    if a.files[t].picture.is_some() && !(ev.kind is .Wheel { .. }) { return }
+    match ev.kind {
+        .Text { text } => {
+            a.composing = ""
+            a.typed(text)
+        }
+        .Composing { text, .. } => { a.composing = text.clone(); a.lit_at = a.now }
+        .Key { key, .. } => a.key(key, ev.mods)
+        .Down { button, clicks } => if button is .Left { a.press(ev.x, ev.y, clicks.to_u64(), ev.mods) } else if button is .Right { a.text_menu(ev.x, ev.y) }
+        .Move => match a.drag {
+            .Idle => {
+                let f = a.frame_of(a.pane_at(ev.x, ev.y) ?? a.pane)
+                a.touch_bar(f.pane)
+                a.over_gutter = if inside(f.text, ev.x, ev.y) && ev.x < f.text.x + f.gutter { .Some(f.pane) } else { .None }
+            }
+            .Edge | .Panel | .Shell | .SideBar { .. } | .Note(_) | .Split(_) | .Hover | .Page(_) | .Tab { .. } | .Row { .. } | .Prefs(_) | .TermTab { .. } => ()
+            .Text(_) | .Lift { .. } | .Carry => a.pull(ev.x, ev.y)
+            .Bar(grab) => { a.touch_bar(a.pane); a.drag_bar(ev.y - grab) }
+            .Slide(grab) => { a.touch_bar(a.pane); a.slide(ev.x - grab) }
+        }
+        .Up { .. } => a.put_down(ev.mods.opt)
+        .Cancel => { a.drag = .Idle; a.drop = .None }
+        .Wheel { dx, dy, .. } => {
+            let p = a.pane_at(ev.x, ev.y) ?? a.pane
+            if a.picture_wheel(p, dx, dy, ev) { return }
+            let (top, left) = a.scrolled(p)
+            // One way at a time, the one that is more: a finger never goes quite straight.
+            if std.f32.abs(dy) >= std.f32.abs(dx) { a.scroll_to(p, top + dy, left) } else { a.scroll_to(p, top, std.num.min(left + dx, std.num.max(a.overflow(p), std.num.min(left, left + dx)))) }
+        }
+        _ => ()
+    }
+}
+
+/// How far the longest line on screen goes past the edge of pane `p`.
+fn App.overflow(a: App, p: u64) -> f32 {
+    if a.wrap_cols(p) > 0 { return 0.0 }
+    let f = a.frame_of(p)
+    let t = a.panes[p].tabs[a.panes[p].active]
+    let d = a.files[t.file].doc
+    let (first, last) = a.visible(f)
+    let most: u64 = 0
+    for line in first..last + 1 { if !bolt.fold.covers(t.folds.hidden, line) { most = std.num.max(most, a.col_of(p, d.text.line_end(line))) } }
+    std.num.max((most + 4).to_f32() * a.cell - (f.text.w - f.gutter - BAR_W), 0.0)
+}
+
+/// The scrollbar's thumb: its top and height.
+pub fn App.thumb(a: App, f: Frame) -> (f32, f32) {
+    let t = a.panes[f.pane].tabs[a.panes[f.pane].active]
+    let whole = a.last_row(f.pane).to_f32() * a.settings.line_height + f.text.h
+    let h = std.num.max(f.text.h * f.text.h / whole, 25.0)
+    (f.text.y + std.num.max(t.top, 0.0) / std.num.max(whole - f.text.h, 1.0) * (f.text.h - h), h)
+}
+
+fn App.drag_bar(mut a: App, y: f32) {
+    let f = a.frame()
+    let (_, h) = a.thumb(f)
+    let most = a.last_row(a.pane).to_f32() * a.settings.line_height
+    let (_, left) = a.scrolled(a.pane)
+    a.scroll_to(a.pane, (y - f.text.y) / std.num.max(f.text.h - h, 1.0) * most, left)
+}
+
+fn App.press(mut a: App, x: f32, y: f32, clicks: u64, mods: ui.Mods) {
+    let f = a.frame()
+    let t = a.here()
+    a.menu.open = false
+    if !inside(f.text, x, y) { return }
+    if x > f.text.x + f.text.w - BAR_W {
+        let (top, h) = a.thumb(f)
+        let grab = if y >= top && y < top + h { y - top } else { h / 2.0 }
+        a.drag = .Bar(grab)
+        a.drag_bar(y - grab)
+        return
+    }
+    if a.slider(f) is .Some((r, left, w)) { if inside(r, x, y) {
+        let grab = if x >= left && x < left + w { x - left } else { w / 2.0 }
+        a.drag = .Slide(grab)
+        a.slide(x - grab)
+        return
+    } }
+    let at = a.at(x, y)
+    a.labels.held = a.files[t].doc.carets.clone()
+    a.hint = Hint {}
+    a.lit_at = a.now
+    let (row, nth) = a.row_at(a.pane, y)
+    if a.press_match(f, x, y) { return }
+    // The arrow beside the number, or the dots after a folded line.
+    if nth == 0 && x > f.text.x + f.gutter - FOLD_W && x < f.text.x + f.gutter - 4.0 && bolt.fold.starting(a.files[t].regions, row).is_some() { a.toggle_fold(row); return }
+    if a.folded(a.pane, row) {
+        let (dots, top) = a.point(f, a.files[t].doc.text.line_end(row))
+        if y >= top && x > dots + a.cell * 0.5 && x < dots + a.cell * 3.5 { a.toggle_fold(row); return }
+    }
+    if mods.cmd && clicks == 1 && a.text_at(f, x, y).is_some() {
+        a.files[t].doc.carets = [bolt.doc.Caret.at(at)]
+        a.link = .None
+        a.follow_at(at, if mods.shift { .Type } else { .Definition }, mods.opt)
+        return
+    }
+    // The numbers of the lines select them.
+    let lined = x < f.text.x + f.gutter - 4.0
+    if clicks == 1 && !lined && !mods.shift && !mods.cmd && a.on_picked(x, y) { a.drag = .Lift { x, y }; a.lifted_at = a.now; return }
+    a.begin(x, y, if lined { 3 } else { clicks }, mods)
+}
+
+/// The menu of the text. A click outside what is selected moves the caret there first.
+fn App.text_menu(mut a: App, x: f32, y: f32) {
+    let f = a.frame()
+    if !inside(f.text, x, y) { return }
+    let t = a.here()
+    let at = a.at(x, y)
+    if !a.files[t].doc.carets.view_of().any({ c => at >= c.lo() && at <= c.hi() }) { a.files[t].doc.carets = [bolt.doc.Caret.at(at)] }
+    a.menu.open = false
+    let items: Vec<Option<Cmd>> = [.Some(.Definition), .Some(.TypeDefinition), .Some(.Implementation), .Some(.References), .None, .Some(.RenameSymbol), .Some(.Format)]
+    if !a.files[t].doc.main().is_empty() { items.push(.Some(.FormatPart)) }
+    for c in [Option.Some(Cmd.QuickFix), .None, .Some(.CutText), .Some(.CopyText), .Some(.CopyTrim), .Some(.PasteText), .None, .Some(.Reveal)] { items.push(c) }
+    if a.has_page() { items.push(.Some(.Preview)) }
+    items.push(.Some(.OpenTerminal))
+    if !a.source.state.root.is_empty() { items.push(.Some(.GitHistory)); items.push(.Some(.CopyPermalink)) }
+    a.open_context(x, y, items, "")
+}
+
+/// After every change made with the keyboard.
+fn App.after(mut a: App) {
+    a.lit_at = a.now
+    a.note = ""
+    a.reveal()
+}
+
+fn App.typed(mut a: App, text: str) needs { bolt.syntax.Sitter } {
+    let t = a.here()
+    if a.files[t].doc.locked { return }
+    let here = a.place()
+    // The colors on screen are for the text before the edit.
+    let quoted = a.quiet(a.files[t].doc.main().head)
+    let twin = a.twin_here()
+    let from = a.files[t].doc.splices.len()
+    a.files[t].doc.type_text(text, a.now, here)
+    a.follow_twin(twin, from)
+    a.after()
+    let head = a.files[t].doc.main().head
+    let from = a.token_start(head, quoted)
+    let wordy = from < head
+    // One question for each word: what is typed meanwhile only picks among the answers.
+    let known = (a.menu.open || a.menu.left > 0) && a.menu.from == from && !a.menu.partial
+    if wordy && known { a.sift() } else if wordy || a.servers.view_of().any({ s => s.speaks(a.files[t].lang) && s.triggers.contains(text) }) { a.ask(text, .Some(from)) } else { a.menu.open = false }
+    a.hint_typed(text)
+}
+
+/// Where the word being completed starts. A dash is part of it, but for code outside of its strings: `bg-red-500`, `font-size`.
+fn App.token_start(a: App, head: u64, quoted: bool) -> u64 {
+    let d = a.files[a.here()].doc
+    let from = d.word_start(head)
+    let (lang, _, _) = a.engine.scope(a.files[a.here()].tree, head)
+    if (lang == "typescript" || lang == "tsx") && !quoted { return from }
+    while from > 0 && d.text.bytes[from - 1] == '-' { from = d.word_start(from - 1) }
+    from
+}
+
+/// Where it ends, past the caret.
+fn App.token_end(a: App, head: u64) -> u64 {
+    let d = a.files[a.here()].doc
+    let (lang, _, _) = a.engine.scope(a.files[a.here()].tree, head)
+    let dashes = !(lang == "typescript" || lang == "tsx") || a.quiet(head)
+    let to = head
+    while to < d.text.len() && (bolt.doc.class(d.text.bytes[to]) == 1 || dashes && d.text.bytes[to] == '-') { to += 1 }
+    to
+}
+
+/// Asks every server of the file for completions; the answers are merged as they come.
+pub fn App.ask(mut a: App, typed: str, start: Option<u64> = .None) {
+    let t = a.here()
+    let head = a.files[t].doc.main().head
+    let line = a.files[t].doc.text.line_of(head)
+    let col = a.files[t].doc.text.col16(head)
+    let from = start ?? a.token_start(head, a.quiet(head))
+    a.forget_details()
+    a.menu = Menu { open: a.menu.open && from == a.menu.from, from, col, items: if from == a.menu.from { std.mem.take(mut a.menu.items) } else { [] } }
+    a.flush(t)
+    for s in mut a.servers {
+        // A character that is not part of a word is a question only for who asked to be told of it.
+        if s.speaks(a.files[t].lang) && s.open.contains(a.files[t].path) && (typed.is_empty() || from < head || s.triggers.contains(typed)) { if s.complete(a.files[t].path, a.files[t].doc.version, line, col, typed) { a.menu.left += 1 } }
+    }
+    a.offer_words(typed, from)
+    a.sift()
+}
+
+/// Sends the pending edits, so that a request describes the text the server has.
+fn App.flush(mut a: App, t: u64) {
+    for s in mut a.servers {
+        if s.speaks(a.files[t].lang) && s.open.contains(a.files[t].path) && !a.files[t].doc.splices.is_empty() { s.did_change(a.files[t].path, a.files[t].doc.version, a.files[t].doc.splices, a.files[t].doc.text.bytes) }
+    }
+    if !a.files[t].doc.splices.is_empty() { a.files[t].pull_at = std.perf.now_ns() + PULL_NS }
+    for s in a.files[t].doc.splices { a.files[t].unparsed.push(s.edit) }
+    if !a.files[t].doc.splices.is_empty() { a.others_follow(t); a.scope_follows(t); a.follow_holes(t); a.follow_labels(t); a.note_changes(t); a.follow_tokens(t); a.follow_traces(t); a.files[t].hinted.due = 0; a.hunt_edited(a.files[t].path.clone()) }
+    a.files[t].doc.splices.clear()
+}
+
+/// The folds of every tab that shows file `t` follow its edits; the tabs without the keyboard keep their carets and their first line
+/// on the same text too.
+fn App.others_follow(mut a: App, t: u64) {
+    let most = (a.files[t].doc.text.lines() - 1).to_f32() * a.settings.line_height
+    for p in 0..a.panes.len() { for i in 0..a.panes[p].tabs.len() {
+        if a.panes[p].tabs[i].file != t { continue }
+        for s in a.files[t].doc.splices { a.panes[p].tabs[i].folds.follow(s.edit.start.to_u64(), s.edit.old_end.to_u64(), s.edit.new_end.to_u64()) }
+        let mine = p == a.pane && i == a.panes[p].active
+        let wrapped = a.panes[p].tabs[i].folds.wraps.cols > 0
+        if wrapped {
+            if !mine && a.panes[p].tabs[i].folds.wraps.pin.is_none() { a.hold_top(p, i) }
+            for s in a.files[t].doc.splices { a.panes[p].tabs[i].folds.wraps.follow(s.edit.start_at.row.to_u64(), s.edit.old_end_at.row.to_u64(), s.edit.new_end_at.row.to_u64()) }
+        }
+        if mine { continue }
+        for s in a.files[t].doc.splices {
+            let e = s.edit
+            let old = e.old_end_at.row.to_f32() * a.settings.line_height
+            if !wrapped && old < a.panes[p].tabs[i].top { a.panes[p].tabs[i].top += e.new_end_at.row.to_f32() * a.settings.line_height - old }
+            a.panes[p].tabs[i].carets = [c.moved(e.start.to_u64(), e.old_end.to_u64(), e.new_end.to_u64()) for c in a.panes[p].tabs[i].carets]
+        }
+        a.panes[p].tabs[i].carets = [a.files[t].doc.whole_caret(c) for c in a.panes[p].tabs[i].carets]
+        if !wrapped { a.panes[p].tabs[i].top = std.num.clamp(a.panes[p].tabs[i].top, 0.0, most) }
+    } }
+}
+
+/// Prefix matches first, then words that contain the typed letters in order.
+fn App.sift(mut a: App) {
+    let t = a.here()
+    let head = a.files[t].doc.main().head
+    let text = a.files[t].doc.text
+    // As in VS Code, a word is compared with the text it would replace.
+    let from = a.menu.from
+    let since: Option<bolt.lsp.Span> = .None
+    let typed = said(text, from, head)
+    let ranked: Vec<(u64, u64)> = []
+    for i in 0..a.menu.items.len() {
+        let at = a.menu.items[i].at
+        if at != since {
+            since = at
+            typed = said(text, if at is .Some(s) { text.at16(s.line, s.col) } else { from }, head)
+        }
+        if rank(a.menu.items[i].filter, typed) is .Some(r) { ranked.push((r, i)) }
+    }
+    // Each server's words come in its order, one server after the other.
+    let items = a.menu.items
+    ranked.sort_by { x, y => if x.0 != y.0 { x.0.cmp(y.0) } else if items[x.1].server != items[y.1].server { items[x.1].server.cmp(items[y.1].server) } else { x.1.cmp(y.1) } }
+    a.menu.shown = [r.1 for r in ranked]
+    a.menu.pick = 0
+    a.menu.top = 0
+    a.menu.open = !a.menu.shown.is_empty()
+    a.ask_details()
+}
+
+fn said(t: bolt.text.Text, from: u64, head: u64) -> str { (std.text.from_utf8_slice(t.bytes.view_of()[std.num.min(from, head)..head]) ?? "").lower() }
+
+pub fn rank(word: str, typed: str) -> Option<u64> {
+    if typed.is_empty() { return .Some(0) }
+    // After a dot the TypeScript server's words start with it, and JSON's names with their quote.
+    let bare = (word.starts_with(".") || word.starts_with("\"")) && word.byte(0) != typed.byte(0)
+    let low = (if bare { word[1..word.len()].clone() } else { word.clone() }).lower()
+    if low.starts_with(typed) { return .Some(0) }
+    let k: u64 = 0
+    let first: u64 = 0
+    for i in 0..low.len() {
+        if k < typed.len() && low.byte(i) == typed.byte(k) { if k == 0 { first = i }; k += 1 }
+    }
+    if k == typed.len() { .Some(1 + first) } else { .None }
+}
+
+fn App.key(mut a: App, key: ui.KeyIn, mods: ui.Mods) needs { bolt.syntax.Sitter } {
+    let t = a.here()
+    let (key, mods) = as_mac(key, mods)
+    if a.menu.open {
+        let n = a.menu.shown.len()
+        match key {
+            .Up => { a.menu.pick = (a.menu.pick + n - 1) % n; a.follow(); return }
+            .Down => { a.menu.pick = (a.menu.pick + 1) % n; a.follow(); return }
+            .Enter | .Tab => { a.accept(key is .Enter && mods == (ui.Mods { shift: true })); return }
+            .Escape => { a.forget_details(); a.menu = Menu {}; return }
+            _ => ()
+        }
+    }
+    if motion(key, mods) is .Some(m) {
+        let page = (a.frame().text.h / a.settings.line_height).to_u64()
+        a.menu.open = false
+        a.files[t].doc.hidden = a.panes[a.pane].tabs[a.panes[a.pane].active].folds.hidden.clone()
+        let m: bolt.doc.Motion = match m { .PageUp(_) => .PageUp(page), .PageDown(_) => .PageDown(page), _ => m }
+        if !a.move_rows(m, mods.shift) { a.files[t].doc.move_by(m, mods.shift) }
+        a.files[t].doc.leave_hidden(m is .Right || m is .WordRight)
+        a.after()
+        return
+    }
+    let twin: Option<Twin> = if key is .Backspace | .Delete { a.twin_here() } else { .None }
+    let edits = a.files[t].doc.splices.len()
+    match key {
+        .Enter => { a.menu.open = false; let here = a.place(); a.files[t].doc.enter(here) }
+        .Tab => if a.step_hole(!mods.shift) { return } else if mods.shift { a.files[t].doc.indent(false) } else if a.files[t].doc.many_lines() { a.files[t].doc.indent(true) } else { a.files[t].doc.tab_key() }
+        .Backspace => {
+            if mods.cmd { a.files[t].doc.delete(.LineStart, a.now) } else if mods.ctrl && mods.opt { a.files[t].doc.delete(.PartLeft, a.now) } else if mods.opt { a.files[t].doc.delete(.WordLeft, a.now) } else { a.files[t].doc.backspace(a.now) }
+            if a.menu.open { if a.files[t].doc.main().head <= a.menu.from { a.menu.open = false } else { a.sift() } }
+        }
+        .Delete => a.files[t].doc.delete(if mods.cmd { .LineEnd } else if mods.ctrl && mods.opt { .PartRight } else if mods.opt { .WordRight } else { .Right }, a.now)
+        .Escape => if !a.filling.holes.is_empty() { a.filling = Filling {} } else if a.panes[a.pane].find.open { a.close_find() } else { a.files[t].doc.carets = [a.files[t].doc.main()] }
+        .Space => {
+            // The bar comes as a key, not as a text.
+            if mods.ctrl { a.ask(""); a.show_hint() } else if !mods.cmd { a.typed(" ") }
+            return
+        }
+        .Char { ch } => if mods.ctrl && !mods.cmd && ch == 'k' { a.menu.open = false; a.kill() } else if mods.ctrl && !mods.cmd && ch == 'y' { a.files[t].doc.insert(a.killed, 0) } else if !a.shortcut(ch, mods) { return }
+        _ => return
+    }
+    a.follow_twin(twin, edits)
+    a.after()
+}
+
+fn App.shortcut(mut a: App, ch: u32, mods: ui.Mods) -> bool {
+    if !mods.cmd { return false }
+    let t = a.here()
+    match ch {
+        'z' | 'Z' => a.step_back(!mods.shift)
+        'a' => a.files[t].doc.select_all()
+        'd' => a.files[t].doc.add_next()
+        'c' | 'x' => {
+            a.copied = a.files[t].doc.copied()
+            a.effects.push(.Copy(a.copied.text.clone()))
+            if ch == 'x' { a.files[t].doc.cut() }
+        }
+        'v' => a.effects.push(.Paste)
+        _ => return false
+    }
+    a.menu.open = false
+    true
+}
+
+pub fn App.paste(mut a: App, text: str) {
+    if a.seat is .Git { a.source.message.doc.insert(text.replace("\r\n", "\n"), 0); a.wrote(); return }
+    if a.has_shell() { a.tell_shell(.Paste(text.clone())); return }
+    if a.files.is_empty() || a.files[a.here()].picture.is_some() || a.on_page(a.pane) { return }
+    let here = a.place()
+    a.files[a.here()].doc.paste(text, if text == a.copied.text { a.copied.pieces.clone() } else { [] }, here)
+    a.after()
+}
+
+fn App.follow(mut a: App) {
+    if a.menu.pick < a.menu.top { a.menu.top = a.menu.pick }
+    if a.menu.pick >= a.menu.top + MENU_ROWS { a.menu.top = a.menu.pick + 1 - MENU_ROWS }
+    a.ask_details()
+}
+
+fn motion(key: ui.KeyIn, mods: ui.Mods) -> Option<bolt.doc.Motion> {
+    if mods.ctrl && !mods.cmd { match key {
+        .Left if mods.opt => return .Some(.PartLeft)
+        .Right if mods.opt => return .Some(.PartRight)
+        .Up if !mods.opt => return .Some(.ParagraphUp)
+        .Down if !mods.opt => return .Some(.ParagraphDown)
+        _ => ()
+    } }
+    match key {
+        .Left => .Some(if mods.cmd { .LineStart } else if mods.opt { .WordLeft } else { .Left })
+        .Right => .Some(if mods.cmd { .LineEnd } else if mods.opt { .WordRight } else { .Right })
+        .Up => .Some(if mods.cmd { .DocStart } else { .Up })
+        .Down => .Some(if mods.cmd { .DocEnd } else { .Down })
+        .Home => .Some(.LineStart)
+        .End => .Some(.LineEnd)
+        .PageUp => .Some(.PageUp(0))
+        .PageDown => .Some(.PageDown(0))
+        _ => .None
+    }
+}
+
+/// Takes what server `k` said.
+pub fn App.hear(mut a: App, k: u64, move news: Vec<bolt.lsp.News>) needs { bolt.syntax.Sitter } {
+    for n in move news {
+        match move n {
+            .Ready | .Refresh => { for t in mut a.files { t.pull_at = std.perf.now_ns(); t.hinted = Hinted {} }; a.uses.about = Subject {}; a.sign.about = Subject {} }
+            .Rehint => for t in mut a.files { t.hinted = Hinted {} }
+            .Uses { token, list } => a.take_uses(token, list)
+            .Colors { path, version, list } => a.take_colors(k, path, version, list)
+            .Hints { path, version, list } => a.take_tips(k, path, version, list)
+            .Message { level, text } => { let said = "${a.servers[k].name}: $text"; if level <= 2 { a.warn(said) } else { a.tell(said) } }
+            .Detailed { token, item } => a.take_details(token, item)
+            .Fixes { path, version, edits } => a.take_fixes(path, version, edits)
+            .Actions { token, list } => if token > 0 { a.take_sign(token, !list.is_empty()) } else { a.take_actions(k, move list) }
+            .Act(x) => { let x = x.clone(); x.server = k; a.do_action(x) }
+            .Hover { token, text } => a.take_hover(k, token, text)
+            .Expanded { token, code } => a.take_expanded(k, token, code)
+            .Places { token, list } => a.take_places(token, move list)
+            .Prepared { token, at, name } => a.take_prepared(token, at, name)
+            .Renamed { token, changes, wrong } => a.take_renamed(token, changes, wrong)
+            .Symbols { path, version, list } => a.take_symbols(path, version, move list)
+            .Signs { token, help } => a.take_hint(token, help)
+            .Formatted { token, part, edits } => a.take_format(token, part, edits)
+            .Tokens { path, version, part, data } => a.take_tokens(k, path, version, part, data)
+            .Recolor => for t in mut a.files { t.tinted = .None; t.pull_at = std.perf.now_ns() }
+            .Found(list) => { a.take_globals(move list); a.ask_globals() }
+            .Problems { path, list } => if a.files.view_of().find_index({ t => t.path == path }) is .Some(i) {
+                let fades = a.files[i].problems.view_of().any({ p => p.faded && p.server == k }) || list.view_of().any({ p => p.faded })
+                a.files[i].problems.retain { p => p.server != k }
+                // The server knows YAML, not the templates made of it: what it finds wrong there is not.
+                if a.servers[k].name == "yaml" && bolt.syntax.unveiled(a.files[i].doc.text.bytes).is_some() { list.clear() }
+                for p in move list { a.files[i].problems.push(bolt.lsp.Problem { server: k, ..p }) }
+                a.miss_tokens(i)
+                if fades { a.repaint(i) }
+                // What can be done at the caret may be something else now.
+                if !a.files.is_empty() && i == a.here() && a.sign.due == 0 { a.sign.due = std.perf.now_ns() }
+            }
+            .Items { path, items, partial, .. } => {
+                if a.files.is_empty() || a.files[a.here()].path != path { continue }
+                let head = a.files[a.here()].doc.main().head
+                if a.menu.left == 0 || a.token_start(head, a.quiet(head)) != a.menu.from { continue }
+                a.menu.left -= 1
+                a.menu.items.retain { it => it.server != k }
+                a.menu.partial = a.menu.partial || partial
+                for it in move items { a.menu.items.push(bolt.lsp.Item { server: k, ..it }) }
+                a.sift()
+                // A list cut short was for fewer letters than there are now.
+                if a.menu.left == 0 && a.menu.partial && a.files[a.here()].doc.text.col16(head) != a.menu.col { a.ask("") }
+            }
+            .Forward { id, command, args } => {
+                let other = a.servers.view_of().find_index({ s => s.name == "vtsls" }) ?? continue
+                a.servers[other].relay(id, command, args)
+            }
+            .Relayed { id, body } => {
+                let vue = a.servers.view_of().find_index({ s => s.name == "vue" }) ?? continue
+                a.servers[vue].relayed(id, body)
+            }
+        }
+    }
+}

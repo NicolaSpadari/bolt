@@ -1,0 +1,178 @@
+/// Selecting with the mouse: by letters, words and lines, in columns, past the edge of the text; and carrying what is selected elsewhere.
+/// The rules and the speeds are Zed's.
+namespace bolt.app
+
+/// `Block` is a rectangle, from the caret that was there to the pointer.
+@derive(Copy, Eq)
+enum Grain { Letters, Words, Lines, Block }
+
+/// How long the button is down on the selected text before that can be carried away: sooner, it is a new selection.
+const LIFT_NS: u64 = 300_000_000
+const PULL_STEP_NS: u64 = 16_000_000
+
+/// What a click takes at `at`.
+fn taken(d: bolt.doc.Doc, at: u64, by: Grain) -> bolt.doc.Caret {
+    match by {
+        .Words => d.run_at(at)
+        .Lines => { let line = d.text.line_of(at); bolt.doc.Caret { anchor: d.text.line_start(line), head: std.num.min(d.text.line_end(line) + 1, d.text.len()) } }
+        _ => bolt.doc.Caret.at(at)
+    }
+}
+
+/// The selection from what the first click took to `at`.
+fn taken_to(d: bolt.doc.Doc, base: bolt.doc.Caret, at: u64, by: Grain) -> bolt.doc.Caret {
+    let (lo, hi) = (base.lo(), base.hi())
+    let head = match by {
+        .Words => {
+            if d.in_word(at) || at >= lo && at < hi { let w = d.run_at(at); if w.lo() < lo { w.lo() } else { std.num.max(w.hi(), hi) } } else { at }
+        }
+        .Lines => { let l = taken(d, at, .Lines); if l.lo() < lo { l.lo() } else { l.hi() } }
+        _ => at
+    }
+    bolt.doc.Caret { anchor: if head <= lo { hi } else { lo }, head }
+}
+
+/// The pointer is on what is selected.
+fn App.on_picked(a: App, x: f32, y: f32) -> bool {
+    let d = a.files[a.here()].doc
+    let c = d.main()
+    if c.is_empty() || d.locked { return false }
+    let at = a.at(x, y)
+    let line = d.text.line_of(at)
+    let col = a.col_at(x, y)
+    if d.text.line_of(c.lo()) == line && col < a.col_of(a.pane, c.lo()).to_f32() { return false }
+    if d.text.line_of(c.hi()) == line { return col < a.col_of(a.pane, c.hi()).to_f32() }
+    line > d.text.line_of(c.lo()) && line < d.text.line_of(c.hi()) || line == d.text.line_of(c.lo())
+}
+
+/// The column under a point, also where the line has ended; on a line of more rows it goes on from one to the next.
+fn App.col_at(a: App, x: f32, y: f32) -> f32 {
+    let f = a.frame()
+    let col = std.num.max(x - f.text.x - f.gutter + a.scrolled(a.pane).1, 0.0) / a.cell
+    let w = a.panes[a.pane].tabs[a.panes[a.pane].active].folds.wraps
+    let (line, row) = a.row_at(a.pane, y)
+    if w.more(line) == 0 { col } else { w.col(line, row, col.to_u64()).to_f32() + col - std.f32.trunc(col) }
+}
+
+/// Starts a selection.
+fn App.begin(mut a: App, x: f32, y: f32, clicks: u64, mods: ui.Mods) {
+    let t = a.here()
+    let at = a.at(x, y)
+    a.pulled_at = 0
+    a.beside = []
+    a.grain = if clicks == 2 { .Words } else if clicks >= 3 { .Lines } else { .Letters }
+    if mods.shift {
+        a.drag = .Text(bolt.doc.Caret.at(a.files[t].doc.main().anchor))
+        if mods.opt { a.grain = .Block }
+        a.select_to(x, y)
+        return
+    }
+    let c = taken(a.files[t].doc, at, a.grain)
+    if mods.opt {
+        let all = a.files[t].doc.carets.clone()
+        a.beside = [o for o in all if !(o.lo() <= c.hi() && o.hi() >= c.lo())]
+        // A click on a caret takes it away, unless it is the only one.
+        if clicks == 1 && a.beside.len() < all.len() && !a.beside.is_empty() { a.files[t].doc.carets = a.beside.clone(); a.drag = .Idle; return }
+    }
+    a.files[t].doc.carets = [o for o in a.beside]
+    a.files[t].doc.carets.push(c)
+    a.drag = .Text(c)
+}
+
+/// The mouse has moved with the button down.
+fn App.pull(mut a: App, x: f32, y: f32) {
+    if a.drag is .Lift { x: from_x, y: from_y } {
+        if x == from_x && y == from_y { return }
+        if a.now - a.lifted_at >= LIFT_NS { a.drag = .Carry } else { a.begin(from_x, from_y, 1, ui.Mods {}) }
+    }
+    a.at_x = x
+    a.at_y = y
+    if a.pulled_at == 0 { a.pulled_at = a.now }
+    a.select_to(x, y)
+}
+
+/// Brings the selection, or what is carried, under the pointer.
+fn App.select_to(mut a: App, x: f32, y: f32) {
+    let t = a.here()
+    let r = a.frame().text
+    // Out of the text it is as if the pointer were at its edge: the text comes to it.
+    let at = a.at(std.num.clamp(x, r.x, r.x + r.w), std.num.clamp(y, r.y, r.y + r.h - 1.0))
+    if a.drag is .Carry { a.drop = if inside(r, x, y) { .Some(at) } else { .None }; return }
+    let .Text(base) = a.drag else { return }
+    if a.grain is .Block { a.select_block(base.lo(), at, std.f32.round(a.col_at(x, y)).to_u64()); return }
+    let c = taken_to(a.files[t].doc, base, at, a.grain)
+    a.files[t].doc.carets = a.beside.clone()
+    a.files[t].doc.carets.push(c)
+    a.files[t].doc.merge()
+}
+
+/// One selection for each line between `from` and `to`, from column to column. Lines that end before it are left out.
+fn App.select_block(mut a: App, from: u64, to: u64, col: u64) {
+    let t = a.here()
+    let p = a.pane
+    let first = a.files[t].doc.text.line_of(from)
+    let last = a.files[t].doc.text.line_of(to)
+    let start = a.col_of(p, from)
+    let out: Vec<bolt.doc.Caret> = []
+    for k in 0..(if first > last { first - last } else { last - first }) + 1 {
+        let line = if first > last { first - k } else { first + k }
+        if bolt.fold.covers(a.panes[p].tabs[a.panes[p].active].folds.hidden, line) { continue }
+        if a.col_of(p, a.files[t].doc.text.line_end(line)) < std.num.min(start, col) { continue }
+        out.push(bolt.doc.Caret { anchor: a.at_col(p, line, start), head: a.at_col(p, line, col) })
+    }
+    if !out.is_empty() { a.files[t].doc.carets = move out }
+}
+
+/// How far the text moves in one step, for how far the pointer is from its edges.
+fn App.pulling(a: App) -> (f32, f32) {
+    if a.pulled_at == 0 || !(a.drag is .Text(_) | .Carry) || a.files.is_empty() { return (0.0, 0.0) }
+    let f = a.frame()
+    let lh = a.settings.line_height
+    let edge = std.num.min(lh, f.text.h / 3.0)
+    let over = f.text.y + edge - a.at_y
+    let under = a.at_y - (f.text.y + f.text.h - edge)
+    let near = a.cell * 5.0
+    let before = f.text.x + f.gutter + near - a.at_x
+    let after = a.at_x - (f.text.x + f.text.w - near)
+    let down = if over > 0.0 { 0.0 - std.num.min(speed(over) / 100.0, 3.0) } else if under > 0.0 { std.num.min(speed(under) / 100.0, 3.0) } else { 0.0 }
+    let aside = if before > 0.0 { 0.0 - speed(before) / 300.0 } else if after > 0.0 { speed(after) / 300.0 } else { 0.0 }
+    (aside * a.cell, down * lh)
+}
+
+fn speed(far: f32) -> f32 { std.f32.pow(far, 1.2) }
+
+/// The selection goes on scrolling while the mouse stands still past the edge.
+fn App.go_on_pulling(mut a: App) {
+    if a.pulled_at == 0 || a.now < a.pulled_at + PULL_STEP_NS { return }
+    let (dx, dy) = a.pulling()
+    let was = a.scrolled(a.pane)
+    let left = if dx > 0.0 { std.num.min(was.1 + dx, std.num.max(a.overflow(a.pane), was.1)) } else { was.1 + dx }
+    if dx != 0.0 || dy != 0.0 { a.scroll_to(a.pane, was.0 + dy, left) }
+    // At the end of the text there is nothing more to do, until the mouse moves.
+    if a.scrolled(a.pane) == was { a.pulled_at = 0; return }
+    a.pulled_at = a.now
+    a.select_to(a.at_x, a.at_y)
+}
+
+pub fn App.next_pull(a: App) -> Option<u64> { if a.pulling() == (0.0, 0.0) { .None } else { .Some(a.pulled_at + PULL_STEP_NS) } }
+
+/// The button is up. What was carried goes where it was let go, or a copy of it.
+fn App.put_down(mut a: App, copy: bool) {
+    let was = a.drag
+    let drop = std.mem.take(mut a.drop)
+    a.drag = .Idle
+    a.pulled_at = 0
+    if was is .Lift { x, y } { a.begin(x, y, 1, ui.Mods {}); a.drag = .Idle; return }
+    if !(was is .Carry) { return }
+    let to = drop ?? return
+    let t = a.here()
+    let c = a.files[t].doc.main()
+    if to >= c.lo() && to <= c.hi() { return }
+    let text = a.files[t].doc.bytes(c.lo(), c.hi())
+    let n = text.len()
+    let made: Vec<bolt.doc.Patch> = [bolt.doc.Patch { from: to, to, text: move text }]
+    if !copy { made.push(bolt.doc.Patch { from: c.lo(), to: c.hi(), text: [] }) }
+    let from = if !copy && to > c.hi() { to - n } else { to }
+    a.files[t].doc.apply(move made, .Some([bolt.doc.Caret { anchor: from, head: from + n }]))
+    a.after()
+}

@@ -1,0 +1,213 @@
+/// A project's settings for Zed; the last ones with the real servers: run `npm ci` in `servers` first.
+namespace bolt.zed_settings_tests
+
+/// In short what saving `name` does, with these settings of the project and of the user.
+fn saving(zed: str, name: str, user: str = "{}", by_itself: bool = false) -> str needs { bolt.syntax.Sitter } { std.text.join([say(s) for s in app(zed, name, user).steps(0, true, by_itself)], " ") }
+
+fn by_hand(zed: str, name: str) -> str needs { bolt.syntax.Sitter } { std.text.join([say(s) for s in app(zed, name, "{}").steps(0, false, false)], " ") }
+
+fn say(s: bolt.zed.Step) -> str { match s { .Auto => "auto", .Fixes => "fixes", .Prettier => "prettier", .Server(n) => "server:$n", .Action(k) => k.clone(), .Command { program, args } => "$program(${std.text.join(args, ",")})" } }
+
+fn app(zed: str, name: str, user: str) -> bolt.app.App needs { bolt.syntax.Sitter } {
+    let a = bolt.app.App { settings: bolt.settings.read(user) ?? bolt.settings.Settings {}, project: bolt.zed.read(zed) ?? bolt.zed.Project {}, theme: bolt.theme.Theme {}, engine: bolt.syntax.Engine.new("assets/languages", []) }
+    a.files.push(bolt.app.File { doc: bolt.doc.Doc.new([]), path: "/p/$name", name: name.clone(), lang: bolt.syntax.language_of(name) })
+    a
+}
+
+const ESLINT: str = """
+{
+	// As a project in Vue 2.7.
+	"tab_size": 4, "format_on_save": "off",
+	"languages": {
+		"JavaScript": { "format_on_save": "on", "prettier": { "allowed": false }, "formatter": { "code_action": "source.fixAll.eslint" } },
+	},
+}
+"""
+
+test "what saving does is what the project says, or else what the user does" {
+    provide { bolt.syntax.Sitter } {
+        assert saving(ESLINT, "a.js") == "source.fixAll.eslint"
+        assert saving(ESLINT, "a.js", "{\"editor.codeActionsOnSave\": {\"source.fixAll\": \"never\"}}", true) == "source.fixAll.eslint"
+        // Off is off, for the fixes too, whatever the user wants elsewhere.
+        assert saving(ESLINT, "a.ts", "{\"editor.formatOnSave\": true}").is_empty()
+        assert by_hand(ESLINT, "a.ts") == "auto"
+        assert by_hand(ESLINT, "a.js") == "source.fixAll.eslint"
+        // As cb-be: formatters, and nothing about saving.
+        let quiet = "{\"languages\": {\"Vue.js\": {\"formatter\": {\"code_action\": \"source.fixAll.eslint\"}, \"code_actions_on_format\": {\"source.fixAll.stylelint\": true, \"source.organizeImports\": false}}}}"
+        assert saving(quiet, "a.vue").is_empty()
+        assert saving(quiet, "a.vue", "{\"editor.formatOnSave\": true}") == "source.fixAll.stylelint source.fixAll.eslint"
+        assert by_hand(quiet, "a.vue") == "source.fixAll.stylelint source.fixAll.eslint"
+        assert saving("{\"format_on_save\": \"on\"}", "a.ts") == "fixes auto"
+        assert saving("{}", "a.ts") == "fixes"
+        assert saving("{}", "a.ts", "{\"editor.codeActionsOnSave\": {\"source.fixAll\": \"explicit\"}}", true).is_empty()
+    }
+}
+
+test "every way of writing a formatter" {
+    provide { bolt.syntax.Sitter } {
+        for x in [("\"prettier\"", "prettier"), ("\"none\"", ""), ("\"language_server\"", "server:"), ("{\"language_server\": {\"name\": \"vtsls\"}}", "server:vtsls"), ("[\"auto\", {\"external\": {\"command\": \"biome\", \"arguments\": [\"format\", \"{buffer_path}\"]}}]", "auto biome(format,{buffer_path})")] {
+            assert saving("{\"format_on_save\": \"on\", \"formatter\": ${x.0}}", "a.ts") == x.1
+        }
+        // One that is not understood says nothing.
+        assert saving("{\"format_on_save\": \"on\", \"formatter\": [\"prettier\", {\"new\": 1}]}", "a.ts") == "fixes auto"
+    }
+}
+
+test "a language counts more than all of them, and the user less than both" {
+    provide { bolt.syntax.Sitter } {
+        let zed = "{\"tab_size\": 4, \"hard_tabs\": true, \"soft_wrap\": \"none\", \"inlay_hints\": {\"enabled\": true}, \"ensure_final_newline_on_save\": \"?\", \"languages\": {\"YAML\": {\"tab_size\": 2, \"hard_tabs\": false}, \"JSONC\": {\"soft_wrap\": \"editor_width\", \"inlay_hints\": {\"enabled\": false}, \"remove_trailing_whitespace_on_save\": false}}}"
+        let all = app(zed, "a.md", "{}").rules(0)
+        assert all.tab == .Some(4) && all.tabs == .Some(true) && !all.wrap && all.hints && !all.trim && all.last
+        let yaml = app(zed, "a.yml", "{\"editor.wordWrap\": \"on\"}").rules(0)
+        assert yaml.tab == .Some(2) && yaml.tabs == .Some(false) && !yaml.wrap && yaml.trim
+        let c = app(zed, "tsconfig.json", "{}").rules(0)
+        assert c.wrap && !c.hints && !c.trim && c.tab == .Some(4)
+        assert app("{}", "a.md", "{}").rules(0).wrap
+    }
+}
+
+test "the servers of a language" {
+    let p = bolt.zed.read("{\"language_servers\": [\"!eslint\", \"...\"], \"languages\": {\"CSS\": {\"language_servers\": [\"tailwindcss-language-server\", \"!vscode-css-language-server\"]}, \"Markdown\": {\"language_servers\": [\"eslint\", \"...\"]}, \"HTML\": {\"language_servers\": [\"!vscode-css-language-server\", \"...\"]}}}")?
+    assert [p.wants(s, "CSS", true) for s in ["tailwindcss", "tailwindcss-css", "css-format", "css", "stylelint", "eslint"]] == [true, false, false, false, false, false]
+    assert p.wants("eslint", "Markdown", false) && !p.wants("stylelint", "Markdown", false) && p.wants("html", "HTML", true) && !p.wants("tailwindcss-css", "HTML", true)
+    // As in Bolt, where these have a list of their own.
+    assert p.wants("eslint", "Vue.js", true) && !p.wants("eslint", "YAML", true)
+    assert bolt.zed.Project {}.wants("eslint", "YAML", true) && !bolt.zed.Project {}.wants("eslint", "Markdown", false)
+    assert bolt.zed.Project {}.lets_prettier("YAML") && !bolt.zed.Project {}.lets_prettier("TOML")
+}
+
+test "the settings of a server go over ours" {
+    let p = bolt.zed.read("{\"lsp\": {\"tailwindcss-language-server\": {\"settings\": {\"classAttributes\": [\"class\"], \"experimental\": {\"x\": 1}}}, \"eslint\": {\"settings\": {\"useFlatConfig\": false}}, \"other\": 3}}")?
+    let t = bolt.zed.merged(std.json.Value.parse("{\"tailwindCSS\":{\"classAttributes\":[\"class\",\"ui\"],\"experimental\":{\"classRegex\":[1]}},\"editor\":{}}")?, p.settings("tailwindcss"), false)
+    assert t.encode() == "{\"tailwindCSS\":{\"classAttributes\":[\"class\"],\"experimental\":{\"classRegex\":[1],\"x\":1}},\"editor\":{}}"
+    assert p.settings("eslint").encode() == "{\"useFlatConfig\":false}" && p.settings("vue").is_null()
+    assert bolt.zed.merged(std.json.Value.parse("{\"a\":[1,2]}")?, std.json.Value.parse("{\"a\":[2,3]}")?, true).encode() == "{\"a\":[1,2,3]}"
+}
+
+test "it is read again when it changes, and a mistake is told once" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            std.sys.Fs.make_dir_all("$dir/.zed")?
+            bolt.files_tests.put("$dir/.zed/settings.json", "{\"hard_tabs\": false, \"tab_size\": 3}")?
+            bolt.files_tests.put("$dir/a.ts", "a\n")?
+            bolt.files_tests.put("$dir/b.ts", "if (a) {\n  b\n}\n")?
+            let a = bolt.files_tests.app(dir)
+            a.heed_project()
+            a.open("$dir/a.ts")?
+            let out = ["${a.files[0].doc.tab} ${a.files[0].doc.soft_tabs}"]
+            for text in ["{\"tab_size\": 5}", "{", "{"] {
+                bolt.files_tests.put("$dir/.zed/settings.json", text)?
+                a.changed([bolt.mail.Change { path: "$dir/.zed/settings.json", kind: 2 }], false)
+                a.recheck()
+                out.push("${a.project.said[0].tab ?? 0} ${a.toasts.items().len()}")
+            }
+            bolt.files_tests.put("$dir/.zed/settings.json", "{\"tab_size\": 5}")?
+            a.heed_project()
+            // Its text shows the step it is indented with.
+            a.open("$dir/b.ts")?
+            out.push("${a.files[1].doc.tab}")
+            out
+        } catch { std.sys.IoError { .. } => [] }
+        assert got == ["3 true", "5 0", "0 1", "0 1", "2"]
+    }
+}
+
+/// Puts `more` in a project with the packages of `servers`, opens the first of them, waits for the problem `until` or for its symbols, and saves it, or formats it `by_hand`.
+/// Answers its text, what was said to the user, and whether one step back gives the first text.
+fn tried(zed: str, more: Vec<(str, str)>, user: str = "{}", by_hand: bool = false, until: str = "") -> (str, str, bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Threads, std.os.Libc, bolt.syntax.Sitter } fails { std.sys.IoError, std.sys.Nonzero, bolt.theme.Bad, std.os.Errno, std.json.Bad } {
+    let t = std.r#test.TempDir.with_prefix("bolt")?
+    let link = t.path().clone()
+    defer std.r#test.TempDir.close_quiet(move t)
+    let dir = std.path.resolve(link)?
+    bolt.symbols_tests.project(dir)?
+    std.sys.Fs.make_dir_all("$dir/.zed")?
+    std.sys.write_text("$dir/package.json", "{}")?
+    std.sys.write_text("$dir/.zed/settings.json", zed)?
+    for f in more { std.sys.write_text("$dir/${f.0}", f.1)? }
+    let theme = bolt.theme.load(std.sys.Fs.read("assets/themes/bolt_dark.json")?)?
+    let engine = bolt.syntax.Engine.new("assets/languages", theme.names)
+    let a = bolt.app.App { settings: bolt.settings.read(user)?, theme: move theme, engine: move engine, root: dir.clone() }
+    a.heed_project()
+    a.open("$dir/${more[0].0}")?
+    let mail = bolt.mail.Mail.open<bolt.mail.News>()?
+    defer bolt.mail.Mail.close(move mail)
+    let l = bolt.servers.Links.new()
+    defer bolt.servers.Links.close(move l)
+    let _ = bolt.servers_tests.wait_for(mut a, mut l, mail, { a => !a.servers.is_empty() && !a.servers.view_of().any({ s => s.phase is .Starting }) && (until.is_empty() || until == "symbols" && !a.files[0].symbols.is_empty() || a.files[0].problems.view_of().any({ p => p.code == until })) }, 15000)
+    let _ = bolt.servers_tests.wait_for(mut a, mut l, mail, { _ => false }, 700)
+    let before = bolt.formatting_tests.content(a)
+    if by_hand { bolt.app.update(mut a, .Run(.Format)) } else { a.save(.Stay) }
+    let _ = bolt.servers_tests.wait_for(mut a, mut l, mail, { a => a.formats.is_empty() && a.saves.view_of().all({ s => s.left == 0 }) }, 8000)
+    let said = if a.toasts.is_empty() { "" } else { a.toasts.items()[0].title.clone() }
+    let after = bolt.formatting_tests.content(a)
+    let _ = a.files[0].doc.undo()
+    (after, said, bolt.formatting_tests.content(a) == before)
+}
+
+const LINT: str = "import ts from 'typescript-eslint'\nexport default [{ files: ['**/*.ts', '**/*.js'], languageOptions: { parser: ts.parser }, rules: { 'prefer-const': 'error' } }]\n"
+
+test "saving lints where the project says so, and formats with its Prettier in the same step" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live } {
+        if !std.sys.Fs.exists("servers/node_modules/prettier")? { return }
+        let lint: (str, str) = ("eslint.config.mjs", LINT)
+        let text = "let a = [ 1,2 ]\nexport { a }\n"
+        assert tried(ESLINT, [("a.js", text.clone()), lint.clone()], "{}", false, "prefer-const")?.0 == "const a = [ 1,2 ]\nexport { a }\n"
+        assert tried(ESLINT, [("a.ts", text.clone()), lint.clone()], "{}", false, "prefer-const")?.0 == text
+        let both = "{\"format_on_save\": \"on\", \"formatter\": [{\"code_action\": \"source.fixAll.eslint\"}, \"prettier\"]}"
+        let got = tried(both, [("a.ts", text.clone()), lint.clone(), (".prettierrc", "{\"semi\": false, \"singleQuote\": true}")], "{}", false, "prefer-const")?
+        assert got.0 == "const a = [1, 2]\nexport { a }\n" && got.1.is_empty() && got.2
+        let sorted = tried("{\"format_on_save\": \"on\", \"code_actions_on_format\": {\"source.organizeImports\": true}, \"formatter\": \"none\"}", [("a.ts", "import { label } from './other'\nimport { guest, User } from './user'\nexport const x = [guest, label]\n")], "{}", false, "symbols")?
+        assert sorted.0 == "import { label } from './other'\nimport { guest } from './user'\nexport const x = [guest, label]\n"
+    }
+}
+
+test "by hand the project's Prettier formats, unless it is not allowed, and a command may" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live } {
+        if !std.sys.Fs.exists("servers/node_modules/prettier")? { return }
+        let css = "/* è */\n.a{color:RED}\n\n\n.b{}\n"
+        assert tried("{}", [("a.css", css.clone())], "{}", true)? == ("/* è */\n.a {\n  color: RED;\n}\n\n.b {\n}\n", "", true)
+        assert tried("{}", [("a.css", css.clone()), (".prettierignore", "*.css\n")], "{}", true)?.0 == css
+        let wrong = tried("{}", [("a.json", "{\"a\":\n")], "{}", true)?
+        assert wrong.0 == "{\"a\":\n" && wrong.1.contains("prettier")
+        assert tried("{\"prettier\": {\"allowed\": false}}", [("a.json", "{\"a\":1}\n")], "{}", true)?.0 == "{\n\t\"a\": 1\n}\n"
+        assert tried("{\"formatter\": \"prettier\"}", [("a.toml", "a=1\n")], "{}", true)?.1.contains("Prettier can't format 'toml' files")
+        assert tried("{\"format_on_save\": \"on\", \"formatter\": {\"external\": {\"command\": \"sed\", \"arguments\": [\"s/a/{buffer_path}/;s#/.*/##\"]}}}", [("b.toml", "a=1\n")])?.1.contains("sed: ")
+        assert tried("{\"format_on_save\": \"on\", \"formatter\": {\"external\": {\"command\": \"tr\", \"arguments\": [\"a\", \"b\"]}}}", [("b.toml", "a=1\n")])?.0 == "b=1\n"
+    }
+}
+
+test "ESLint works on the languages that the project adds, with the settings it gives" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live } {
+        if !std.sys.Fs.exists("servers/node_modules/eslint")? { return }
+        // A rule of any text is enough: no parser of Markdown is among the packages.
+        let config = "const parser = { parseForESLint: text => ({ ast: { type: 'Program', body: [], tokens: [], comments: [], range: [0, text.length], loc: { start: { line: 1, column: 0 }, end: { line: 1, column: 0 } } } }) }\nexport default [{ files: ['**/*.md'], languageOptions: { parser }, plugins: { x: { rules: { y: { meta: { fixable: 'code' }, create: c => ({ Program(node) { const at = c.sourceCode.text.indexOf('no'); if (at >= 0) c.report({ node, message: 'no', fix: f => f.replaceTextRange([at, at + 2], 'yes') }) } }) } } } }, rules: { 'x/y': 2 } }]\n"
+        let zed = "{\"lsp\": {\"eslint\": {\"settings\": {\"useFlatConfig\": false, \"experimental\": {\"useFlatConfig\": false}}}}, \"languages\": {\"Markdown\": {\"format_on_save\": \"on\", \"formatter\": [{\"code_action\": \"source.fixAll.eslint\"}], \"language_servers\": [\"eslint\", \"...\"]}}}"
+        let got = tried(zed, [("a.md", "no\n"), ("eslint.config.mjs", config)], "{}", false, "x/y")?
+        assert got.0 == "yes\n"
+    }
+}
+
+test "a server that the project turns off leaves the file, and comes back" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live } {
+        if !std.sys.Fs.exists("servers/node_modules")? { return }
+        let t = std.r#test.TempDir.with_prefix("bolt")?
+        let link = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.path.resolve(link)?
+        std.sys.Fs.make_dir_all("$dir/.zed")?
+        std.sys.write_text("$dir/a.json", "{\"a\": }\n")?
+        let a = bolt.files_tests.app(dir)
+        a.open("$dir/a.json")?
+        let mail = bolt.mail.Mail.open<bolt.mail.News>()?
+        defer bolt.mail.Mail.close(move mail)
+        let l = bolt.servers.Links.new()
+        defer bolt.servers.Links.close(move l)
+        assert bolt.servers_tests.wait(mut a, mut l, mail, { a => !a.files[0].problems.is_empty() })
+        std.sys.write_text("$dir/.zed/settings.json", "{\"language_servers\": [\"!json-language-server\", \"...\"]}")?
+        a.heed_project()
+        assert bolt.servers_tests.wait(mut a, mut l, mail, { a => a.servers[0].phase is .Ready && a.servers[0].open.is_empty() && a.files[0].problems.is_empty() })
+        std.sys.write_text("$dir/.zed/settings.json", "{}")?
+        a.heed_project()
+        assert bolt.servers_tests.wait(mut a, mut l, mail, { a => !a.files[0].problems.is_empty() })
+    }
+}

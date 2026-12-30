@@ -1,0 +1,21 @@
+{
+  "private": true,
+  "description": "Language servers Bolt runs. `npm ci` here installs them.",
+  "dependencies": {
+    "@stylelint/language-server": "1.2.0",
+    "@tailwindcss/language-server": "0.16.0",
+    "@vtsls/language-server": "0.3.0",
+    "@vue/language-server": "3.4.5",
+    "@zed-industries/vscode-langservers-extracted": "4.10.8",
+    "vscode-langservers-extracted": "4.10.0",
+    "yaml-language-server": "2.0.0"
+  },
+  "devDependencies": {
+    "eslint": "10.17.0",
+    "eslint-plugin-vue": "10.14.0",
+    "stylelint": "18.3.0",
+    "tailwindcss": "4.3.5",
+    "typescript-eslint": "8.79.0",
+    "vue": "3.5"
+  }
+}

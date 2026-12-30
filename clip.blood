@@ -1,0 +1,155 @@
+/// Copying and pasting: whole lines, one piece for each caret, and the indentation of where it goes. The rules are Zed's.
+namespace bolt.doc
+
+/// What one caret has copied: how long it is, whether it is its whole line because nothing was selected, and how far its first line is indented.
+@derive(Copy, Eq)
+pub struct Piece { len: u64, whole: bool, indent: u64 }
+
+pub struct Copied { pub text: str = "", pub pieces: Vec<Piece> = [] }
+
+/// With nothing selected, the whole line. `trim` takes the indentation of the first line away from all of them, if they all have it.
+pub fn Doc.copied(d: Doc, trim: bool = false) -> Copied {
+    let out = std.bytes.Bytes.new()
+    let pieces: Vec<Piece> = []
+    for c in d.ordered() {
+        let line = d.text.line_of(c.lo())
+        if !pieces.is_empty() && !pieces[pieces.len() - 1].whole { out.push_byte('\n') }
+        let from = out.len()
+        let cut = if trim { d.shared_indent(c) } else { 0 }
+        if cut > 0 {
+            for k in line..d.text.line_of(c.hi()) + 1 {
+                if k > line { out.push_byte('\n') }
+                let start = d.text.line_start(k)
+                let end = if c.is_empty() { d.text.line_end(k) } else { std.num.min(d.text.line_end(k), std.num.max(c.hi(), start)) }
+                out.push_bytes(d.bytes(std.num.min(start + cut, end), end))
+            }
+            if c.is_empty() { out.push_byte('\n') }
+            pieces.push(Piece { len: out.len() - from, whole: c.is_empty(), indent: 0 })
+            continue
+        }
+        if c.is_empty() { out.push_bytes(d.bytes(d.text.line_start(line), d.text.line_end(line))); out.push_byte('\n') } else { out.push_bytes(d.bytes(c.lo(), c.hi())) }
+        pieces.push(Piece { len: out.len() - from, whole: c.is_empty(), indent: d.col_of(d.ink(line)) })
+    }
+    Copied { text: out.to_str() ?? "", pieces: move pieces }
+}
+
+/// How many bytes of indentation `copied` can take away from the lines of a caret: none when the selection starts past those of its first line,
+/// or is all in one.
+fn Doc.shared_indent(d: Doc, c: Caret) -> u64 {
+    let line = d.text.line_of(c.lo())
+    let n = d.ink(line) - d.text.line_start(line)
+    if c.is_empty() { return n }
+    let last = d.text.line_of(c.hi())
+    if last == line || c.lo() > d.ink(line) { return 0 }
+    for k in line + 1..last + 1 {
+        let start = d.text.line_start(k)
+        let end = if k == last { c.hi() } else { d.text.line_end(k) }
+        if end > start && d.ink(k) - start < n { return 0 }
+    }
+    n
+}
+
+pub fn Doc.selected(d: Doc) -> str { d.copied().text }
+
+/// `pieces` are of a text copied here. Lines copied whole go above the one of the caret; as many pieces as carets, or as many lines when the text comes
+/// from elsewhere, go one to each.
+pub fn Doc.paste(mut d: Doc, text: str, pieces: Vec<Piece>, here: Place) {
+    let b = lf(std.bytes.of_str(text))
+    let order = d.ordered()
+    let shares: Vec<(Vec<u8>, bool, Option<u64>)> = []
+    let t = bolt.text.Text.new(b.clone())
+    if pieces.len() == order.len() {
+        let at: u64 = 0
+        for p in pieces {
+            let end = std.num.min(at + p.len, b.len())
+            shares.push((b.view_of()[at..end].to_vec(), p.whole, .Some(p.indent)))
+            at = std.num.min(if p.whole { end } else { end + 1 }, b.len())
+        }
+    } else if pieces.is_empty() && order.len() > 1 && t.lines() == order.len() {
+        for i in 0..t.lines() { shares.push((b.view_of()[t.line_start(i)..t.line_end(i)].to_vec(), false, .None)) }
+    } else {
+        let whole = !pieces.is_empty() && pieces.view_of().all({ p => p.whole })
+        for _ in order { shares.push((b.clone(), whole, if pieces.is_empty() { .None } else { .Some(pieces[0].indent) })) }
+    }
+    let patches: Vec<Patch> = []
+    // How far after its text each caret goes.
+    let beyond: Vec<u64> = []
+    let low: u64 = 0
+    for i in 0..order.len() {
+        let x = order[i]
+        let start = d.text.line_start(d.text.line_of(x.lo()))
+        let above = x.is_empty() && shares[i].1 && start >= low
+        let quiet = i < here.quiet.len() && here.quiet[i]
+        let (from, new) = if quiet { (if above { start } else { x.lo() }, shares[i].0.clone()) } else { d.fitted(shares[i].0, shares[i].2, x, above, low, here) }
+        patches.push(Patch { from, to: if above { from } else { x.hi() }, text: move new })
+        beyond.push(if above { x.lo() - from } else { 0 })
+        low = std.num.max(low, patches[i].to)
+    }
+    let after: Vec<Caret> = [Caret.at(landed(patches, i, patches[i].text.len()) + beyond[i]) for i in 0..patches.len()]
+    d.apply(move patches, .Some(after))
+}
+
+/// The text with its lines indented as the place where it goes, and where it starts: with only blanks before the caret, at the start of the line.
+/// `was` is how far the first line was indented, when that is known. Nothing before `low` can change.
+fn Doc.fitted(d: Doc, new: Vec<u8>, was: Option<u64>, x: Caret, above: bool, low: u64, here: Place) -> (u64, Vec<u8>) {
+    let line = d.text.line_of(x.lo())
+    let start = d.text.line_start(line)
+    let at = if above { start } else { x.lo() }
+    match here.lang { "" | "markdown" | "markdown_inline" | "yaml" => return (at, new.clone()), _ => () }
+    let t = Doc { text: bolt.text.Text.new(new.clone()), tab: d.tab }
+    if t.text.lines() < 2 { return (at, new.clone()) }
+    let blank = t.ink(0) == t.text.line_end(0)
+    let leads = !blank && start >= low && d.ink(line) >= at
+    let target = if leads && at == start { d.fit_for(line, here) } else if leads { d.bytes(start, at) } else { d.indent_of(line) }
+    let base = was ?? t.first_indent()
+    let out = std.bytes.Bytes.new()
+    for k in 0..t.text.lines() {
+        let ink = t.ink(k)
+        let end = t.text.line_end(k)
+        if k > 0 { out.push_byte('\n') }
+        if k == 0 && leads { out.push_bytes(target); out.push_bytes(t.bytes(ink, end)); continue }
+        if k == 0 || ink == end { out.push_bytes(t.bytes(t.text.line_start(k), end)); continue }
+        let wide = t.col_of(ink)
+        if wide >= base { out.push_bytes(target); out.push_bytes(t.bytes(t.at_col(k, base), end)) } else {
+            let less = Doc { text: bolt.text.Text.new(target.clone()), tab: d.tab }
+            let whole = less.col_of(target.len())
+            out.push_bytes(less.bytes(0, less.at_col(0, whole - std.num.min(base - wide, whole))))
+            out.push_bytes(t.bytes(ink, end))
+        }
+    }
+    (if leads { start } else { at }, std.bytes.Bytes.into_vec(move out))
+}
+
+/// How far the first line of a text from elsewhere was indented. Often it was copied without it: then the line that closes what it opens tells.
+fn Doc.first_indent(t: Doc) -> u64 {
+    let k: u64 = 0
+    while k + 1 < t.text.lines() && t.ink(k) == t.text.line_end(k) { k += 1 }
+    let first = t.col_of(t.ink(k))
+    if first > 0 { return first }
+    let last = t.text.lines() - 1
+    while last > k && t.ink(last) == t.text.line_end(last) { last -= 1 }
+    if last > k && t.shuts(last) { t.col_of(t.ink(last)) } else { 0 }
+}
+
+/// A line that starts with a closing bracket or tag.
+fn Doc.shuts(d: Doc, line: u64) -> bool {
+    let at = d.ink(line)
+    let end = d.text.line_end(line)
+    at < end && (d.text.bytes[at] == '}' || d.text.bytes[at] == ')' || d.text.bytes[at] == ']' || d.has(at, end, "</"))
+}
+
+/// The indentation of a new line in the place of `line`, which goes down: the same, but for a line that closes or is empty the one before tells.
+fn Doc.fit_for(d: Doc, line: u64, here: Place) -> Vec<u8> {
+    if d.ink(line) < d.text.line_end(line) && !d.shuts(line) { return d.indent_of(line) }
+    let k = line
+    while k > 0 {
+        k -= 1
+        let end = d.text.line_end(k)
+        while end > d.ink(k) && class(d.text.bytes[end - 1]) == 0 { end -= 1 }
+        if end == d.ink(k) { continue }
+        let out = d.indent_of(k)
+        if opens(d.text.bytes[end - 1]) || d.text.bytes[end - 1] == '>' && marked(here.lang) && d.opened_before(end, here) { out.append_copy(d.indent_unit(0)) }
+        return out
+    }
+    []
+}

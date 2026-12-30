@@ -1,0 +1,487 @@
+/// The terminals, with a real shell.
+namespace bolt.terminal_tests
+
+fn ready(dir: str) -> bolt.app.App needs { std.sys.Fs, std.sys.Process, std.os.Libc, bolt.syntax.Sitter } {
+    let a = bolt.files_tests.app(dir)
+    a.w = 1200.0
+    a.h = 800.0
+    a
+}
+
+fn send(mut a: bolt.app.App, move kind: ui.InputKind, mods: ui.Mods = ui.Mods {}, x: f32 = 0.0, y: f32 = 0.0) needs { bolt.syntax.Sitter, std.sys.Fs } {
+    bolt.app.update(mut a, .Input(ui.InputEvent { kind: move kind, x, y, rect: ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, mods, time_ns: 0 }))
+}
+
+fn press(mut a: bolt.app.App, ch: u32, mods: ui.Mods) needs { bolt.syntax.Sitter, std.sys.Fs } { send(mut a, .Key { key: .Char { ch }, repeat: false }, mods) }
+
+fn typed(mut a: bolt.app.App, line: str) needs { bolt.syntax.Sitter, std.sys.Fs } { send(mut a, .Text { text: line.clone() }); send(mut a, .Key { key: .Enter, repeat: false }) }
+
+fn screen(a: bolt.app.App) -> str {
+    let out = ""
+    if a.terms.panes.is_empty() { return out }
+    let t = a.terms.panes[a.terms.at]
+    for row in t.terms[t.at].state.snap.rows { for r in row.runs { out.push(r.text) }; out.push("\n") }
+    out
+}
+
+/// A turn of the loop, with a shell that starts at once whatever the user has.
+fn turn(mut a: bolt.app.App, mut s: bolt.shells.Shells) needs { bolt.shells.Whereabouts, pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Threads } {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("SHELL", "/bin/sh"), ("PATH", "/usr/bin:/bin")]) ?? std.sys.EnvMap.empty()) } { let _ = s.tend(mut a) }
+}
+
+/// Turns until `done`, twenty seconds at most.
+fn wait(mut a: bolt.app.App, mut s: bolt.shells.Shells, done: |bolt.app.App| -> bool from {}) -> bool needs { bolt.shells.Whereabouts, pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Threads } {
+    let from = std.perf.now_ns()
+    while std.perf.now_ns() - from < 20_000_000_000 {
+        turn(mut a, mut s)
+        if done(a) { return true }
+        if !a.terms.fds.is_empty() { let batch = std.os.poll_batch(a.terms.fds[0], 1); let _ = try std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), 10) }
+    }
+    false
+}
+
+fn point(a: bolt.app.App, col: f32, row: f32) -> (f32, f32) {
+    let r = a.term_rects()[0]
+    (r.x + a.terms.panes[0].terms[0].state.metrics.cell_w * (col + 1.5), r.y + 17.0 * (row + 0.5))
+}
+
+/// What waits to be sent, as text.
+fn sent(mut a: bolt.app.App) -> str {
+    let out = ""
+    for ask in move std.mem.take(mut a.terms.asks) { if move ask is .Send { bytes, .. } { out.push(bytes.to_str() ?? "?") } }
+    out
+}
+
+test "a real shell answers, follows the size of the panel, and its end closes the tab" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live, pty.PtySys, bolt.shells.Whereabouts, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = ready(dir)
+            let s = bolt.shells.Shells.new()
+            let out: Vec<str> = []
+            a.run(.ToggleTerminal)
+            typed(mut a, "echo mark-$$((40 + 2)) \"$$TERM $$COLORTERM\"; pwd")
+            out.push("answer ${wait(mut a, mut s, { a => screen(a).contains("mark-42 xterm-256color truecolor") && screen(a).contains(std.path.file_name(dir) ?? "?") })}")
+            out.push("title ${a.terms.panes[0].terms[0].title.starts_with("${std.path.file_name(dir) ?? "?"} — ")} ${a.terms.panes[0].terms[0].pid > 1}")
+            a.panel.h = 200.0
+            let _ = wait(mut a, mut s, { a => a.terms.panes[0].terms[0].state.term.rows() == 10 })
+            typed(mut a, "echo size $$(stty size)")
+            out.push("size ${wait(mut a, mut s, { a => screen(a).contains("size 10 ") })}")
+            a.run(.SplitTerminal)
+            out.push("split ${a.terms.panes.len()} ${a.terms.panes[0].terms.len()}")
+            turn(mut a, mut s)
+            a.run(.KillTerminal)
+            typed(mut a, "exit")
+            out.push("end ${wait(mut a, mut s, { a => a.terms.panes.is_empty() })} ${a.panel.open} ${a.terms.fds.len()}")
+            s.close()
+            out
+        }?
+        assert got == ["answer true", "title true true", "size true", "split 2 1", "end true false 0"]
+    }
+}
+
+test "a flood of text leaves the window its turns" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live, pty.PtySys, bolt.shells.Whereabouts, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = ready(dir)
+            let s = bolt.shells.Shells.new()
+            a.run(.ToggleTerminal)
+            typed(mut a, "yes 0123456789012345678901234567890123456789 | head -c 2000000; echo fl''ood")
+            let turns: u64 = 0
+            let done = wait(mut a, mut s, { a => { if screen(a).contains("0123456789\n") { turns += 1 }; screen(a).contains("flood") } })
+            s.close()
+            ["$done ${turns > 3}"]
+        }?
+        assert got == ["true true"]
+    }
+}
+
+test "keys are divided between the shell and the app" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = ready(dir)
+            let out: Vec<str> = []
+            press(mut a, 'ò', ui.Mods { cmd: true })
+            out.push("${a.panel.open} ${a.terms.panes.len()}")
+            let _ = a.tick_shells()
+            let _ = sent(mut a)
+            // For the shell: control and a letter also when the app has a command for it, Option and arrows, ⌘ and arrows.
+            press(mut a, 'c', ui.Mods { ctrl: true })
+            press(mut a, 'r', ui.Mods { ctrl: true })
+            press(mut a, 'g', ui.Mods { ctrl: true })
+            out.push(std.json.encode(sent(mut a)))
+            send(mut a, .Key { key: .Left, repeat: false }, ui.Mods { opt: true })
+            send(mut a, .Key { key: .Left, repeat: false }, ui.Mods { cmd: true })
+            send(mut a, .Key { key: .Up, repeat: false })
+            send(mut a, .Key { key: .Space, repeat: false })
+            send(mut a, .Text { text: "@" })
+            out.push(std.json.encode(sent(mut a)))
+            // For the app.
+            press(mut a, 'p', ui.Mods { cmd: true })
+            out.push("${a.finder.open}${sent(mut a)}")
+            bolt.app.update(mut a, .Pressed(.Escape))
+            press(mut a, '`', ui.Mods { ctrl: true, shift: true })
+            press(mut a, '\\', ui.Mods { cmd: true })
+            out.push("${a.terms.panes.len()} ${a.terms.panes[a.terms.at].terms.len()}")
+            for _ in 0..2 { press(mut a, 'w', ui.Mods { cmd: true }) }
+            out.push("${a.terms.panes.len()} ${a.seat is .Terminal}")
+            a.effects.clear()
+            press(mut a, 'v', ui.Mods { cmd: true })
+            out.push("${a.effects.len() == 1 && a.effects[0] is .Paste}")
+            a.paste("two words")
+            out.push(sent(mut a))
+            press(mut a, '`', ui.Mods { ctrl: true })
+            out.push("${a.panel.open} ${a.terms.panes.len()} ${a.seat is .Text}")
+            out
+        }?
+        assert got == ["true 1", "\"\\u0003\\u0012\\u0007\"", "\"\\u001bb\\u0001\\u001b[A @\"", "true", "2 1", "1 true", "true", "two words", "false 1 true"]
+    }
+}
+
+test "a selection is copied, a link opens, the panel shows terminals or problems" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = ready(dir)
+            let out: Vec<str> = []
+            a.run(.ToggleTerminal)
+            a.hear_shell(1, std.bytes.of_str("hello there\r\nsee https://example.com/x and src/a.ts:3:4"))
+            let _ = a.tick_shells()
+            let (x, y) = point(a, 1.0, 0.0)
+            send(mut a, .Down { button: .Left, clicks: 2 }, ui.Mods {}, x, y)
+            send(mut a, .Up { button: .Left }, ui.Mods {}, x, y)
+            press(mut a, 'c', ui.Mods { cmd: true })
+            for col in [8.0f32, 32.0] { let (x, y) = point(a, col, 1.0); send(mut a, .Down { button: .Left, clicks: 1 }, ui.Mods { cmd: true }, x, y); send(mut a, .Up { button: .Left }, ui.Mods { cmd: true }, x, y) }
+            for e in move std.mem.take(mut a.effects) { match move e { .Copy(s) => out.push(s), .Browse(s) => out.push(s), .Open { path, line, col, .. } => out.push("${path.replace(dir, "")} $line $col"), _ => () } }
+            a.run(.Problems)
+            out.push("${a.panel.open} ${a.terms.shown} ${a.terms.panes.len()}")
+            a.run(.ToggleTerminal)
+            out.push("${a.terms.shown}")
+            a.run(.ToggleTerminal)
+            out.push("${a.panel.open} ${a.area().h > 700.0} ${a.remember().panel_open}")
+            // The button of the status bar.
+            send(mut a, .Down { button: .Left, clicks: 1 }, ui.Mods {}, a.w - 10.0, a.h - 10.0)
+            out.push("${a.panel.open} ${a.remember().panel_open}")
+            out
+        }?
+        assert got == ["hello", "https://example.com/x", "/src/a.ts 3 4", "true false 1", "true", "false true false", "true true"]
+    }
+}
+
+/// Another app on the same project, after the session was written and read.
+fn again(dir: str, mut a: bolt.app.App) -> bolt.app.App needs { std.sys.Fs, std.sys.Process, std.os.Libc, bolt.syntax.Sitter } {
+    let next = ready(dir)
+    let s = std.json.decode<bolt.session.Session>(std.json.encode(a.remember())) catch { std.json.Bad { .. } => return next }
+    next.restore(s)
+    next
+}
+
+fn tabs(a: bolt.app.App) -> str {
+    let starts: u64 = 0
+    for x in a.terms.asks { if x is .Start { .. } { starts += 1 } }
+    let all: Vec<str> = ["${std.text.join([std.path.file_name(s.cwd) ?? "-" for s in t.terms], " ")}@${t.at}" for t in a.terms.panes]
+    "${std.text.join(all, ", ")} at ${a.terms.at}, $starts start"
+}
+
+test "terminals come back in their folders, with new shells, when the panel shows them" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live, pty.PtySys, bolt.shells.Whereabouts, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            for d in ["one", "two", "gone"] { std.sys.Fs.make_dir_all("$dir/$d")? }
+            let a = ready(dir)
+            let s = bolt.shells.Shells.new()
+            let out: Vec<str> = []
+            for (cmd, d) in [(bolt.app.Cmd.NewTerminal, "one"), (bolt.app.Cmd.SplitTerminal, "gone"), (bolt.app.Cmd.NewTerminal, "two")] {
+                a.run(cmd)
+                typed(mut a, "cd $dir/$d; echo now-$$((40 + 2))")
+                let _ = wait(mut a, mut s, { a => screen(a).contains("now-42") })
+            }
+            a.terms.at = 0
+            a.terms.panes[0].at = 0
+            s.note_cwds(mut a)
+            s.close()
+            out.push(tabs(a))
+            let open = again(dir, mut a)
+            let _ = open.tick_shells()
+            out.push("${tabs(open)}, ${open.seat is .Text}")
+            a.run(.ToggleTerminal)
+            let shut = again(dir, mut a)
+            let _ = shut.tick_shells()
+            out.push(tabs(shut))
+            // Left again without having looked at them, they are still known.
+            let later = again(dir, mut shut)
+            later.run(.ToggleTerminal)
+            out.push("${tabs(later)}, ${later.seat is .Terminal}")
+            std.sys.Fs.rename("$dir/gone", "$dir/other")?
+            let shells = bolt.shells.Shells.new()
+            turn(mut later, mut shells)
+            for (k, i) in [(0u64, 0u64), (1, 0), (1, 1)] {
+                later.terms.at = k
+                later.terms.panes[k].at = i
+                typed(mut later, "echo in-$$(basename \"$$PWD\")-")
+                let _ = wait(mut later, mut shells, { a => screen(a).contains("in-one-") || screen(a).contains("in-two-") || screen(a).contains("in-${std.path.file_name(dir) ?? "?"}-") })
+                out.push("${screen(later).contains("in-one-")} ${screen(later).contains("in-two-")}")
+            }
+            shells.close()
+            let old = std.json.decode<bolt.session.Session>("{\"panes\":[],\"pane\":0,\"grid\":\"\",\"w\":900,\"h\":700,\"side_open\":true,\"side_w\":240,\"folders\":[],\"recent\":[],\"panel_open\":true}") ?? bolt.session.Session { panes: [], pane: 0, grid: "", w: 0.0, h: 0.0, side_open: false, side_w: 0.0, folders: [], recent: [] }
+            let from_old = ready(dir)
+            from_old.restore(old)
+            out.push("${from_old.panel.open} ${from_old.terms.shown} ${from_old.side_open}")
+            out
+        }?
+        assert got == [
+            "one@0, gone two@1 at 0, 0 start", "one@0, gone two@1 at 0, 3 start, true", " at 0, 0 start", "one@0, gone two@1 at 0, 3 start, true",
+            "true false", "false false", "false true", "true false true",
+        ]
+    }
+}
+
+fn click(mut a: bolt.app.App, x: f32, y: f32, clicks: u32 = 1, button: ui.Button = .Left) needs { bolt.syntax.Sitter, std.sys.Fs } {
+    send(mut a, .Move, ui.Mods {}, x, y)
+    send(mut a, .Down { button, clicks }, ui.Mods {}, x, y)
+    send(mut a, .Up { button }, ui.Mods {}, x, y)
+}
+
+/// The shells of each pane by their numbers, `*` the one it shows, `>` before the pane with the keyboard.
+fn bars(a: bolt.app.App) -> str {
+    let order: Vec<u64> = []
+    if a.terms.panes.is_empty() { return "" }
+    a.terms.grid.panes(mut order)
+    std.text.join(["${if p == a.terms.at { ">" } else { "" }}${std.text.join(["${a.terms.panes[p].terms[i].id}${if i == a.terms.panes[p].at { "*" } else { "" }}" for i in 0..a.terms.panes[p].terms.len()], " ")}" for p in order], " | ")
+}
+
+/// The middle of the close button of a tab.
+fn cross(a: bolt.app.App, p: u64, i: u64) -> (f32, f32) { (a.term_tab_left(p, i + 1) - 10.0, a.term_pane(p).y + 12.0) }
+
+test "each half of a split has its bar: its tabs, its buttons, and closing its last tab closes only that half" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = ready(dir)
+            let out: Vec<str> = []
+            a.run(.ToggleTerminal)
+            a.run(.SplitTerminal)
+            out.push(bars(a))
+            // Twice in the empty part of the first bar.
+            let bar = a.term_bar(0)
+            for n in [1u32, 2] { click(mut a, bar.x + bar.w - 5.0, bar.y + 10.0, n) }
+            out.push(bars(a))
+            // The buttons of the second bar.
+            let knobs = [k.clone() for k in a.knobs() if k.cmd is .NewTerminal]
+            click(mut a, knobs[1].at.x + 5.0, knobs[1].at.y + 5.0)
+            out.push(bars(a))
+            // A tab under the pointer shows its cross, which closes it; a second click there opens nothing.
+            let (x, y) = cross(a, 1, 1)
+            send(mut a, .Move, ui.Mods {}, x, y)
+            out.push("${a.terms.hover == .Some((1, 1, true))} ${a.cursor() is .Pointer}")
+            click(mut a, x, y)
+            click(mut a, x, y, 2)
+            out.push(bars(a))
+            let (x, y) = cross(a, 1, 0)
+            click(mut a, x, y)
+            out.push("${bars(a)} ${a.panel.open} ${a.term_pane(0).w == a.panel_rect().w}")
+            // The middle button, on the tab.
+            let (x, y) = cross(a, 0, 0)
+            click(mut a, x - 20.0, y, 1, .Middle)
+            out.push(bars(a))
+            let (x, y) = cross(a, 0, 0)
+            click(mut a, x, y)
+            out.push("${bars(a)} ${a.panel.open} ${a.seat is .Text}")
+            out
+        }?
+        assert got == ["1* | >2*", ">1 3* | 2*", "1 3* | >2 4*", "true true", "1 3* | >2*", ">1 3* true true", ">3*", " false true"]
+    }
+}
+
+/// Drags tab `i` of pane `p` to a point.
+fn haul(mut a: bolt.app.App, p: u64, i: u64, x: f32, y: f32, drop: bool = true) needs { bolt.syntax.Sitter, std.sys.Fs } {
+    let from = a.term_tab_left(p, i) + 20.0
+    let top = a.term_pane(p).y + 12.0
+    send(mut a, .Down { button: .Left, clicks: 1 }, ui.Mods {}, from, top)
+    send(mut a, .Move, ui.Mods {}, x, y)
+    if drop { send(mut a, .Up { button: .Left }, ui.Mods {}, x, y) }
+}
+
+test "the tabs of the terminals are dragged: along their bar, to another half, to a new one" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = ready(dir)
+            let out: Vec<str> = []
+            a.run(.ToggleTerminal)
+            a.run(.NewTerminal)
+            a.run(.NewTerminal)
+            out.push(bars(a))
+            let bar = a.term_bar(0)
+            haul(mut a, 0, 0, bar.x + bar.w - 5.0, bar.y + 10.0)
+            out.push(bars(a))
+            haul(mut a, 0, 1, bar.x + 1.0, bar.y + 10.0)
+            out.push(bars(a))
+            // Hardly moved, it is a click; given up, nothing happens.
+            haul(mut a, 0, 1, a.term_tab_left(0, 1) + 22.0, bar.y + 12.0)
+            haul(mut a, 0, 0, bar.x + bar.w - 5.0, bar.y + 200.0, false)
+            out.push("${a.terms.tab_goal == .Some(bolt.app.Goal { pane: 0, side: .Some(.Right) })}")
+            send(mut a, .Key { key: .Escape, repeat: false })
+            out.push("${bars(a)} ${a.drag is .Idle} ${a.terms.tab_goal.is_none()}")
+            // To a new half at the right, then one more before it, and back into the middle of the first until the half is empty.
+            haul(mut a, 0, 0, bar.x + bar.w - 5.0, bar.y + 200.0)
+            out.push(bars(a))
+            let two = a.term_bar(1)
+            haul(mut a, 0, 0, two.x + 1.0, two.y + 10.0)
+            out.push(bars(a))
+            for _ in 0..2 { let r = a.term_pane(0); haul(mut a, 1, 0, r.x + r.w / 2.0, r.y + r.h / 2.0); out.push(bars(a)) }
+            // Alone, it has nowhere to go.
+            a.run(.KillTerminal)
+            a.run(.KillTerminal)
+            haul(mut a, 0, 0, bar.x + bar.w - 5.0, bar.y + 200.0)
+            out.push("${bars(a)} ${a.panel.open}")
+            out
+        }?
+        assert got == [">1 2 3*", ">2 3 1*", ">3* 2 1", "true", ">3* 2 1 true true", "2* 1 | >3*", "1* | >2* 3", ">1 2* | 3*", ">1 2 3*", ">1* true"]
+    }
+}
+
+test "the line between two terminals is dragged, a terminal goes below another, the keys walk them all" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = ready(dir)
+            let out: Vec<str> = []
+            a.run(.ToggleTerminal)
+            press(mut a, 'd', ui.Mods { cmd: true })
+            let r = a.term_pane(1)
+            send(mut a, .Move, ui.Mods {}, r.x, r.y + 60.0)
+            out.push("${a.cursor() is .ResizeEW}")
+            send(mut a, .Down { button: .Left, clicks: 1 }, ui.Mods {}, r.x, r.y + 60.0)
+            send(mut a, .Move, ui.Mods {}, r.x + 100.0, r.y + 60.0)
+            send(mut a, .Up { button: .Left }, ui.Mods {}, r.x + 100.0, r.y + 60.0)
+            out.push("${std.f32.abs(a.term_pane(1).x - r.x - 100.0) < 1.5}")
+            send(mut a, .Key { key: .Down, repeat: false }, ui.Mods { ctrl: true, opt: true })
+            let (up, down) = (a.term_pane(1), a.term_pane(2))
+            out.push("${bars(a)} ${up.x == down.x && down.y > up.y} ${a.term_rects()[2].y == down.y + 30.0}")
+            for _ in 0..2 { send(mut a, .Key { key: .Right, repeat: false }, ui.Mods { cmd: true, opt: true }); out.push(bars(a)) }
+            press(mut a, 'n', ui.Mods { cmd: true })
+            out.push(bars(a))
+            out
+        }?
+        assert got == ["true", "true", "1* | 2* | >3* true true", ">1* | 2* | 3*", "1* | >2* | 3*", "1* | >2 4* | 3*"]
+    }
+}
+
+test "the menu of a terminal does what it says" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = ready(dir)
+            let out: Vec<str> = []
+            a.run(.ToggleTerminal)
+            a.hear_shell(1, std.bytes.of_str("one two\r\nthree"))
+            let _ = a.tick_shells()
+            let (x, y) = point(a, 5.0, 0.0)
+            send(mut a, .Down { button: .Right, clicks: 1 }, ui.Mods {}, x, y)
+            if a.context is .Some(c) { out.push(std.text.join([if l.rule { "-" } else { l.label.clone() } for l in a.menu_lines(c)], ", ")) }
+            send(mut a, .Key { key: .Escape, repeat: false })
+            for want in [bolt.app.Cmd.SelectAll, .Copy, .Paste, .ClearTerminal] {
+                a.effects.clear()
+                let _ = sent(mut a)
+                send(mut a, .Down { button: .Right, clicks: 1 }, ui.Mods {}, x, y)
+                let k = if a.context is .Some(c) { c.items.view_of().find_index({ i => i == .Some(want) }) ?? 99 } else { 99 }
+                bolt.app.update(mut a, .Chosen(k))
+                for e in move std.mem.take(mut a.effects) { match move e { .Copy(s) => out.push(s.trim()), .Paste => out.push("paste"), _ => () } }
+            }
+            out.push(std.json.encode(sent(mut a)))
+            // A program that wants the mouse gets the click.
+            a.hear_shell(1, std.bytes.of_str("\x1b[?1000h"))
+            let _ = a.tick_shells()
+            send(mut a, .Down { button: .Right, clicks: 1 }, ui.Mods {}, x, y)
+            out.push("${a.context.is_none()}")
+            out
+        }?
+        assert got == ["New Terminal, Split Right, Split Left, Split Up, Split Down, -, Copy, Paste, Select All, Clear Terminal, -, Close Terminal", "one two\nthree", "paste", "\"\\f\"", "true"]
+    }
+}
+
+test "a session of before, with splits inside of the tabs, still loads" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let rest = "\"panes\":[],\"pane\":0,\"grid\":\"\",\"w\":900,\"h\":700,\"side_open\":true,\"side_w\":240,\"folders\":[],\"recent\":[],\"panel_open\":true,\"terms_shown\":true"
+            let out: Vec<str> = []
+            for (terms, at) in [("{\"cwds\":[\"/a\",\"/b\"],\"at\":1},{\"cwds\":[\"/c\"],\"at\":0},{\"cwds\":[\"/d\",\"/e\",\"/f\"],\"at\":2}", 0u64), ("{\"cwds\":[\"/a\"],\"at\":0}", 0)] {
+                let a = ready(dir)
+                a.restore(std.json.decode<bolt.session.Session>("{$rest,\"terms\":[$terms],\"term\":$at}")?)
+                let _ = a.tick_shells()
+                let order: Vec<u64> = []
+                a.terms.grid.panes(mut order)
+                out.push("${tabs(a)} $order ${a.remember().term_grid}")
+            }
+            out
+        }?
+        assert got == ["a c d@0, b e@0, f@0 at 1, 6 start [0, 1, 2] 1.0:( 1.0:0 1.0:1 1.0:2 )", "a@0 at 0, 1 start [0] 1.0:0"]
+    }
+}
+
+fn call(mut a: bolt.app.App, name: str) { if a.terms.naming is .Some((id, _)) { let f = ui.TextField {}; f.set(name); a.terms.naming = .Some((id, move f)) } }
+
+test "a terminal gets a name by hand, which stays; its tip has the whole title and the number of the shell" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = ready(dir)
+            let out: Vec<str> = []
+            a.run(.ToggleTerminal)
+            a.name_shell(1, "a folder with a long name — zsh")
+            a.terms.panes[0].terms[0].pid = 42
+            let x = a.term_tab_left(0, 0) + 40.0
+            let y = a.term_bar(0).y + 10.0
+            send(mut a, .Move, ui.Mods {}, x, y)
+            out.push("${a.term_tip().is_none()} ${a.next_tab_tip().is_some()}")
+            a.terms.since = 1
+            if a.term_tip() is .Some(t) { out.push("${t.0}, ${t.1}") }
+            send(mut a, .Down { button: .Left, clicks: 1 }, ui.Mods {}, x, y)
+            send(mut a, .Up { button: .Left }, ui.Mods {}, x, y)
+            send(mut a, .Down { button: .Left, clicks: 2 }, ui.Mods {}, x, y)
+            out.push("${a.focus() is .Shell} ${if a.terms.naming is .Some((_, f)) { f.selected() } else { "" }}")
+            call(mut a, " server ")
+            // A click in the field is the field's, one elsewhere gives the old name back.
+            send(mut a, .Down { button: .Left, clicks: 1 }, ui.Mods {}, x, y)
+            out.push("${a.focus() is .Shell}")
+            send(mut a, .Down { button: .Left, clicks: 1 }, ui.Mods {}, x + 300.0, y)
+            out.push("${a.focus() is .Main} ${a.terms.panes[0].terms[0].name()}")
+            a.run(.RenameTerminal)
+            call(mut a, " server ")
+            bolt.app.update(mut a, .Pressed(.Enter))
+            a.name_shell(1, "b — vim")
+            out.push("${a.has_shell()} ${a.terms.panes[0].terms[0].name()}")
+            // It comes back with the session.
+            let b = ready(dir)
+            b.restore(a.remember())
+            b.run(.ToggleTerminal)
+            out.push(b.terms.panes[0].terms[0].name())
+            a.run(.RenameTerminal)
+            call(mut a, "")
+            bolt.app.update(mut a, .Pressed(.Enter))
+            out.push(a.terms.panes[0].terms[0].name())
+            out
+        }?
+        assert got == ["true true", "a folder with a long name — zsh, Process ID (PID): 42", "true a folder with a long name…", "true", "true a folder with a long name…", "true server", "server", "b — vim"]
+    }
+}
+
+test "the keys scroll what a shell has written, and the shell doesn't hear of them" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = ready(dir)
+            a.run(.ToggleTerminal)
+            let _ = a.tick_shells()
+            for i in 0..200 { a.hear_shell(1, std.bytes.of_str("$i\r\n")) }
+            let _ = a.tick_shells()
+            let _ = sent(mut a)
+            let rows = a.terms.panes[0].terms[0].state.term.rows()
+            let out: Vec<str> = []
+            let back = a.terms.panes[0].terms[0].state.term.viewport_offset()
+            for (k, shift) in [(ui.KeyIn.Up, true), (.Up, false), (.PageUp, true), (.PageDown, true), (.Down, false), (.Down, true), (.Home, false), (.End, true), (.Home, true), (.End, false)] {
+                send(mut a, .Key { key: k, repeat: false }, ui.Mods { shift, cmd: !shift })
+                let now = a.terms.panes[0].terms[0].state.term.viewport_offset()
+                let by = if now > back { now - back } else { back - now }
+                out.push("${if now > back { "+" } else { "-" }}${if by == 1 { "line" } else if by > 1 && by <= rows { "page" } else { "all" }}")
+                back = now
+            }
+            let none = sent(mut a)
+            send(mut a, .Key { key: .Delete, repeat: false }, ui.Mods { cmd: true })
+            [std.text.join(out, " "), none, std.json.encode(sent(mut a))]
+        }?
+        assert got == ["+line +page +page -page -page -line +all -all +all -all", "", "\"\\u000b\""]
+    }
+}

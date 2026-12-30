@@ -1,0 +1,398 @@
+/// The Search panel on real folders: searching, going to a match, replacing and taking it back, results put away.
+namespace bolt.hunt_tests
+
+/// Does at once what the threads and the window loop would do. With `wait` also what is due later.
+fn serve(mut a: bolt.app.App, wait: bool = true) needs { std.sys.Fs, std.os.Libc, bolt.syntax.Sitter, std.tasks.Tasks } {
+    loop {
+        if wait && a.hunt.due.is_some() { a.hunt.due = .Some(0); bolt.app.update(mut a, .Blink) }
+        let jobs = std.mem.take(mut a.hunt.asks)
+        let asks = std.mem.take(mut a.asks)
+        let effects = std.mem.take(mut a.effects)
+        if jobs.is_empty() && asks.is_empty() && effects.is_empty() { return }
+        for j in jobs {
+            if j.query.what.is_empty() { continue }
+            let latest = std.sync.Shared.new_atomic<u64>(j.id)
+            let all: Vec<bolt.search.Found> = []
+            let end = bolt.search.search(j, bolt.scout.Lore {}, latest, { move found => for f in move found { all.push(f) } })
+            std.sync.Shared.release_atomic(move latest)
+            a.take_hits(j.id, move all, .Some(end))
+        }
+        for ask in asks { match ask {
+            .Rewrite { id, files } => {
+                let done: Vec<bolt.app.Both> = []
+                let failed: Vec<str> = []
+                for f in files { if bolt.scout.rewrite(f) is .Some(b) { done.push(b.clone()) } else { failed.push(f.path.clone()) } }
+                a.take_rewritten(id, done, failed)
+            }
+            .Swap { id, back, files } => { let changed = bolt.scout.swap(files); a.take_swapped(id, back, changed) }
+            _ => ()
+        } }
+        for e in effects { match e {
+            .Goto { path, at } => { let _ = try a.open(path, false); a.arrive(at) }
+            .Plain(path) => a.keep(path, true)
+            _ => ()
+        } }
+        a.settle()
+    }
+}
+
+fn key(mut a: bolt.app.App, k: ui.KeyIn, mods: ui.Mods = ui.Mods {}) needs { std.sys.Fs, std.os.Libc, bolt.syntax.Sitter, std.tasks.Tasks } {
+    if a.focus() is .Main { bolt.app.update(mut a, .Input(ui.InputEvent { kind: .Key { key: k, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, mods, time_ns: 0 })) } else { bolt.app.update(mut a, .Pressed(k)) }
+    serve(mut a, false)
+}
+
+fn click(mut a: bolt.app.App, x: f32, y: f32, clicks: u32 = 1) needs { std.sys.Fs, std.os.Libc, bolt.syntax.Sitter, std.tasks.Tasks } {
+    for kind in [ui.InputKind.Move, ui.InputKind.Down { button: .Left, clicks }, ui.InputKind.Up { button: .Left }] { bolt.app.update(mut a, .Input(ui.InputEvent { kind: kind.clone(), x, y, rect: ui.Rect { x: 0.0, y: 0.0, w: 1200.0, h: 800.0 }, mods: ui.Mods {}, time_ns: 0 })) }
+    serve(mut a, false)
+}
+
+/// Clicks a button of the panel.
+fn push(mut a: bolt.app.App, c: bolt.app.SearchAct) needs { std.sys.Fs, std.os.Libc, bolt.syntax.Sitter, std.tasks.Tasks } {
+    for b in a.hunt_plan().buttons { if b.0 == c { click(mut a, b.1.x + 5.0, b.1.y + 5.0); return } }
+}
+
+fn row_y(a: bolt.app.App, i: u64) -> f32 { a.hunt_plan().list.y + (i.to_f32() + 0.5) * bolt.app.HUNT_ROW }
+
+/// Three files: `a.ts` has three matches of `foo`, `b.ts` one, `c.ts` two.
+fn ready(dir: str) -> bolt.app.App needs { std.sys.Fs, std.sys.Process, std.os.Libc, bolt.syntax.Sitter } fails { std.sys.IoError } {
+    for f in [("a.ts", "foo = foo\nbar\n  foo()\n"), ("b.ts", "one\nfoo two\n"), ("c.ts", "foo\nfoo\n")] { std.sys.write_text("$dir/${f.0}", f.1)? }
+    let a = bolt.files_tests.app(dir)
+    a.w = 1200.0
+    a.h = 800.0
+    a
+}
+
+fn look(mut a: bolt.app.App, what: str) needs { std.sys.Fs, std.os.Libc, bolt.syntax.Sitter, std.tasks.Tasks } {
+    bolt.app.update(mut a, .Run(.Search(.Show)))
+    a.hunt.what.set(what)
+    a.start_hunt(false)
+    serve(mut a)
+}
+
+/// The lines, `>` before the picked one.
+fn shown(a: bolt.app.App) -> str {
+    std.text.join(["${if a.hunt.pick == .Some(r) { ">" } else { "" }}${if r.hit is .Some(k) { "${a.hunt.found[r.file].hits[k].at.line}:${a.hunt.found[r.file].hits[k].at.col}" } else { a.hunt.found[r.file].rel.clone() }}" for r in a.hunt.rows], " ")
+}
+
+fn disk(dir: str, name: str) -> str needs { std.sys.Fs } { (std.sys.Fs.read_text("$dir/$name") ?? "?").trim().replace("\n", "/") }
+
+fn text(a: bolt.app.App) -> str { (std.text.from_utf8_slice(a.files[a.here()].doc.text.bytes.view_of()) ?? "").trim().replace("\n", "/") }
+
+test "the keys open it with what is selected, and it searches when the typing stops" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter, std.tasks.PoolTasks } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = ready(dir)?
+            a.open("$dir/a.ts")?
+            a.files[0].doc.carets = [bolt.doc.Caret { anchor: 0, head: 3 }]
+            key(mut a, .Char { ch: 'f' }, ui.Mods { cmd: true, shift: true })
+            let out: Vec<str> = ["${a.focus() == .Search(.What)} ${a.hunt.what.value} ${a.hunt.rows.len()} ${a.next_hunt().is_some()}"]
+            serve(mut a)
+            out.push("${shown(a)} | ${a.hunt_says().0}")
+            // It has the keyboard: the text doesn't change its words any more.
+            key(mut a, .Escape)
+            out.push("${a.focus() is .Main} ${a.seat is .Text}")
+            a.files[0].doc.carets = [bolt.doc.Caret { anchor: 0, head: 14 }]
+            bolt.app.update(mut a, .Run(.Search(.Replace)))
+            out.push("${a.focus() == .Search(.With)} ${a.hunt.what.value}")
+            key(mut a, .Tab)
+            out.push("${a.focus() == .Search(.What)}")
+            a.hunt.what.set("(")
+            push(mut a, .Regex)
+            out.push("${a.hunt_says().0.starts_with("Invalid regular expression")} ${a.hunt_says().1} ${a.hunt.rows.len()}")
+            a.hunt.what.set("nowhere")
+            key(mut a, .Enter)
+            out.push("${a.hunt_says().0}")
+            push(mut a, .Clear)
+            out.push("${a.hunt.what.value}${a.hunt_says().0}")
+            // The files to include count only while they show.
+            push(mut a, .Regex)
+            push(mut a, .Details)
+            a.hunt.include.set("b.*, c.*")
+            look(mut a, "foo")
+            let some = a.hunt_says().0
+            push(mut a, .Details)
+            serve(mut a)
+            out.push("$some, ${a.hunt_says().0}")
+            out
+        }?
+        assert got == ["true foo 0 true", "a.ts 0:0 0:6 2:2 b.ts 1:0 c.ts 0:0 1:0 | 6 results in 3 files", "true true", "true foo", "true", "true true 0", "No results found.", "", "3 results in 2 files, 6 results in 3 files"]
+    }
+}
+
+fn place(a: bolt.app.App) -> str { "${bolt.files_tests.tabs(a)} ${a.files[a.here()].doc.selected()}@${a.files[a.here()].doc.main().lo()} ${if a.seat is .Search { "panel" } else { "text" }}" }
+
+test "earlier searches come back with the arrows, also those of the files to look in" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter, std.tasks.PoolTasks } {
+        let seen = bolt.files_tests.seen() { dir =>
+            let a = ready(dir)?
+            let out: Vec<str> = []
+            for s in ["fo", "foo", "bar", "two"] { look(mut a, s) }
+            a.hunt.what.set("ne")
+            for k in [ui.KeyIn.Up, ui.KeyIn.Up, ui.KeyIn.Up, ui.KeyIn.Down] { key(mut a, k); out.push(a.hunt.what.value.clone()) }
+            // What comes back is searched, and is not a search more.
+            serve(mut a)
+            out.push(shown(a))
+            for _ in 0..2 { key(mut a, .Down); out.push(a.hunt.what.value.clone()) }
+            key(mut a, .Down)
+            out.push("${a.focus() is .Main} ${a.hunt.pick.is_some()}")
+            a.hunt.details = true
+            a.hunt_enter(.Include)
+            a.hunt.include.set("*.vue")
+            a.start_hunt(false)
+            a.hunt.include.set("")
+            key(mut a, .Up)
+            out.push("${a.hunt.include.value} ${a.hunt.what.value}")
+            out
+        }?
+        assert seen == ["two", "bar", "foo", "bar", "a.ts 1:0", "two", "ne", "true true", "*.vue ne"]
+    }
+}
+
+test "clicks and keys go to the matches" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter, std.tasks.PoolTasks } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = ready(dir)?
+            look(mut a, "foo")
+            let out: Vec<str> = []
+            click(mut a, 200.0, row_y(a, 3))
+            out.push(place(a))
+            click(mut a, 200.0, row_y(a, 5), 2)
+            out.push(place(a))
+            // A click on a file closes it.
+            click(mut a, 200.0, row_y(a, 0))
+            out.push(shown(a))
+            key(mut a, .Down)
+            key(mut a, .Down)
+            key(mut a, .Space)
+            out.push(place(a))
+            key(mut a, .Left)
+            key(mut a, .Left)
+            out.push(shown(a))
+            push(mut a, .Collapse)
+            out.push(shown(a))
+            push(mut a, .Expand)
+            key(mut a, .End)
+            key(mut a, .Enter)
+            out.push(place(a))
+            // In the field Enter goes to what is picked, when there is nothing new to search.
+            bolt.app.update(mut a, .Run(.Search(.Show)))
+            key(mut a, .Enter)
+            out.push("${a.seat is .Text}")
+            // The activity bar closes it, and shows the files.
+            click(mut a, 20.0, 35.0 + 3.75 + 33.75 + 10.0)
+            let shut = a.side_open
+            click(mut a, 20.0, 35.0 + 10.0)
+            out.push("$shut ${a.side_open} ${a.view is .Files} ${a.seat is .Side}")
+            out
+        }?
+        assert got == [
+            "~a.ts* foo@16 panel", "b.ts* foo@4 text", ">a.ts b.ts 1:0 c.ts 0:0 1:0", "b.ts* foo@4 panel", "a.ts >b.ts c.ts 0:0 1:0", "a.ts >b.ts c.ts",
+            "b.ts c.ts* foo@4 text", "true", "false true true true",
+        ]
+    }
+}
+
+test "replacing: one, a file, all, in open files and closed ones, and back" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter, std.tasks.PoolTasks } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = ready(dir)?
+            a.open("$dir/a.ts")?
+            look(mut a, "foo")
+            // Without its row nothing is replaced.
+            a.hunt.pick = .Some(a.hunt.rows[1])
+            a.hunt_act(.One)
+            let out: Vec<str> = ["${text(a)} ${a.hunt.replacing}"]
+            push(mut a, .With)
+            a.hunt.with.set("fo")
+            a.seat = .Search
+            a.hunt.focus = .None
+            // The next one of the line has moved, and is picked.
+            key(mut a, .Char { ch: '1' }, ui.Mods { cmd: true, shift: true })
+            out.push(shown(a))
+            key(mut a, .Char { ch: '1' }, ui.Mods { cmd: true, shift: true })
+            out.push("${shown(a)} | ${text(a)} | ${disk(dir, "a.ts")} | ${a.files[0].doc.is_dirty()}")
+            key(mut a, .Char { ch: 'z' }, ui.Mods { cmd: true })
+            out.push("${text(a)} | ${disk(dir, "a.ts")}")
+            a.files[0].doc.redo()
+            // A closed file, on disk.
+            a.hunt.pick = .Some(bolt.app.SearchRow { file: 2 })
+            a.hunt_act(.One)
+            serve(mut a, false)
+            out.push("${shown(a)} | ${disk(dir, "c.ts")}")
+            key(mut a, .Char { ch: 'z' }, ui.Mods { cmd: true })
+            out.push(disk(dir, "c.ts"))
+            a.hunt.with.set("$$1")
+            look(mut a, "foo")
+            push(mut a, .All)
+            let asked = "${a.hunt_question()} ${disk(dir, "c.ts")}"
+            bolt.app.update(mut a, .Answer(.Cancel))
+            serve(mut a, false)
+            out.push("$asked ${disk(dir, "c.ts")}")
+            push(mut a, .All)
+            bolt.app.update(mut a, .Answer(.Yes))
+            serve(mut a, false)
+            out.push("${a.hunt.rows.len()} ${a.hunt_says().0} | ${disk(dir, "a.ts")} | ${disk(dir, "b.ts")} | ${disk(dir, "c.ts")} | ${text(a)}")
+            // A file opened later can take it back, in all of them.
+            a.open("$dir/c.ts")?
+            let clean = !a.files[a.here()].doc.is_dirty()
+            a.seat = .Text
+            a.step_back(true)
+            out.push("$clean ${a.ask == .Some(.Everywhere)}")
+            bolt.app.update(mut a, .Answer(.Yes))
+            serve(mut a, false)
+            out.push("${disk(dir, "a.ts")} | ${disk(dir, "b.ts")} | ${disk(dir, "c.ts")}")
+            out
+        }?
+        assert got == [
+            "foo = foo/bar/  foo() false", "a.ts >0:5 2:2 b.ts 1:0 c.ts 0:0 1:0", "a.ts >2:2 b.ts 1:0 c.ts 0:0 1:0 | fo = fo/bar/  foo() | fo = fo/bar/  foo() | false", "fo = foo/bar/  foo() | fo = foo/bar/  foo()",
+            "a.ts 2:2 >b.ts 1:0 | fo/fo", "foo/foo",
+            "Replace 4 occurrences across 3 files with '$$1'? foo/foo foo/foo",
+            "0 Replaced 4 occurrences across 3 files with '$$1'. | fo = fo/bar/  $$1() | one/$$1 two | $$1/$$1 | fo = fo/bar/  $$1()",
+            "true true", "fo = fo/bar/  foo() | one/foo two | foo/foo",
+        ]
+    }
+}
+
+test "a file found through links as well is replaced once, and the links stay links" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter, std.tasks.PoolTasks } {
+        let got = bolt.files_tests.seen() { dir =>
+            for (to, at) in [("c.ts", "0.ts"), ("c.ts", "1.ts"), ("a.ts", "2.ts")] { bolt.search_tests.link(to, "$dir/$at") }
+            let a = ready(dir)?
+            a.open("$dir/a.ts")?
+            look(mut a, "foo")
+            a.hunt.replacing = true
+            a.hunt.with.set("fo")
+            a.hunt_replace(.None)
+            serve(mut a, false)
+            let kinds = std.text.join(["${(std.sys.Fs.stat("$dir/$n")?).kind is .Symlink}" for n in ["0.ts", "2.ts"]], " ")
+            [disk(dir, "a.ts"), disk(dir, "b.ts"), disk(dir, "c.ts"), kinds, "${a.toasts.is_empty()} ${a.files[0].doc.is_dirty()}"]
+        }?
+        assert got == ["fo = fo/bar/  fo()", "one/fo two", "fo/fo", "true true", "true false"]
+    }
+}
+
+test "a file that has changed is not replaced blindly" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter, std.tasks.PoolTasks } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = ready(dir)?
+            push(mut a, .Regex)
+            a.hunt.regex = true
+            a.hunt.replacing = true
+            look(mut a, "f(o+)")
+            a.hunt.with.set("$$1$$1")
+            std.sys.write_text("$dir/b.ts", "zero\none\nfoo two\n")?
+            a.hunt_act(.All)
+            bolt.app.update(mut a, .Answer(.Yes))
+            serve(mut a, false)
+            let out: Vec<str> = ["${disk(dir, "a.ts")} | ${disk(dir, "b.ts")} | ${a.toasts.items().len} ${a.toasts.items()[0].title}"]
+            // Much shorter than it was.
+            look(mut a, "zero")
+            std.sys.write_text("$dir/b.ts", "")?
+            a.hunt.pick = .Some(a.hunt.rows[1])
+            a.hunt_act(.One)
+            serve(mut a, false)
+            out.push("${disk(dir, "b.ts")}${a.hunt.rows.len()}")
+            look(mut a, "oooo")
+            std.sys.write_text("$dir/a.ts", "")?
+            a.hunt_go(bolt.app.SearchRow { file: 0, hit: .Some(2) }, true)
+            serve(mut a, false)
+            out.push("${a.files.len()} ${a.files[0].doc.main().head}")
+            out
+        }?
+        assert got == ["oooo = oooo/bar/  oooo() | zero/one/foo two | 1 Can't change b.ts", "0", "1 0"]
+    }
+}
+
+test "results follow the files; what was put away stays away until a new search" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter, std.tasks.PoolTasks } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = ready(dir)?
+            a.open("$dir/a.ts")?
+            look(mut a, "foo")
+            // The second match of `c.ts` looks like the first.
+            a.hunt.pick = .Some(bolt.app.SearchRow { file: 2, hit: .Some(1) })
+            a.hunt_act(.Dismiss)
+            let out: Vec<str> = [shown(a)]
+            a.hunt.pick = .Some(bolt.app.SearchRow { file: 1 })
+            a.hunt.focus = .None
+            key(mut a, .Backspace, ui.Mods { cmd: true })
+            out.push(shown(a))
+            a.hunt_toggle(1)
+            a.hunt.pick = .Some(bolt.app.SearchRow { file: 0, hit: .Some(2) })
+            // Unsaved, and searched all the same.
+            a.files[0].doc.put(0, 0, "new\n")
+            bolt.app.update(mut a, .Blink)
+            out.push("${a.next_hunt().is_some()} ${a.hunt.late}")
+            serve(mut a)
+            out.push(shown(a))
+            std.sys.write_text("$dir/c.ts", "\nfoo\nfoo\nfoo()\n")?
+            a.changed([bolt.mail.Change { path: "$dir/c.ts", kind: 2 }], false)
+            a.hunt_toggle(1)
+            serve(mut a)
+            out.push(shown(a))
+            // Git's own files and ignored ones don't matter. Behind another panel it waits.
+            a.tree.set_states([bolt.scout.Mark { path: "$dir/dist", state: bolt.scout.IGNORED }])
+            a.changed([bolt.mail.Change { path: "$dir/dist/x.js", kind: 1 }, bolt.mail.Change { path: "$dir/.git/index", kind: 2 }], false)
+            out.push("${a.next_hunt().is_some()}")
+            a.run(.Explorer)
+            std.sys.write_text("$dir/d.ts", "foo")?
+            a.changed([bolt.mail.Change { path: "$dir/d.ts", kind: 1 }], false)
+            serve(mut a)
+            let hidden = a.hunt.found.len()
+            a.run(.Search(.Show))
+            serve(mut a)
+            out.push("$hidden ${a.hunt.found.len()}")
+            push(mut a, .Refresh)
+            serve(mut a)
+            out.push("${a.hunt_says().0}")
+            out
+        }?
+        assert got == [
+            "a.ts 0:0 0:6 2:2 b.ts 1:0 c.ts >0:0", "a.ts 0:0 0:6 2:2 >c.ts 0:0", "true true", "a.ts 1:0 1:6 >3:2 c.ts", "a.ts 1:0 1:6 >3:2 c.ts 1:0 3:0", "false", "2 3", "8 results in 4 files",
+        ]
+    }
+}
+
+/// Draws the window without showing it, and looks for the fields where the keyboard is sent and where the plan has them.
+fn drawn(a: bolt.app.App) -> str {
+    let w = ui.Scene.open<bolt.app.Msg>(4096, a.w, a.h)
+    let sh = ui.Window.headless(.Dark)
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, { a, mut v => bolt.view.draw(a, mut v) })
+    let out: Vec<str> = []
+    for f in a.hunt_plan().fields {
+        let i = (w.slab.v.decl.find(bolt.view.focus_id(.Search(f.0), 0)) ?? continue).to_u64()
+        let r = w.slab.shown.presented[i]
+        out.push(if std.f32.abs(r.x - f.1.x) < 1.0 && std.f32.abs(r.y - f.1.y) < 1.0 && std.f32.abs(r.h - f.1.h) < 1.0 && r.w <= f.1.w { "here" } else { "${r.x} ${r.y} ${r.w} ${r.h} for ${f.1.x} ${f.1.y} ${f.1.w} ${f.1.h}" })
+    }
+    std.text.join(out, " ")
+}
+
+test "it is drawn with everything on, with odd texts and with little room" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter, std.tasks.PoolTasks } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = ready(dir)?
+            a.theme = bolt.theme.load(std.sys.Fs.read("assets/themes/bolt_dark.json") ?? []) ?? bolt.theme.Theme {}
+            std.sys.Fs.make_dir_all("$dir/été/a very long folder/with another/inside")?
+            std.sys.write_text("$dir/été/a very long folder/with another/inside/è.ts", "\t\tèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèfoo(\n\tüü) 😀\n")?
+            bolt.app.update(mut a, .Run(.Search(.Show)))
+            let out: Vec<str> = [drawn(a)]
+            a.hunt.regex = true
+            look(mut a, "foo(\\(\\n)?")
+            out.push(drawn(a))
+            push(mut a, .With)
+            push(mut a, .Details)
+            a.hunt.with.set("[$$1]\nè")
+            for i in 0..a.hunt.rows.len() { a.hunt.hot = .On(i, .One); a.hunt.pick = .Some(a.hunt.rows[i]); let _ = drawn(a) }
+            out.push(drawn(a))
+            a.side_w = 150.0
+            a.h = 200.0
+            out.push(drawn(a))
+            a.side_w = 240.0
+            a.h = 800.0
+            look(mut a, "(")
+            out.push("${drawn(a)} ${a.hunt_says().1}")
+            out
+        }?
+        assert got == ["here", "here", "here here here here", "here here here here", "here here here here true"]
+    }
+}

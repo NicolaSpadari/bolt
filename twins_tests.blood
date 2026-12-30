@@ -1,0 +1,34 @@
+/// The names of two tags that go together. In these texts `|` is a caret.
+namespace bolt.twins_tests
+
+/// Does the keys in a file; `<` is Backspace.
+fn typed(name: str, text: str, keys: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, bolt.syntax.Sitter } fails { std.sys.IoError, bolt.theme.Bad } {
+    let out = bolt.files_tests.seen() { dir =>
+        let a = bolt.lines_tests.window(dir, name, text)?
+        for i in 0..keys.len() { if keys.byte(i) == '<' { bolt.lines_tests.press(mut a, .Backspace) } else { bolt.lines_tests.write(mut a, keys[i..i + 1].clone()) } }
+        let after = bolt.edit_tests.shown(a.files[0].doc)
+        while a.files[0].doc.undo() {}
+        ["$after${if bolt.edit_tests.shown(a.files[0].doc) == text { "" } else { " not undone" }}"]
+    }?
+    out[0].clone()
+}
+
+test "the name of a tag changes in both" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        assert typed("a.vue", "<template>\n\t<p|><p>a</p></p>\n</template>\n", "re")? == "<template>\n\t<pre|><p>a</p></pre>\n</template>\n"
+        assert typed("a.vue", "<template>\n\t<div class=\"a>b\">a</div|>\n</template>\n", "<<<my-b")? == "<template>\n\t<my-b class=\"a>b\">a</my-b|>\n</template>\n"
+        assert typed("a.html", "<div|></div>", "<<<p")? == "<p|></p>"
+        assert typed("a.tsx", "const a = <Box| on={() => f<Box>()}><Box /></Box>\n", "y")? == "const a = <Boxy| on={() => f<Box>()}><Box /></Boxy>\n"
+    }
+}
+
+test "tags without a pair, and what is no tag, stay alone" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        // It is still being written: the closing tag belongs to the other one.
+        assert typed("a.html", "<div>\n<di|\n</div>", "vs")? == "<div>\n<divs|\n</div>"
+        assert typed("a.html", "<br|></br>", "a")? == "<bra|></br>"
+        assert typed("a.html", "<!-- <p> --><p|>a</p>", "x")? == "<!-- <p> --><px|>a</px>"
+        assert typed("a.ts", "f<ab|>(x)</ab>", "c")? == "f<abc|>(x)</ab>"
+        assert typed("a.html", "<p|></p>", " a")? == "<p a|></p>"
+    }
+}

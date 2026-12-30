@@ -1,0 +1,90 @@
+namespace lab
+
+/// Set by the UI, read by the worker between two files.
+pub linear struct Stop { flag: std.sync.Shared<std.sync.Atomic<bool>> }
+
+pub fn Stop.new() -> Stop { Stop { flag: std.sync.Shared.new_atomic(false) } }
+pub fn Stop.share(s: Stop) -> Stop { Stop { flag: s.flag.share() } }
+pub fn Stop.set(s: Stop) { s.flag.with { f => f.store(true, .Relaxed) } }
+pub fn Stop.is_set(s: Stop) -> bool { s.flag.with { f => f.load(.Relaxed) } }
+pub fn Stop.close(move s: Stop) { let Stop { flag } = move s; std.sync.Shared.release_atomic(move flag) }
+
+pub enum Found { Files { job: u64, names: Vec<str> }, Changed { paths: Vec<str> }, Done { job: u64 } }
+
+pub linear struct Walk { job: u64, root: str, stop: Stop, post: Post<Found> }
+
+/// Runs on its own thread; sends batches of 512 names and looks at `stop` between batches.
+pub fn walk_loop(move w: Walk) needs { std.sys.Fs, std.os.Libc } {
+    let Walk { job, root, stop, post } = move w
+    let it = walk.Walk.new(walk.Options.from_strs([root]))
+    let names: Vec<str> = []
+    while it.next() is .Some(e) {
+        if e.kind is .File { names.push(e.rel.to_str_lossy()) }
+        if names.len() < 512 { continue }
+        if stop.is_set() { break }
+        let _ = post.send(.Files { job, names: std.mem.take(mut names) })
+    }
+    let _ = post.send(.Files { job, names: move names })
+    let _ = post.send(.Done { job })
+    Stop.close(move stop)
+    Post.close(move post)
+}
+
+pub linear struct Eye { root: str, stop: Stop, post: Post<Found> }
+
+/// Owns the watcher. `next_batch` sleeps on the FSEvents pipe, so an idle folder costs nothing;
+/// the 500 ms limit only bounds how long quitting takes.
+pub fn watch_loop(move e: Eye) needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let Eye { root, stop, post } = move e
+    let cfg = watch.Config { ignore: [".git/objects/**", "node_modules/**"], coalesce_ms: 50, gitignore: true }
+    let opened: Option<watch.Watch> = try { .Some(watch.Watch.open(move cfg)?) } catch { std.sys.IoError { .. } => .None }
+    if move opened is .Some(w) {
+        let _ = w.attach(root)
+        let batch: Vec<watch.Event> = []
+        let over: Vec<watch.Overflow> = []
+        while !stop.is_set() {
+            let _ = w.next_batch(mut batch, 500) catch { std.sys.IoError { .. } => break }
+            let paths: Vec<str> = [e.path.clone() for e in batch]
+            if w.take_overflow(mut over) > 0 { paths = [root.clone()] }
+            batch.clear()
+            over.clear()
+            if !paths.is_empty() { let _ = post.send(.Changed { paths: move paths }) }
+        }
+        watch.Watch.close(move w)
+    }
+    Stop.close(move stop)
+    Post.close(move post)
+}
+
+test "a write reaches the mail and stop ends the threads" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live } {
+        let dir = std.r#test.TempDir.with_prefix("lab")?
+        defer { let _ = try std.r#test.TempDir.close(move dir) }
+        let root = std.path.resolve(dir.path())?
+        let m = Mail.open<Found>()?
+        defer Mail.close(move m)
+        let stop = Stop.new()
+        defer Stop.close(move stop)
+        let eye = Eye { root: root.clone(), stop: stop.share(), post: m.post()? }
+        let t = thread(move eye, { move e => watch_loop(move e) }, { move e => {
+            let Eye { root: _, stop, post } = move e
+            Stop.close(move stop)
+            Post.close(move post)
+        } })
+        let batch = std.os.poll_batch(m.fd(), 1)
+        let _ = try std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), 300)
+        let early: Vec<Found> = []
+        m.take(mut early)
+        let _ = try std.sys.write_text("$root/a.txt", "x")
+        let began = std.perf.now_ns()
+        let _ = try std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), 5000)
+        let ms = (std.perf.now_ns() - began) / 1_000_000
+        let got: Vec<Found> = []
+        m.take(mut got)
+        stop.set()
+        if move t is .Some(h) { std.sys.Thread.join(move h) }
+        std.sys.Stdio.eprintln("event after $ms ms")
+        assert got.len() == 1
+        assert got[0] is .Changed { paths } && paths.view_of().any({ p => p.ends_with("a.txt") })
+    }
+}

@@ -1,0 +1,209 @@
+/// In these texts `|` is a caret, and `^` where its selection starts.
+namespace bolt.edit_tests
+
+const TS: str = "typescript"
+
+fn doc(s: str) -> bolt.doc.Doc {
+    let bytes: Vec<u8> = []
+    let carets: Vec<bolt.doc.Caret> = []
+    let from: Option<u64> = .None
+    for b in std.bytes.of_str(s) {
+        if b == '^' { from = .Some(bytes.len()) } else if b == '|' {
+            carets.push(bolt.doc.Caret { anchor: from ?? bytes.len(), head: bytes.len() })
+            from = .None
+        } else { bytes.push(b) }
+    }
+    let d = bolt.doc.Doc.new(move bytes)
+    if !carets.is_empty() { d.carets = move carets }
+    d
+}
+
+fn shown(d: bolt.doc.Doc) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..d.text.len() + 1 {
+        for c in d.carets { if !c.is_empty() && c.anchor == i { out.push_byte('^') } }
+        for c in d.carets { if c.head == i { out.push_byte('|') } }
+        if i < d.text.len() { out.push_byte(d.text.bytes[i]) }
+    }
+    out.to_str() ?? ""
+}
+
+/// Types letter by letter.
+fn typed(s: str, keys: str, lang: str = TS, quiet: bool = false) -> str {
+    let d = doc(s)
+    for i in 0..keys.len() {
+        let here = bolt.doc.Place { lang: lang.clone(), quiet: [quiet for _ in d.carets] }
+        if keys.byte(i) == '\n' { d.enter(here) } else if keys.byte(i) == '\r' { d.backspace(0) } else { d.type_text(keys[i..i + 1].clone(), 0, here) }
+        d.forget_pairs()
+    }
+    shown(d)
+}
+
+fn lined(s: str, down: bool) -> str { let d = doc(s); d.move_lines(down); shown(d) }
+fn copied(s: str, down: bool) -> str { let d = doc(s); d.copy_lines(down); shown(d) }
+fn commented(s: str, lang: str) -> str { let d = doc(s); d.toggle_comment([lang.clone() for _ in d.blocks()]); shown(d) }
+
+test "pairs close, and are stepped over" {
+    assert typed("|", "f(a)") == "f(a)|"
+    assert typed("|", "f(") == "f(|)"
+    assert typed("x = |", "'a'") == "x = 'a'|"
+    assert typed("|", "{[(") == "{[(|)]}"
+    assert typed("|", "(\r") == "|"
+    assert typed("a|\nb|", "(x)") == "a(x)|\nb(x)|"
+}
+
+test "pairs don't close where VS Code doesn't" {
+    assert typed("|foo", "(") == "(|foo"
+    assert typed("don|", "'") == "don'|"
+    assert typed("|)", "(") == "(|)"
+    assert typed("'a| '", "'", TS, true) == "'a'| '"
+    assert typed("|", "'", "") == "'|"
+    // Not put by the editor: typed again.
+    assert typed("(|)", ")") == "()|)"
+}
+
+test "a pair is one step to undo" {
+    let d = doc("a|")
+    d.type_text("(", 0, bolt.doc.Place { lang: TS })
+    assert d.undo()
+    assert shown(d) == "a|"
+}
+
+test "typing a bracket or a quote around a selection keeps it selected" {
+    assert typed("^ab| ^cd|", "(") == "(^ab|) (^cd|)"
+    assert typed("^ab|", "\"") == "\"^ab|\""
+    assert typed("^ |", "(") == "(|"
+}
+
+test "tags close themselves, once" {
+    assert typed("<div class=\"a\"|", ">", "vue") == "<div class=\"a\">|</div>"
+    assert typed("<br|", ">", "html") == "<br>|"
+    assert typed("<Foo /|", ">", "vue") == "<Foo />|"
+    assert typed("<div|\n</div>", ">", "vue") == "<div>|\n</div>"
+    assert typed("a |", ">", "vue") == "a >|"
+    assert typed("a<b|", ">", TS) == "a<b>|"
+}
+
+test "Enter opens a pair and a tag" {
+    assert typed("\tf {|}", "\n") == "\tf {\n\t\t|\n\t}"
+    assert typed("<p>|</p>", "\n", "vue") == "<p>\n\t|\n</p>"
+    assert typed("<p>|", "\n", "vue") == "<p>\n\t|"
+    assert typed("<br>|", "\n", "vue") == "<br>\n|"
+    assert typed("  a|b", "\n") == "  a\n  |b"
+    assert typed("\tif {\n\t\ta\n\t\t|", "}") == "\tif {\n\t\ta\n\t}|"
+}
+
+test "lines move with their carets" {
+    assert lined("a|\nb\nc", true) == "b\na|\nc"
+    assert lined("a\n^b\nc|\nd", false) == "^b\nc|\na\nd"
+    assert lined("a|\nb", false) == "a|\nb"
+    assert lined("a\nb|", true) == "a\nb|"
+    assert lined("a|\nb\nc|\nd", true) == "b\na|\nd\nc|"
+    // The line where the selection only ends stays.
+    assert lined("^a\n|b\nc", true) == "b\n^a\n|c"
+}
+
+test "lines are copied under or over" {
+    assert copied("ab|c\nd", true) == "abc\nab|c\nd"
+    assert copied("ab|c\nd", false) == "ab|c\nabc\nd"
+    assert copied("a\n^b\nc|", true) == "a\nb\nc\n^b\nc|"
+}
+
+test "lines go, open and indent" {
+    let d = doc("abc\nde|f\nghi")
+    d.delete_lines()
+    assert shown(d) == "abc\ngh|i"
+    d.delete_lines()
+    assert shown(d) == "ab|c"
+    let e = doc("\ta|b")
+    e.open_line(true)
+    assert shown(e) == "\tab\n\t|"
+    e.open_line(false)
+    assert shown(e) == "\tab\n\t|\n\t"
+    let f = doc("^a\n\n  b|")
+    f.indent(true)
+    assert shown(f) == "  ^a\n\n    b|"
+    f.indent(false)
+    assert shown(f) == "^a\n\n  b|"
+}
+
+test "comments go on and off by language" {
+    assert commented("\ta|", TS) == "\t// a|"
+    assert commented("\t// a|", TS) == "\ta|"
+    assert commented("^  a\n\n    b|", TS) == "^  // a\n\n  //   b|"
+    assert commented("^// a\nb|", TS) == "// ^// a\n// b|"
+    assert commented("  <p>|</p>", "vue") == "  <!-- <p>|</p> -->"
+    assert commented("  <!-- <p>|</p> -->", "vue") == "  <p>|</p>"
+    assert commented("a: b|", "css") == "/* a: b| */"
+    assert commented("|", TS) == "// |"
+    assert commented("a|", "") == "a|"
+}
+
+test "brackets find their partner" {
+    let here = bolt.doc.Place { lang: TS }
+    let d = doc("a(b[c](d))")
+    assert d.brackets(1, here, { _ => .None }) == .Some((1, 9))
+    assert d.brackets(10, here, { _ => .None }) == .Some((9, 1))
+    assert d.brackets(3, here, { _ => .None }) == .Some((3, 5))
+    assert d.brackets(0, here, { _ => .None }) == .None
+}
+
+test "carets above and below, and every occurrence" {
+    let d = doc("abc\nabc\nab")
+    d.carets = [bolt.doc.Caret.at(3)]
+    d.add_line_caret(true)
+    d.add_line_caret(true)
+    assert shown(d) == "abc|\nabc|\nab|"
+    d.carets = [bolt.doc.Caret.at(1)]
+    d.select_each()
+    assert shown(d) == "^abc|\n^abc|\nab"
+}
+
+test "searching: case, words, patterns and their groups" {
+    let f = bolt.find.Find { open: true }
+    let text = std.bytes.of_str("Foo foo food a.b axb")
+    f.what.set("foo")
+    f.search(text, "x", 1, true)
+    assert f.hits.len() == 3
+    f.word = true
+    f.search(text, "x", 1, true)
+    assert f.hits.len() == 2
+    f.case = true
+    f.search(text, "x", 1, true)
+    assert f.hits.len() == 1
+    assert f.which(4, 7) == .Some(0)
+    f = bolt.find.Find { open: true }
+    f.what.set("a.b")
+    f.search(text, "x", 1, true)
+    assert f.hits.len() == 1
+    f.regex = true
+    f.what.set("(\\w)o+")
+    f.with.set("$1\\t")
+    f.search(text, "x", 1, true)
+    let new = f.replacements("Foo foo food a.b axb")
+    assert new.len() == f.hits.len()
+    assert new[0] == std.bytes.of_str("F\t")
+    f.what.set("(")
+    f.search(text, "x", 1, true)
+    assert !f.wrong.is_empty()
+    assert f.hits.is_empty()
+}
+
+test "what replaces a match: groups, escapes, case" {
+    let groups: Vec<Option<str>> = [.Some("foo-Bar"), .Some("foo"), .Some("Bar"), .None]
+    for c in [("$2px", "Barpx"), ("$1$2", "fooBar"), ("[$&] [$0]", "[foo-Bar] [foo-Bar]"), ("$3|$4|$$$$1", "|$4|$$1"), ("$12", "foo2"), ("a\\nb\\\\n", "a\nb\\n"), ("\\u$1 \\U$2 \\l\\U$2", "Foo BAR bAR"), ("\\d \\ux", "\\d \\ux")] {
+        assert bolt.find.expand(c.0, groups) == c.1
+    }
+}
+
+test "patterns that look around" {
+    let text = std.bytes.of_str("foobar foobaz xbar")
+    let p = bolt.find.pattern("foo(?=ba(z))", bolt.find.How { regex: true })?
+    let out: Vec<regex.Span> = []
+    p.all(text, mut out)
+    assert out.len() == 1
+    assert out[0].lo == 7
+    assert out[0].hi == 10
+    assert p.groups(text, out[0]) == [.Some("foo"), .Some("z")]
+    assert (try bolt.find.pattern("(", bolt.find.How { regex: true })).is_err()
+}

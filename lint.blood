@@ -1,0 +1,84 @@
+/// The programs that check and fix code. The editor knows none of them by name: each is a language server that says by itself how its
+/// "fix all" is called. What only one of them wants is here: to drop a linter, delete its part and its folder in `servers`.
+namespace bolt.lint
+
+/// A linter to start: `script` runs with node, `answers` are for questions of its own.
+pub struct Linter { pub name: str, pub script: str, pub langs: Vec<str>, pub settings: str, pub answers: Vec<(str, str)> = [], pub cares: Vec<str> = [] }
+
+/// The linters that the project of `file` has among its packages. `home` is where our servers are.
+pub fn of(root: str, file: str, home: str) -> Vec<Linter> needs { std.sys.Fs } {
+    let out: Vec<Linter> = []
+    if version(root, file, "eslint") is .Some(v) { out.push(eslint(root, home, eslint_flags(v, eslint_flat(root, file, v)))) }
+    if version(root, file, "stylelint").is_some() { out.push(stylelint(home)) }
+    out
+}
+
+/// Major and minor of a package in a folder between the file and the root: a repository can hold several projects.
+pub fn version(root: str, file: str, package: str) -> Option<(u64, u64)> needs { std.sys.Fs } {
+    let dir = std.path.parent(file) ?? return .None
+    while bolt.app.under(dir, root) {
+        let found: Option<str> = try std.sys.Fs.read_text("$dir/node_modules/$package/package.json")
+        if found is .Some(text) {
+            let v = std.json.Value.parse(text) ?? return .Some((0, 0))
+            let said = if v.get_view("version") is .Some(x) { x.as_str() ?? "" } else { "" }
+            let parts = said.split(".")
+            return .Some((std.num.parse_u64(parts[0]) ?? 0, if parts.len() > 1 { std.num.parse_u64(parts[1]) ?? 0 } else { 0 }))
+        }
+        dir = std.path.parent(dir) ?? return .None
+    }
+    .None
+}
+
+/// Whether a file has a Prettier: in the nearest folder with a `package.json` and one among its packages, as in Bolt, also above the project.
+pub fn prettier(file: str) -> bool needs { std.sys.Fs } {
+    if file.contains("/node_modules/") { return false }
+    let dir = std.path.parent(file) ?? return false
+    loop {
+        if (std.sys.Fs.exists("$dir/package.json") ?? false) && (std.sys.Fs.exists("$dir/node_modules/prettier/package.json") ?? false) { return true }
+        if dir == "/" { return false }
+        dir = std.path.parent(dir) ?? return false
+    }
+}
+
+/// Whether the nearest configuration of ESLint is a flat one; `None` when there is none.
+fn eslint_flat(root: str, file: str, v: (u64, u64)) -> Option<bool> needs { std.sys.Fs } {
+    let dir = std.path.parent(file) ?? return .None
+    while bolt.app.under(dir, root) {
+        if v.0 > 8 || v.0 == 8 && v.1 >= 21 { for end in ["js", "mjs", "cjs", "ts", "mts", "cts"] { if std.sys.Fs.exists("$dir/eslint.config.$end") ?? false { return .Some(true) } } }
+        for end in ["", ".js", ".cjs", ".yaml", ".yml", ".json"] { if std.sys.Fs.exists("$dir/.eslintrc$end") ?? false { return .Some(false) } }
+        dir = std.path.parent(dir) ?? return .None
+    }
+    .None
+}
+
+/// The server finds the configuration by itself, but for two cases: the first versions with flat ones, and version 9 with an old one.
+/// Set in any other, some versions find nothing.
+pub fn eslint_flags(v: (u64, u64), flat: Option<bool>) -> str {
+    if v.0 == 8 && v.1 >= 21 && v.1 < 57 && flat == .Some(true) { return "\"experimental\":{\"useFlatConfig\":true}," }
+    if v.0 == 9 && flat == .Some(false) { return "\"useFlatConfig\":false," }
+    ""
+}
+
+/// ESLint itself is the project's.
+fn eslint(root: str, home: str, flags: str) -> Linter {
+    let folder = "{\"uri\":${bolt.lsp.quote(bolt.lsp.uri_of(root))},\"name\":${bolt.lsp.quote(std.path.file_name(root) ?? root.clone())}}"
+    Linter {
+        name: "eslint"
+        script: "$home/eslint/server.js"
+        langs: ["vue", "typescript", "tsx", "json", "yaml", "html", "css", "scss"]
+        settings: "{$flags\"validate\":\"on\",\"run\":\"onType\",\"nodePath\":null,\"onIgnoredFiles\":\"off\",\"rulesCustomizations\":[],\"problems\":{},\"workingDirectory\":{\"mode\":\"auto\"},\"workspaceFolder\":$folder,\"codeActionOnSave\":{\"enable\":true},\"codeAction\":{\"disableRuleComment\":{\"enable\":true,\"location\":\"separateLine\"},\"showDocumentation\":{\"enable\":false}}}"
+        answers: [("eslint/noConfig", "{}"), ("eslint/noLibrary", "{}"), ("eslint/openDoc", "{}")]
+        cares: ["eslint.config.", ".eslintrc", ".eslintignore", "package.json"]
+    }
+}
+
+/// Stylelint itself is the project's too.
+fn stylelint(home: str) -> Linter {
+    Linter {
+        name: "stylelint"
+        script: "$home/node_modules/@stylelint/language-server/bin/stylelint-language-server.mjs"
+        langs: ["css", "scss", "vue"]
+        settings: "{\"stylelint\":{\"validate\":[\"css\",\"scss\",\"vue\"],\"snippet\":[]}}"
+        cares: [".stylelintrc", "stylelint.config.", "package.json"]
+    }
+}

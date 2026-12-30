@@ -1,0 +1,82 @@
+/// What the Enter key goes on with: comments and lists. The rules are Zed's.
+namespace bolt.doc
+
+/// `lead` starts the new line, `last` the one after it, where the rest goes. With `stays` there is no new line: `lead` takes the place of
+/// an item left empty, one step out, or nothing does.
+struct Going { lead: Vec<u8>, last: Option<Vec<u8>> = .None, stays: bool = false }
+
+/// `at` is on `line`, the caret is the `n`th.
+fn Doc.goes_on(d: Doc, line: u64, at: u64, here: Place, n: u64) -> Option<Going> {
+    let ink = d.ink(line)
+    let end = d.text.line_end(line)
+    if ink == end { return .None }
+    if here.lang == "markdown" || here.lang == "markdown_inline" { return d.next_item(ink, end, at) }
+    let noted = n < here.notes.len() && here.notes[n]
+    if n < here.quiet.len() && here.quiet[n] && !noted { return .None }
+    let (mark, close) = comment_marks(here.lang)
+    if close.is_empty() && !mark.is_empty() && d.has(ink, end, mark) && at >= ink + mark.len() { return .Some(Going { lead: std.bytes.of_str("$mark ") }) }
+    if !noted || !documented(here.lang) { return .None }
+    let first = d.has(ink, end, "/**") && at >= ink + 3
+    if !first && !(d.has(ink, end, "*") && at > ink) { return .None }
+    let shut = find(d.text.bytes.view_of()[0..end], std.bytes.of_str("*/"), ink)
+    if shut is .Some(k) { if at > k { return .None } }
+    .Some(Going { lead: std.bytes.of_str(if first { " * " } else { "* " }), last: if first && shut.is_some() { .Some(if shut == .Some(at) { [' '] } else { [] }) } else { .None } })
+}
+
+fn documented(lang: str) -> bool { lang == "typescript" || lang == "tsx" }
+
+fn Doc.next_item(d: Doc, ink: u64, end: u64, at: u64) -> Option<Going> {
+    let mark: u64 = 0
+    let next = ""
+    for m in ["- [ ] ", "- [x] ", "- [X] ", "- ", "* ", "+ "] { if mark == 0 && d.has(ink, end, m) { mark = m.len(); next = if mark > 2 { "- [ ] " } else { m.clone() } } }
+    let number: Option<u64> = .None
+    if mark == 0 {
+        let k = ink
+        while k < end && d.text.bytes[k] >= '0' && d.text.bytes[k] <= '9' { k += 1 }
+        if k == ink || k > ink + 9 || !d.has(k, end, ". ") { return .None }
+        number = .Some(std.num.parse_u64(std.text.from_utf8_slice(d.text.bytes.view_of()[ink..k]) ?? "") ?? 0)
+        mark = k + 2 - ink
+    }
+    let from = ink + mark
+    if d.text.bytes.view_of()[from..end].any({ b => class(b) != 0 }) {
+        if at < from { return .None }
+        if number is .Some(n) { next = "${n + 1}. " }
+        return .Some(Going { lead: std.bytes.of_str(next) })
+    }
+    if at != from { return .None }
+    // An item without words ends the list, or goes one step out.
+    if number.is_some() { next = "1. " }
+    .Some(Going { lead: if ink == d.text.line_start(d.text.line_of(ink)) { [] } else { std.bytes.of_str(next) }, stays: true })
+}
+
+/// The indentation of a line, one step less.
+fn Doc.indent_less(d: Doc, line: u64) -> Vec<u8> {
+    let was = d.indent_of(line)
+    let n = was.len()
+    let cut: u64 = 0
+    while cut < n && cut < d.tab && was[n - 1 - cut] == ' ' { cut += 1 }
+    was.truncate(n - (if cut == 0 { std.num.min(n, 1) } else { cut }))
+    was
+}
+
+/// After the end of a comment of several lines the indentation is that of its first one.
+fn Doc.closed_note(d: Doc, line: u64, at: u64) -> Option<Vec<u8>> {
+    let ink = d.ink(line)
+    if !d.has(ink, at, "*/") || d.text.bytes.view_of()[ink + 2..d.text.line_end(line)].any({ b => class(b) != 0 }) { return .None }
+    let k = line
+    while k > 0 {
+        k -= 1
+        if d.has(d.ink(k), d.text.line_end(k), "/*") { return .Some(d.indent_of(k)) }
+        if !d.has(d.ink(k), d.text.line_end(k), "*") { return .None }
+    }
+    .None
+}
+
+/// A `*` that opens a comment, which then is closed too.
+fn Doc.opens_note(d: Doc, here: Place) -> bool {
+    if !documented(here.lang) || here.quiet.contains(true) { return false }
+    d.carets.view_of().all({ x =>
+        let next: u8 = if x.head < d.text.len() { d.text.bytes[x.head] } else { '\n' }
+        x.is_empty() && x.head > 0 && d.text.bytes[x.head - 1] == '/' && class(next) == 0
+    })
+}

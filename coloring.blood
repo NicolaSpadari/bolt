@@ -1,0 +1,46 @@
+/// Colors from the language servers, over those of the syntax: a token without a color in the theme leaves what is there.
+namespace bolt.app
+
+/// Asks for the tokens of file `i`, when its text is not the one they were asked for. The server with the fewest languages answers.
+fn App.ask_tokens(mut a: App, i: u64) {
+    let version = a.files[i].doc.version
+    if !a.settings.semantic || a.files[i].tinted == .Some(version) { return }
+    let path = a.files[i].path.clone()
+    let who: Option<u64> = .None
+    for k in 0..a.servers.len() {
+        if !a.servers[k].tints() || !a.servers[k].speaks(a.files[i].lang) || !a.servers[k].open.contains(path) { continue }
+        if a.servers[k].langs.len() < (if who is .Some(w) { a.servers[w].langs.len() } else { std.u64.MAX }) { who = .Some(k) }
+    }
+    let k = who ?? return
+    a.files[i].tinted = .Some(version)
+    // The first time what is on screen comes before the rest.
+    let lines: Option<(u64, u64)> = .None
+    if a.files[i].tokens.is_empty() { for p in 0..a.panes.len() { if a.panes[p].tabs[a.panes[p].active].file == i { lines = .Some(a.visible(a.frame_of(p))) } } }
+    a.servers[k].tokens(path, version, lines)
+}
+
+/// The tokens of a file, or with `part` only those on screen, which count until the others are there.
+fn App.take_tokens(mut a: App, k: u64, path: str, version: u64, part: bool, data: Vec<u32>) {
+    let i = a.files.view_of().find_index({ t => t.path == path }) ?? return
+    // Those of an older text are asked again already; the ones there have followed the edits.
+    if a.files[i].doc.version != version || !a.settings.semantic || part && !a.files[i].tokens.is_empty() { return }
+    a.files[i].tokens = bolt.semantic.read(a.files[i].doc.text, data, a.servers[k].legend, a.theme.names)
+    a.repaint(i)
+}
+
+/// A server that is still reading the project knows no tokens: when it tells problems it is asked again.
+fn App.miss_tokens(mut a: App, i: u64) { if a.files[i].tokens.is_empty() && a.files[i].tinted == .Some(a.files[i].doc.version) { a.files[i].tinted = .None; a.ask_tokens(i) } }
+
+fn App.follow_tokens(mut a: App, i: u64) { if !a.files[i].tokens.is_empty() { for s in a.files[i].doc.splices { bolt.semantic.follow(mut a.files[i].tokens, s.edit.start, s.edit.old_end, s.text) } } }
+
+fn App.repaint(mut a: App, i: u64) { for p in mut a.panes { for t in mut p.tabs { if t.file == i { t.painted = 0 } } } }
+
+/// The setting may have changed since the last turn.
+fn App.heed_tokens(mut a: App, i: u64) {
+    if a.files[i].tinting == a.settings.semantic { return }
+    a.files[i].tinting = a.settings.semantic
+    a.files[i].tokens.clear()
+    a.files[i].tinted = .None
+    a.files[i].pull_at = std.perf.now_ns()
+    a.repaint(i)
+}

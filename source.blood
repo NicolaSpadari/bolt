@@ -1,0 +1,651 @@
+/// Source Control: what changed, the message, the button that commits, publishes or syncs, and the status bar's part of git.
+/// The rules are VS Code's, the choices Bolt's (`notes/features.md` 1 to 3).
+namespace bolt.app
+
+/// What the sidebar shows.
+@derive(Copy, Eq)
+pub enum View { Files, Search, Git }
+
+pub const HEAD_H: f32 = 30.0
+pub const SOURCE_ROW: f32 = 26.25
+pub const BOX_LINE: f32 = 18.0
+pub const BOX_FONT: f32 = 12.0
+pub const SMALL_BUTTON: f32 = 20.63
+const BOX_MOST: u64 = 10
+const MORE_W: f32 = 18.75
+
+/// What is under the pointer in the panel.
+@derive(Copy, Eq)
+pub enum Hit { Nothing, Do(Cmd), Message, Main, More, Line(u64), Act(u64, Cmd) }
+
+/// What the big button does.
+@derive(Copy, Eq)
+pub enum Main { Off, Commit, Publish, Sync }
+
+/// A line of the list: the head of a group with its `count`, or one of its rows, by its place in `state.rows`.
+@derive(Copy, Eq)
+pub struct Listed { pub group: bolt.repo.Group, pub row: Option<u64> = .None, pub count: u64 = 0 }
+
+/// What git wants to know before it goes on. `act` follows a yes, `other` the second button, when `no` has a name for it.
+pub struct Doubt { pub title: str, pub text: str, pub yes: str, pub no: str = "", pub act: bolt.repo.Act, pub other: Option<bolt.repo.Act> = .None }
+
+pub struct Source {
+    pub state: bolt.repo.State = bolt.repo.State {}
+    pub message: bolt.pad.Pad = bolt.pad.Pad {}
+    /// The message git had prepared, the last time it changed.
+    prepared: str = ""
+    /// Groups that are closed.
+    pub shut: Vec<bolt.repo.Group> = []
+    pub top: f32 = 0.0
+    box_top: u64 = 0
+    pub pick: Option<(bolt.repo.Group, str)> = .None
+    pub hot: Hit = .Nothing
+    /// What git is doing for the button, and since when it is at work.
+    pub busy: str = ""
+    pub since: Option<u64> = .None
+    /// When the bar that says so goes away: a little after, so that one thing after the other is one bar.
+    rests: Option<u64> = .None
+    /// One reading at a time. What is read while git changes something is `void`.
+    reading: bool = false
+    again: bool = false
+    void: bool = false
+    pub doubt: Option<Doubt> = .None
+    pub picking: Picking = .Checkout
+    /// The ones on offer in the finder, by their place in `refs`.
+    offered: Vec<u64> = []
+    pub only: Only = .All
+    /// The branch git is going to.
+    pub going: str = ""
+    /// What commits say, as far as it was asked.
+    told: Vec<bolt.repo.Told> = []
+    pub refs: Vec<bolt.repo.Ref> = []
+    pub stashes: Vec<bolt.repo.Stash> = []
+    pub past: Vec<bolt.repo.Past> = []
+    pub touched: Vec<bolt.repo.Row> = []
+    /// What was asked about who wrote the lines: a path and a commit.
+    blaming: Option<(str, str)> = .None
+    /// Still to come from the thread.
+    pub looking: bool = false
+    /// The parts of the status bar and how wide their texts are, once measured.
+    pub foot: Vec<(Foot, str)> = []
+    pub foot_w: Vec<f32> = []
+    pub foot_hot: Option<Foot> = .None
+}
+
+/// The panel's parts, from the top. `rows` are the ones of the message, `cols` the characters in each.
+pub struct Plan { pub head: ui.Rect, pub message: ui.Rect, pub main: ui.Rect, pub more: ui.Rect, pub list: ui.Rect, pub rows: Vec<(u64, u64)>, pub cols: u64 }
+
+pub fn App.plan(a: App) -> Plan {
+    let s = a.frame().side
+    let w = std.num.max(s.w - 16.0, 40.0)
+    let cols = std.num.max(((w - 13.0) / a.box_cell()).to_u64(), 4)
+    let rows = a.source.message.rows(cols)
+    let h = std.num.min(rows.len(), BOX_MOST).to_f32() * BOX_LINE + 8.0
+    let y = s.y + HEAD_H + 7.5
+    let under = y + h + 5.63
+    let list = under + SMALL_BUTTON + 7.5
+    Plan {
+        head: ui.Rect { x: s.x, y: s.y, w: s.w - 1.0, h: HEAD_H }
+        message: ui.Rect { x: s.x + 7.5, y, w, h }
+        main: ui.Rect { x: s.x + 7.5, y: under, w: w - MORE_W, h: SMALL_BUTTON }
+        more: ui.Rect { x: s.x + 7.5 + w - MORE_W, y: under, w: MORE_W, h: SMALL_BUTTON }
+        list: ui.Rect { x: s.x, y: list, w: s.w - 1.0, h: std.num.max(s.y + s.h - list, 0.0) }
+        rows: move rows
+        cols
+    }
+}
+
+/// The width of a character in the message.
+pub fn App.box_cell(a: App) -> f32 { a.cell * BOX_FONT / a.settings.font_size }
+
+pub fn App.box_from(a: App, rows: u64) -> u64 { std.num.min(a.source.box_top, rows - std.num.min(rows, BOX_MOST)) }
+
+pub fn App.box_glow(a: App) -> f32 { if a.seat is .Git && a.view is .Git && a.side_open && a.focus() is .Main { a.glow() } else { 0.0 } }
+
+pub fn App.listed(a: App) -> Vec<Listed> {
+    let out: Vec<Listed> = []
+    for g in [bolt.repo.Group.Merge, bolt.repo.Group.Staged, bolt.repo.Group.Changes] {
+        let own: Vec<u64> = [i for i in 0..a.source.state.rows.len() if a.source.state.rows[i].group == g]
+        if own.is_empty() && !(g is .Changes) { continue }
+        out.push(Listed { group: g, count: own.len() })
+        if !a.source.shut.contains(g) { for i in own { out.push(Listed { group: g, row: .Some(i) }) } }
+    }
+    out
+}
+
+/// Buttons of a side, from the right edge `end` in.
+fn buttons(cmds: Vec<Cmd>, end: f32, y: f32, h: f32) -> Vec<(Cmd, ui.Rect)> {
+    let out: Vec<(Cmd, ui.Rect)> = []
+    let x = end - cmds.len().to_f32() * (SMALL_BUTTON + 1.88) + 1.88
+    for c in cmds { out.push((c, ui.Rect { x, y: y + (h - SMALL_BUTTON) / 2.0, w: SMALL_BUTTON, h: SMALL_BUTTON })); x += SMALL_BUTTON + 1.88 }
+    out
+}
+
+pub fn App.head_buttons(a: App) -> Vec<(Cmd, ui.Rect)> {
+    let s = a.frame().side
+    buttons([.GitRefresh, .GitUndo, .GitMerge, .GitMore], s.x + s.w - 7.5, s.y, HEAD_H - 1.0)
+}
+
+/// What can be done to line `l` of the list, which starts at `y`.
+pub fn App.line_buttons(a: App, l: Listed, y: f32) -> Vec<(Cmd, ui.Rect)> {
+    let s = a.frame().side
+    let cmds: Vec<Cmd> = []
+    if l.row is .Some(i) { if !(a.source.state.rows[i].kind is .Deleted) { cmds.push(.GitOpen) } } else if l.count == 0 { return [] }
+    if l.group is .Changes { cmds.push(.GitDiscard) }
+    cmds.push(if l.group is .Staged { .GitUnstage } else { .GitStage })
+    buttons(cmds, s.x + s.w - (if l.row.is_some() { 4.75 } else { 30.0 }), y, SOURCE_ROW)
+}
+
+fn App.list_top(a: App, n: u64) -> f32 { std.num.clamp(a.source.top, 0.0, std.num.max(n.to_f32() * SOURCE_ROW - a.plan().list.h, 0.0)) }
+
+/// How far the list is scrolled, which may have got shorter since.
+pub fn App.source_top(a: App) -> f32 { a.list_top(a.listed().len()) }
+
+fn App.source_hit(a: App, x: f32, y: f32) -> Hit {
+    if a.source.state.root.is_empty() { return .Nothing }
+    for b in a.head_buttons() { if inside(b.1, x, y) { return .Do(b.0) } }
+    let p = a.plan()
+    if inside(p.message, x, y) { return .Message }
+    if inside(p.main, x, y) { return .Main }
+    if inside(p.more, x, y) { return .More }
+    if !inside(p.list, x, y) { return .Nothing }
+    let lines = a.listed()
+    let top = a.list_top(lines.len())
+    let i = ((y - p.list.y + top) / SOURCE_ROW).to_u64()
+    if i >= lines.len() { return .Nothing }
+    for b in a.line_buttons(lines[i], p.list.y + i.to_f32() * SOURCE_ROW - top) { if inside(b.1, x, y) { return .Act(i, b.0) } }
+    .Line(i)
+}
+
+/// The pointer is on something that waits for git.
+fn App.source_off(a: App) -> bool { match a.source.hot { .Main => a.main_button().1 is .Off, .More => a.git_busy(), .Do(c) => a.git_busy() && acts_on_git(c), .Act(_, c) => a.git_busy() && acts_on_git(c), _ => false } }
+
+/// Where a button is, and what it is called, for its tooltip.
+pub fn App.source_tip(a: App) -> Option<(str, ui.Rect)> {
+    match a.source.hot {
+        .Do(c) => { for b in a.head_buttons() { if b.0 == c { return .Some((words(c).0, b.1)) } }; .None }
+        .Act(i, c) => {
+            let lines = a.listed()
+            if i >= lines.len() { return .None }
+            let head = lines[i].row.is_none()
+            for b in a.line_buttons(lines[i], a.plan().list.y + i.to_f32() * SOURCE_ROW - a.list_top(lines.len())) {
+                if b.0 == c { return .Some((match c { .GitStage => if head { "Stage All Changes" } else { "Stage Changes" }, .GitUnstage => if head { "Unstage All Changes" } else { "Unstage Changes" }, .GitDiscard => if head { "Discard All Changes" } else { "Discard Changes" }, _ => "Open File" }, b.1)) }
+            }
+            .None
+        }
+        .More => .Some(("More Actions…", a.plan().more))
+        _ => .None
+    }
+}
+
+/// The big button: its words, and what it does.
+pub fn App.main_button(a: App) -> (str, Main) {
+    let s = a.source.state
+    if !a.source.busy.is_empty() { return (a.source.busy.clone(), .Off) }
+    if !s.rows.is_empty() || s.merging { return ("Commit", .Commit) }
+    if s.branch.is_empty() || s.remotes.is_empty() { return ("Commit", .Off) }
+    if s.upstream.is_empty() { return ("Publish Branch", .Publish) }
+    if s.ahead + s.behind > 0 { return ("Sync Changes${if s.behind > 0 { " ${s.behind}↓" } else { "" }}${if s.ahead > 0 { " ${s.ahead}↑" } else { "" }}", .Sync) }
+    ("Commit", .Off)
+}
+
+/// What the empty message says.
+pub fn App.box_hint(a: App) -> str { if a.source.state.branch.is_empty() { "Message (⌘⏎ to commit)" } else { "Message (⌘⏎ to commit on \"${a.source.state.branch}\")" } }
+
+/// Asks git how things are, once at a time.
+fn App.want_source(mut a: App) {
+    if a.root.is_empty() { return }
+    if a.source.reading { a.source.again = true; return }
+    a.source.reading = true
+    a.reads.push(.Read(a.root.clone()))
+}
+
+pub fn App.take_source(mut a: App, move state: bolt.repo.State) {
+    a.source.reading = false
+    let old = std.mem.replace(mut a.source.void, false)
+    if !old { a.set_source(move state) }
+    if std.mem.replace(mut a.source.again, false) || old { a.want_source() }
+}
+
+fn App.set_source(mut a: App, move state: bolt.repo.State) {
+    a.source.state = move state
+    a.want_sides([i for i in 0..a.files.len()])
+    a.want_blame()
+    if a.source.state.rows.is_empty() { a.source.shut.clear() }
+    // Git's message for a merge comes and goes with it, and never over what was typed.
+    let now = a.source.state.message.clone()
+    if now != a.source.prepared {
+        let there = a.source.message.text()
+        if there.is_empty() || there == a.source.prepared { a.source.message.set(now) }
+        a.source.prepared = now
+    }
+}
+
+/// Tells git to do something. What talks to a remote waits for nobody: another one meanwhile is ignored.
+fn App.tell_git(mut a: App, act: bolt.repo.Act) {
+    if a.source.state.root.is_empty() && !(act is .Clone { .. }) { return }
+    let busy = match act {
+        .Commit { .. } => "Committing…"
+        .Fetch => "Fetching…"
+        .Pull { .. } => "Pulling…"
+        .Push { .. } => "Pushing…"
+        .Sync => "Syncing…"
+        .DeleteRemote(_) => "Deleting…"
+        .Checkout(_) => "Switching…"
+        .Clone { .. } => "Cloning…"
+        _ => ""
+    }
+    if !busy.is_empty() && !a.source.busy.is_empty() { return }
+    if !busy.is_empty() { a.source.busy = busy }
+    if act is .Checkout(r) { a.source.going = r.name.clone() } else if act is .Create { name, .. } { a.source.going = name.clone() }
+    a.source.rests = .None
+    if a.source.since.is_none() { a.source.since = .Some(a.now) }
+    a.deeds += 1
+    a.acts.push(.Do(a.root.clone(), act.clone()))
+}
+
+/// Takes how it went.
+pub fn App.take_acted(mut a: App, move r: bolt.repo.Report, move state: bolt.repo.State) {
+    a.source.void = a.source.reading
+    a.set_source(move state)
+    a.deeds -= std.num.min(a.deeds, 1)
+    if r.act is .Commit { .. } | .Fetch | .Pull { .. } | .Push { .. } | .Sync | .DeleteRemote(_) | .Checkout(_) | .Clone { .. } { a.source.busy = "" }
+    if r.act is .Checkout(_) | .Create { .. } { a.source.going = "" }
+    // The lists on screen follow.
+    if a.finder.open && a.finder.kind() is .Refs { if a.source.picking.of_refs() { a.reads.push(.Refs(a.root.clone())) } else if a.source.picking.of_stashes() { a.look_stashes() } }
+    if a.deeds == 0 { a.source.rests = .Some(std.perf.now_ns() + GIT_REST_NS); a.source.busy = "" }
+    if r.committed { a.source.message.set(""); a.source.box_top = 0 }
+    if !r.message.is_empty() { a.source.message.set(r.message) }
+    if !r.doubt.is_empty() { a.source.doubt = .Some(doubt_of(r)); a.ask = .Some(.Git); return }
+    if !r.ok { a.complain(r.said); return }
+    if r.act is .Clone { path, .. } { a.effects.push(.Folder(path.clone())) }
+    if !r.note.is_empty() { a.tell(r.note, if r.url.is_empty() { .None } else { .Some(.Browse(r.url.clone())) }) }
+}
+
+const GIT_REST_NS: u64 = 300_000_000
+
+fn App.rest_git(mut a: App) { if a.source.rests is .Some(at) { if a.now >= at { a.source.rests = .None; a.source.since = .None } } }
+
+/// Git is talking to another machine.
+pub fn App.far_away(a: App) -> bool { !a.source.busy.is_empty() && a.source.busy != "Committing…" && a.source.busy != "Switching…" }
+
+/// The menu beside the big button is open.
+pub fn App.commit_open(a: App) -> bool { if a.context is .Some(c) { c.items == COMMITS } else { false } }
+
+const COMMITS: [Option<Cmd>; 4] = [.Some(.GitCommit), .Some(.GitAmend), .Some(.GitCommitPush), .Some(.GitCommitSync)]
+
+fn doubt_of(r: bolt.repo.Report) -> Doubt {
+    let (title, yes) = match r.act {
+        .Erase(p) => ("Discard Changes", if p.len() == 1 { "Delete File" } else { "Delete All ${p.len()} Files" })
+        .Undo { .. } => ("Are you sure?", "Uncommit")
+        .Delete { .. } => ("Delete Branch", "Delete Branch")
+        _ => ("Source Control", "Yes")
+    }
+    Doubt { title, text: r.doubt.clone(), yes, act: r.act.clone() }
+}
+
+fn App.doubt(mut a: App, title: str, text: str, yes: str, act: bolt.repo.Act) {
+    a.source.doubt = .Some(Doubt { title: title.clone(), text: text.clone(), yes: yes.clone(), act: act.clone() })
+    a.ask = .Some(.Git)
+}
+
+fn App.answer_git(mut a: App, by: Answer) {
+    let .Some(d) = std.mem.take(mut a.source.doubt) else { return }
+    if by is .Yes { a.tell_git(d.act) }
+    if by is .No { if d.other is .Some(x) { a.tell_git(x) } }
+}
+
+/// Commits what is staged, or everything when nothing is. Without a message it asks for one.
+fn App.commit(mut a: App, amend: bool, then: bolt.repo.Then) {
+    let rows = a.source.state.rows.clone()
+    if a.source.state.root.is_empty() || !a.source.busy.is_empty() { return }
+    if rows.view_of().any({ r => r.group is .Merge }) { a.warn("There are still merge conflicts. Resolve and stage them before committing."); return }
+    let message = a.source.message.text()
+    if message.trim().is_empty() && !amend { a.show_view(.Git); return }
+    if rows.is_empty() && !amend && !a.source.state.merging { a.warn("There are no changes to commit."); return }
+    let all = !rows.is_empty() && !rows.view_of().any({ r => r.group is .Staged })
+    // What is only in the editor has to be on disk to be in it.
+    if all { for t in a.files { if t.doc.is_dirty() && under(t.path, a.source.state.root) { a.effects.push(.Plain(t.path.clone())) } } }
+    a.tell_git(.Commit { message, amend, all, then })
+}
+
+fn App.press_main(mut a: App) {
+    match a.main_button().1 { .Off => (), .Commit => a.commit(false, .Nothing), .Publish => a.tell_git(.Push { force: false }), .Sync => a.tell_git(.Sync) }
+}
+
+/// The rows a button of line `i` is about: the one, or the whole group.
+fn App.rows_of(a: App, l: Listed) -> Vec<bolt.repo.Row> {
+    if l.row is .Some(i) { return [a.source.state.rows[i].clone()] }
+    [r.clone() for r in a.source.state.rows if r.group == l.group]
+}
+
+fn App.stage(mut a: App, rows: Vec<bolt.repo.Row>) { if !rows.is_empty() { a.tell_git(.Stage { paths: [r.path.clone() for r in rows], clash: [r.path.clone() for r in rows if r.group is .Merge && (r.both || r.kind is .Conflict)] }) } }
+
+/// VS Code's questions, which depend on whether git knows the files.
+fn App.ask_discard(mut a: App, rows: Vec<bolt.repo.Row>) {
+    let untracked: Vec<str> = [r.path.clone() for r in rows if r.kind is .Untracked]
+    let tracked: Vec<str> = [r.path.clone() for r in rows if !(r.kind is .Untracked)]
+    let gone = !rows.view_of().any({ r => !(r.kind is .Deleted) })
+    let t = tracked.len()
+    let u = untracked.len()
+    if t + u == 0 { return }
+    let name = std.path.file_name(rows[0].path) ?? ""
+    let lost = "This is IRREVERSIBLE! Your current working set will be FOREVER LOST if you proceed."
+    let whole: bolt.repo.Act = .Discard { tracked: tracked.clone(), untracked: untracked.clone() }
+    let title = "Discard Changes"
+    if t == 0 { a.doubt(title, "${if u == 1 { "Are you sure you want to DELETE the following untracked file: '$name'?" } else { "Are you sure you want to DELETE the $u untracked files?" }} You can restore ${if u == 1 { "this file" } else { "these files" }} from the Trash.", "Move to Trash", whole); return }
+    if u == 0 && gone { a.doubt("Restore", if t == 1 { "Are you sure you want to restore '$name'?" } else { "Are you sure you want to restore ALL $t files?" }, if t == 1 { "Restore File" } else { "Restore All $t Files" }, whole); return }
+    if u == 0 { a.doubt(title, if t == 1 { "Are you sure you want to discard changes in '$name'?" } else { "Are you sure you want to discard ALL changes in $t files? $lost" }, if t == 1 { "Discard File" } else { "Discard All $t Files" }, whole); return }
+    a.source.doubt = .Some(Doubt { title, text: "Are you sure you want to DELETE the $u untracked ${if u == 1 { "file" } else { "files" }}? You can restore them from the Trash. Are you sure you want to discard changes in $t ${if t == 1 { "file" } else { "files" }}? $lost", yes: "Discard All ${t + u} Files", no: "Discard $t Tracked ${if t == 1 { "File" } else { "Files" }}", act: whole, other: .Some(.Discard { tracked, untracked: [] }) })
+    a.ask = .Some(.Git)
+}
+
+/// Picks the row of the file on screen, the changes first.
+fn App.find_in_source(mut a: App) {
+    if a.files.is_empty() { return }
+    a.want_blame()
+    let (_, _, path) = unghost(a.files[a.here()].path)
+    if a.source.pick is .Some(p) { if p.1 == path && a.source.state.rows.view_of().any({ r => r.group == p.0 && r.path == path }) { return } }
+    for g in [bolt.repo.Group.Changes, bolt.repo.Group.Staged, bolt.repo.Group.Merge] {
+        if !a.source.state.rows.view_of().any({ r => r.group == g && r.path == path }) { continue }
+        a.source.shut.retain { x => x != g }
+        a.source.pick = .Some((g, path.clone()))
+        let lines = a.listed()
+        let rows = a.source.state.rows
+        let i = lines.view_of().find_index({ l => if l.row is .Some(k) { l.group == g && rows[k].path == path } else { false } }) ?? return
+        let h = a.plan().list.h
+        let y = i.to_f32() * SOURCE_ROW
+        if y < a.source.top || y + SOURCE_ROW > a.source.top + h { a.source.top = std.num.max(y - h / 2.0, 0.0) }
+        return
+    }
+}
+
+fn App.show_view(mut a: App, v: View) {
+    a.side_open = true
+    a.zoomed = false
+    a.view = v
+    a.panel.typing = false
+    if !(v is .Files) { a.tree.end_edit() }
+    a.seat = match v { .Files => .Side, .Search => .Search, .Git => .Git }
+    if v is .Search && std.mem.replace(mut a.hunt.old, false) { a.start_hunt(true) }
+    // For the icons.
+    if v is .Git { a.want_files() }
+    a.lit_at = a.now
+}
+
+/// The events of the panel, and the keys of the message.
+fn App.on_source(mut a: App, ev: ui.InputEvent) -> bool needs { bolt.syntax.Sitter } {
+    let here = inside(a.frame().side, ev.x, ev.y)
+    match ev.kind {
+        .Move => {
+            if a.drag is .Note(base) {
+                let at = a.box_at(ev.x, ev.y)
+                a.source.message.doc.carets = [bolt.doc.Caret { anchor: base, head: at }]
+                return true
+            }
+            a.source.hot = if here && a.drag is .Idle && !a.on_edge { a.source_hit(ev.x, ev.y) } else { .Nothing }
+            false
+        }
+        .Leave => { a.source.hot = .Nothing; false }
+        .Up { .. } | .Cancel => { if !(a.drag is .Note(_)) { return false }; a.drag = .Idle; true }
+        .Wheel { dy, .. } => {
+            if !here { return false }
+            let p = a.plan()
+            if inside(p.message, ev.x, ev.y) && p.rows.len() > BOX_MOST {
+                let most = (p.rows.len() - BOX_MOST).to_f32()
+                a.source.box_top = std.num.clamp(a.source.box_top.to_f32() + (if dy > 0.0 { 1.0 } else if dy < 0.0 { -1.0 } else { 0.0 }), 0.0, most).to_u64()
+            } else { let n = a.listed().len(); a.source.top = std.num.clamp(a.list_top(n) + dy, 0.0, std.num.max(n.to_f32() * SOURCE_ROW - p.list.h, 0.0)) }
+            a.source.hot = a.source_hit(ev.x, ev.y)
+            true
+        }
+        .Down { button, clicks } => {
+            if !here { if a.seat is .Git { a.seat = .Text }; return false }
+            a.menu.open = false
+            a.seat = .Git
+            a.lit_at = a.now
+            let hit = a.source_hit(ev.x, ev.y)
+            if !(button is .Left) { if hit is .Message { a.open_context(ev.x, ev.y, [.Some(.Cut), .Some(.Copy), .Some(.Paste)], "") }; return true }
+            match hit {
+                .Nothing => ()
+                .Do(c) => { if a.git_busy() && acts_on_git(c) { return true }; let r = a.frame().side; a.at_x = ev.x; a.at_y = r.y + HEAD_H; a.run(c) }
+                .Message => {
+                    let at = a.box_at(ev.x, ev.y)
+                    let d = a.source.message.doc
+                    let c = if clicks == 2 { d.word_at(at) } else if clicks > 2 { bolt.doc.Caret { anchor: 0, head: d.text.len() } } else { bolt.doc.Caret { anchor: if ev.mods.shift { d.main().anchor } else { at }, head: at } }
+                    a.source.message.doc.carets = [c]
+                    if clicks == 1 { a.drag = .Note(c.anchor) }
+                }
+                .Main => a.press_main()
+                .More => if !a.git_busy() { a.open_under(a.plan().more, COMMITS.to_vec()) }
+                .Act(i, c) => {
+                    if a.git_busy() && acts_on_git(c) { return true }
+                    let lines = a.listed()
+                    let rows = a.rows_of(lines[i])
+                    match c { .GitStage => a.stage(rows), .GitUnstage => a.tell_git(.Unstage([r.path.clone() for r in rows])), .GitDiscard => a.ask_discard(rows), _ => a.open_row(rows[0], true, true) }
+                }
+                .Line(i) => {
+                    let l = a.listed()[i]
+                    if l.row is .Some(k) {
+                        let r = a.source.state.rows[k].clone()
+                        a.source.pick = .Some((r.group, r.path.clone()))
+                        a.open_row(r, false, clicks > 1)
+                    } else if a.source.shut.contains(l.group) { a.source.shut.retain { g => g != l.group } } else { a.source.shut.push(l.group) }
+                }
+            }
+            true
+        }
+        .Text { text } => {
+            if !(a.seat is .Git) { return false }
+            a.composing = ""
+            a.source.message.doc.insert(text, a.now)
+            a.wrote()
+            true
+        }
+        .Composing { text, .. } => { if !(a.seat is .Git) { return false }; a.composing = text.clone(); a.lit_at = a.now; true }
+        .Key { key, .. } => {
+            if !(a.seat is .Git) { return false }
+            if key is .Enter && ev.mods.cmd { a.commit(false, .Nothing); return true }
+            if key is .Escape { a.seat = .Text; a.lit_at = a.now; return true }
+            a.box_key(key, ev.mods)
+            true
+        }
+        _ => false
+    }
+}
+
+fn App.box_key(mut a: App, key: ui.KeyIn, mods: ui.Mods) {
+    let cols = a.plan().cols
+    match a.source.message.key(key, mods, cols, a.now) { .Nothing => (), .Done => a.wrote(), .Copy(s) => { a.effects.push(.Copy(s)); a.wrote() }, .Paste => a.effects.push(.Paste) }
+}
+
+/// After every change of the message: its caret stays on screen.
+fn App.wrote(mut a: App) {
+    a.lit_at = a.now
+    a.source.message.doc.splices.clear()
+    let p = a.plan()
+    let (row, _) = a.source.message.place(p.rows, a.source.message.doc.main().head)
+    let from = a.box_from(p.rows.len())
+    a.source.box_top = if row < from { row } else if row >= from + BOX_MOST { row + 1 - BOX_MOST } else { from }
+}
+
+/// The place in the message at a point of the window.
+fn App.box_at(a: App, x: f32, y: f32) -> u64 {
+    let p = a.plan()
+    let row = a.box_from(p.rows.len()) + (std.num.max(y - p.message.y - 4.0, 0.0) / BOX_LINE).to_u64()
+    a.source.message.at(p.rows, row, std.f32.round(std.num.max(x - p.message.x - 5.63, 0.0) / a.box_cell()).to_u64())
+}
+
+/// Where the caret is on the window, when text goes there and not in a field of the kit.
+pub fn App.writing_at(a: App) -> Option<ui.Rect> {
+    if a.has_shell() { return a.shell_cursor() }
+    if !a.focused || !(a.focus() is .Main) || a.ask.is_some() { return .None }
+    if a.seat is .Git && a.view is .Git && a.side_open {
+        let p = a.plan()
+        let (row, col) = a.source.message.place(p.rows, a.source.message.doc.main().head)
+        let y = p.message.y + 4.0 + (row - std.num.min(row, a.box_from(p.rows.len()))).to_f32() * BOX_LINE
+        return .Some(ui.Rect { x: p.message.x + 5.63 + col.to_f32() * a.box_cell(), y, w: 2.0, h: BOX_LINE })
+    }
+    if !(a.seat is .Text) || a.files.is_empty() || a.files[a.here()].picture.is_some() { return .None }
+    let (x, y) = a.point(a.frame(), a.files[a.here()].doc.main().head)
+    .Some(ui.Rect { x, y, w: 2.0, h: a.settings.line_height })
+}
+
+/// Opens the file of a row.
+fn App.open_row(mut a: App, r: bolt.repo.Row, plain: bool, keep: bool) {
+    let gone = r.kind is .Deleted
+    if plain && gone { return }
+    if gone && r.group is .Merge { return }
+    let path = if plain { r.path.clone() } else { row_key(r) }
+    a.effects.push(.Open { path, keep: keep || plain, line: 0, col: 0 })
+    if keep { a.seat = .Text }
+}
+
+/// The tab that shows a row.
+fn row_key(r: bolt.repo.Row) -> str {
+    let gone = r.kind is .Deleted
+    match r.group {
+        .Merge => r.path.clone()
+        .Staged => ghost("HEAD", if gone { "none" } else { "index" }, r.path)
+        .Changes => if gone { ghost("index", "none", r.path) } else if r.kind is .Untracked { r.path.clone() } else { "diff:${r.path}" }
+    }
+}
+
+/// The parts of the status bar, from the left.
+@derive(Copy, Eq)
+pub enum Foot { Project, Branch, Sync, Page, Search, Servers }
+
+/// What the status bar shows on the left, and for each part its text.
+pub fn App.footing(a: App) -> Vec<(Foot, str)> {
+    let s = a.source.state
+    let name = std.path.file_name(a.root) ?? ""
+    if name.is_empty() { return [] }
+    let last: Vec<(Foot, str)> = [(.Search, "")]
+    if a.settings.servers && !a.servers.is_empty() { last.push((.Servers, a.health())) }
+    if s.root.is_empty() { let out: Vec<(Foot, str)> = [(.Project, name)]; for x in last { out.push(x.clone()) }; return out }
+    let out: Vec<(Foot, str)> = [(.Project, if s.root != a.root && under(a.root, s.root) { "${std.path.file_name(s.root) ?? ""}/${a.root[s.root.len() + 1..a.root.len()]}" } else { name })]
+    out.push((.Branch, if !a.source.going.is_empty() { a.source.going.clone() } else if s.branch.is_empty() { if s.oid.is_empty() { "HEAD" } else { s.oid[0..7].clone() } } else { s.branch.clone() }))
+    if !s.branch.is_empty() && !s.remotes.is_empty() { out.push((.Sync, if s.ahead + s.behind > 0 { "${s.behind}↓ ${s.ahead}↑" } else { "" })) }
+    if a.page().is_some() { out.push((.Page, "")) }
+    for x in last { out.push(x.clone()) }
+    out
+}
+
+/// A server as the menu of the status bar tells it.
+fn App.server_line(a: App, k: u64) -> str { let s = a.servers[k]; "${s.name}: ${match s.phase { .Gone => "stopped", .Starting => "starting", _ => "running" }}" }
+
+/// How it is, for the end of its own menu.
+fn App.server_state(a: App, k: u64) -> str { let s = a.servers[k]; "${match s.phase { .Gone => "Stopped", .Starting => "Starting…", .Asleep => "Not started yet", _ => "Running" }}${if s.version.is_empty() { "" } else { " — v${s.version}" }}" }
+
+/// As many letters of it show.
+const WORKING_MOST: u64 = 50
+
+/// What the servers are doing: the last thing, how far it is, and how many more there are.
+fn App.working(a: App) -> str {
+    let n: u64 = 0
+    let last = ""
+    for s in a.servers { for w in s.works {
+        n += 1
+        last = "${w.title}${if w.part is .Some(p) { " ($p%)" } else { "" }}${if w.said.is_empty() { "" } else { ": ${w.said}" }}"
+    } }
+    if n > 1 { last.push(" + ${n - 1} more") }
+    if last.len() > WORKING_MOST { "${last[0..last.floor_char_boundary(WORKING_MOST)]}…" } else { last }
+}
+
+/// Nothing when all the servers are well.
+fn App.health(a: App) -> str {
+    let gone: Vec<str> = [s.name.clone() for s in a.servers if s.phase is .Gone]
+    if !gone.is_empty() { return "${std.text.join(gone, ", ")} stopped" }
+    if a.servers.view_of().any({ s => s.phase is .Starting }) { "starting" } else { a.working() }
+}
+
+/// The address of the repository for a browser: of `origin`, else of `upstream`.
+fn App.page(a: App) -> Option<str> {
+    for name in ["origin", "upstream"] { for r in a.source.state.remotes { if r.0 == name { return web(r.1) } } }
+    .None
+}
+
+/// `git@github.com:owner/repo.git` as `https://github.com/owner/repo`. Nothing for a folder.
+pub fn web(address: str) -> Option<str> {
+    let s = address.trim()
+    if s.starts_with("/") || s.starts_with(".") || s.starts_with("file:") { return .None }
+    let schemed = s.find("://") ?? s.len()
+    if schemed < s.len() { s = s[schemed + 3..s.len()].clone() }
+    // Who enters doesn't count, and neither does the port.
+    let at = s.find("@") ?? s.len()
+    if at < (s.find("/") ?? s.len()) { s = s[at + 1..s.len()].clone() }
+    let slash = s.find("/") ?? s.len()
+    let colon = s.find(":") ?? s.len()
+    let host = s[0..std.num.min(slash, colon)].clone()
+    let rest = if schemed < address.trim().len() { slash } else { std.num.min(slash, colon) }
+    if host.is_empty() || rest == s.len() { return .None }
+    let path = s[rest + 1..s.len()].clone()
+    if path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    if path.ends_with(".git") { path = path[0..path.len() - 4].clone() }
+    if path.is_empty() { .None } else { .Some("https://$host/$path") }
+}
+
+/// Where each part is: from its icon to the end of its text.
+pub fn App.foot_rects(a: App) -> Vec<ui.Rect> {
+    let out: Vec<ui.Rect> = []
+    let x: f32 = 5.0
+    for i in 0..a.source.foot_w.len() {
+        let w = a.source.foot_w[i] + 25.0
+        out.push(ui.Rect { x, y: a.h - STATUS_H + 4.0, w, h: STATUS_H - 7.0 })
+        x += w + 1.0
+    }
+    out
+}
+
+/// Where the parts end.
+pub fn App.foot_end(a: App) -> f32 {
+    let r = a.foot_rects()
+    if r.is_empty() { 11.0 } else { r[r.len() - 1].x + r[r.len() - 1].w + 8.0 }
+}
+
+pub fn App.foot_tip(a: App) -> Option<(str, ui.Rect)> {
+    let f = a.source.foot_hot?
+    let i = a.source.foot.view_of().find_index({ x => x.0 == f }) ?? return .None
+    let s = a.source.state
+    let there = s.upstream.clone()
+    let said = match f {
+        .Project => return .None
+        .Branch => if a.source.going.is_empty() { "Checkout Branch…" } else { "Switching to ${a.source.going}…" }
+        .Page => "Open Repository in Browser"
+        .Search => "Project Search  ${a.signs(.Search(.Show))}"
+        .Servers => "Language Servers"
+        .Sync => if s.upstream.is_empty() { "Publish Branch" } else if s.ahead > 0 && s.behind > 0 { "Pull ${s.behind} and push ${s.ahead} commits between $there" } else if s.ahead > 0 { "Push ${s.ahead} commits to $there" } else if s.behind > 0 { "Pull ${s.behind} commits from $there" } else { "Synchronize Changes" }
+    }
+    .Some((said, a.foot_rects()[i]))
+}
+
+fn App.on_foot(mut a: App, ev: ui.InputEvent) -> bool needs { bolt.syntax.Sitter } {
+    let over: Option<Foot> = .None
+    if ev.y >= a.h - STATUS_H { let r = a.foot_rects(); for i in 0..std.num.min(r.len(), a.source.foot.len()) { if inside(r[i], ev.x, ev.y) { over = .Some(a.source.foot[i].0) } } }
+    if ev.kind is .Move | .Leave { a.source.foot_hot = if ev.kind is .Leave { .None } else { over }; return false }
+    if !(ev.kind is .Down { button: .Left, .. }) { return false }
+    match over ?? return false {
+        .Project => { let i = a.source.foot.view_of().find_index({ x => x.0 is .Project }) ?? 0; a.open_projects(.Some(a.foot_rects()[i])); a.source.foot_hot = .None }
+        .Branch => if a.source.going.is_empty() && !a.git_busy() {
+            let at = a.source.foot.view_of().find_index({ x => x.0 is .Branch }) ?? 0
+            let x = a.foot_rects()[at].x
+            a.choose_from(.Checkout)
+            a.finder.low = .Some(x)
+            a.source.foot_hot = .None
+            a.refresh_finder()
+        }
+        .Sync => if !a.git_busy() { a.tell_git(if a.source.state.upstream.is_empty() { .Push { force: false } } else { .Sync }) }
+        .Page => if a.page() is .Some(p) { a.effects.push(.Browse(p)) }
+        .Search => if a.side_open && a.view is .Search { a.side_open = false; a.seat = .Text } else { a.run(.Search(.Show)) }
+        .Servers => {
+            let items: Vec<Option<Cmd>> = [.Some(.Server(k)) for k in 0..a.servers.len()]
+            items.push(.None)
+            items.push(.Some(.RestartServers))
+            a.source.foot_hot = .None
+            // The menu of one server opens where this one was.
+            a.at_x = ev.x
+            a.at_y = ev.y
+            a.open_context(ev.x, ev.y, items, "")
+        }
+    }
+    true
+}

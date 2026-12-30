@@ -1,0 +1,109 @@
+/// Characters as they are seen, brackets and comments by the tree, keys in two strokes, images.
+namespace bolt.parity_tests
+
+fn open(dir: str, name: str, text: str) -> bolt.app.App needs { std.sys.Fs, std.sys.Process, std.os.Libc, bolt.syntax.Sitter } {
+    let _ = try std.sys.Fs.write("$dir/$name", std.bytes.of_str(text))
+    let a = bolt.files_tests.app(dir)
+    let theme = bolt.theme.load(std.sys.Fs.read("assets/themes/bolt_dark.json") ?? []) ?? bolt.theme.Theme {}
+    a.engine = bolt.syntax.Engine.new("assets/languages", theme.names)
+    a.theme = move theme
+    let _ = try a.open("$dir/$name")
+    a.settle()
+    a
+}
+
+fn char(ch: u32) -> ui.KeyIn { .Char { ch } }
+
+fn content(a: bolt.app.App) -> str { std.text.from_utf8_slice(a.files[a.here()].doc.text.bytes.view_of()) ?? "" }
+
+fn place(mut a: bolt.app.App, text: str) needs { std.sys.Fs, bolt.syntax.Sitter } { let i = a.here(); a.files[i].doc.carets = [bolt.doc.Caret.at(bolt.doc.find(a.files[i].doc.text.bytes, std.bytes.of_str(text), 0) ?? 0)]; a.settle() }
+
+test "a joined emoji is one character" {
+    let d = bolt.doc.Doc.new(std.bytes.of_str("a👨‍👩‍👧e\u{301}b\n"))
+    let stops: Vec<u64> = [0]
+    for _ in 0..4 { d.move_by(.Right, false); stops.push(d.main().head) }
+    assert stops == [0, 1, 19, 22, 23]
+    for k in 0..4u64 { d.move_by(.Left, false); assert d.main().head == stops[3 - k] }
+    // Two cells for the emoji, one for the letter with its accent.
+    assert d.col_of(22) == 4
+    d.carets = [bolt.doc.Caret.at(19)]
+    d.backspace(0)
+    assert d.text.bytes.view_of() == std.bytes.of_str("ae\u{301}b\n").view_of()
+}
+
+test "brackets in strings are not brackets, and JSX has its own comments" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = open(dir, "a.tsx", "const f = (s: string) => { return s + '}' + `$${s}` }\nconst v = (\n    <div>\n        <b title={f('x')}>hi</b>\n        {f('y')}\n    </div>\n)\nf('z')\n")
+            place(mut a, "{ return")
+            let whole = if a.files[0].pair is .Some((p, q)) { "$p ${std.text.from_utf8_slice(a.files[0].doc.text.bytes.view_of()[q - 2..q + 1]) ?? ""}" } else { "none" }
+            place(mut a, "}' + ")
+            let inside = "${a.files[0].pair.is_none()}"
+            let out: Vec<str> = [whole, inside]
+            for at in ["<b title", "{f('y')}", "f('z')"] {
+                place(mut a, at)
+                bolt.app.update(mut a, .Run(.Comment))
+                let line = a.files[0].doc.text.line_of(a.files[0].doc.main().head)
+                out.push((std.text.from_utf8_slice(a.files[0].doc.text.bytes.view_of()[a.files[0].doc.text.line_start(line)..a.files[0].doc.text.line_end(line)]) ?? "").trim().clone())
+                a.settle()
+                bolt.app.update(mut a, .Run(.Comment))
+                a.settle()
+            }
+            out.push("${content(a).contains("        <b title={f('x')}>hi</b>\n        {f('y')}\n")}")
+            out
+        }?
+        assert got == ["25 ` }", "true", "{/* <b title={f('x')}>hi</b> */}", "{/* {f('y')} */}", "// f('z')", "true"]
+    }
+}
+
+test "keys in two strokes, and the text's own keys given to others" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = open(dir, "a", "one two")
+            a.keys = bolt.settings.read_keys("[{ \"key\": \"cmd+k cmd+b\", \"command\": \"workbench.action.toggleSidebarVisibility\" }, { \"key\": \"cmd+j\", \"command\": \"cursorWordEndRight\" }, { \"key\": \"cmd+a\", \"command\": \"-editor.action.selectAll\" }]") ?? []
+            bolt.files_tests.key(mut a, char('k'), true)
+            let waiting = "${a.note} ${a.side_open}"
+            bolt.files_tests.key(mut a, char('b'), true)
+            let done = "${a.side_open} ${a.signs(.Sidebar)}"
+            bolt.files_tests.key(mut a, char('k'), true)
+            bolt.files_tests.key(mut a, char('x'), true)
+            let wrong = "${a.note} ${content(a)}"
+            bolt.files_tests.key(mut a, char('j'), true)
+            let word = "${a.files[0].doc.main().head}"
+            bolt.files_tests.key(mut a, char('a'), true)
+            [waiting, done, wrong, word, "${a.files[0].doc.main().is_empty()}"]
+        }?
+        assert got == ["(⌘K) was pressed. Waiting for second key of chord... true", "false ⌘K ⌘B", "The key combination (⌘K, ⌘X) is not a command. one two", "3", "true"]
+    }
+}
+
+test "an image grows around the pointer and stays inside" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            bolt.files_tests.put("$dir/a.png", "x")?
+            let a = bolt.files_tests.app(dir)
+            a.open("$dir/a.png")?
+            a.take_picture("$dir/a.png", 4000, 100, [0])
+            let fits = a.picture_scale(0) < 1.0
+            for _ in 0..20 { bolt.app.update(mut a, .Run(.ZoomIn)) }
+            let b = a.picture_box(0)
+            let r = a.frame().text
+            let middle = std.f32.abs(b.x + b.w / 2.0 - (r.x + r.w / 2.0)) < 2.0 && a.picture_scale(0) > 1.0
+            bolt.files_tests.mouse(mut a, .Wheel { dx: 0.0, dy: 1.0, precise: true }, r.x + 5.0, r.y + 5.0)
+            for _ in 0..400 { a.panes[0].tabs[0].left += 100000.0; a.hold_picture(0) }
+            let held = a.picture_box(0).x + a.picture_box(0).w >= r.x + r.w - 21.0
+            bolt.app.update(mut a, .Run(.ZoomReset))
+            ["$fits $middle $held ${a.picture_scale(0) < 1.0}"]
+        }?
+        assert got == ["true true true true"]
+    }
+}
+
+test "a server that keeps stopping is left alone" {
+    let stops: Vec<u64> = []
+    let second: u64 = 1_000_000_000
+    for i in 0..5u64 { assert bolt.servers.again(mut stops, i * second) }
+    assert !bolt.servers.again(mut stops, 6 * second)
+    let slow: Vec<u64> = []
+    for i in 0..20u64 { assert bolt.servers.again(mut slow, i * 60 * second) }
+}

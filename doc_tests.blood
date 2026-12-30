@@ -1,0 +1,119 @@
+namespace bolt.doc_tests
+
+fn doc(s: str) -> bolt.doc.Doc { bolt.doc.Doc.new(std.bytes.of_str(s)) }
+fn text(d: bolt.doc.Doc) -> str { std.text.from_utf8_slice(d.text.bytes.view_of()) ?? "" }
+
+test "typing with several carets, and one undo for all" {
+    let d = doc("ab ab ab")
+    d.carets = [bolt.doc.Caret { anchor: 0, head: 2 }]
+    d.add_next()
+    d.add_next()
+    assert d.carets.len() == 3
+    d.insert("x", 1)
+    d.insert("y", 2)
+    assert text(d) == "xy xy xy"
+    assert d.main().head == 8
+    assert d.undo()
+    assert text(d) == "ab ab ab"
+    assert d.carets.len() == 3
+    assert d.redo()
+    assert text(d) == "xy xy xy"
+}
+
+test "a pause starts a new undo step" {
+    let d = doc("")
+    d.insert("a", 0)
+    d.insert("b", 1_000_000_000)
+    let _ = d.undo()
+    assert text(d) == "a"
+}
+
+test "deleting" {
+    let d = doc("let wordy = 1")
+    d.carets = [bolt.doc.Caret.at(9)]
+    d.delete(.WordLeft, 0)
+    assert text(d) == "let  = 1"
+    d.delete(.Left, 0)
+    assert text(d) == "let = 1"
+}
+
+test "a new line keeps the indentation and opens a block" {
+    let d = doc("\tif (a) {")
+    d.move_by(.DocEnd, false)
+    d.enter(bolt.doc.Place { lang: "" })
+    assert text(d) == "\tif (a) {\n\t\t"
+}
+
+test "moving down keeps the column across a short line" {
+    let d = doc("abcdef\nx\nabcdef")
+    d.carets = [bolt.doc.Caret.at(5)]
+    d.move_by(.Down, false)
+    assert d.main().head == 8
+    d.move_by(.Down, false)
+    assert d.main().head == 14
+}
+
+test "cutting without a selection takes the line" {
+    let d = doc("a\nb\nc")
+    d.carets = [bolt.doc.Caret.at(2)]
+    assert d.selected() == "b\n"
+    d.cut()
+    assert text(d) == "a\nc"
+}
+
+test "a paste of one letter right after typing" {
+    let d = doc("")
+    d.insert("a", 5_000_000_000)
+    d.insert("b", 0)
+    assert text(d) == "ab"
+    let _ = d.undo()
+    assert text(d) == "a"
+}
+
+test "taking a new text keeps the carets where they were, and undo" {
+    let d = doc("one two three")
+    d.carets = [bolt.doc.Caret { anchor: 0, head: 3 }, bolt.doc.Caret.at(10), bolt.doc.Caret.at(6)]
+    d.become("one 2 three")
+    assert text(d) == "one 2 three"
+    assert d.carets[0].hi() == 3
+    assert d.carets[1].head == 8
+    assert d.carets[2].head == 5
+    let _ = d.undo()
+    assert text(d) == "one two three"
+    d.become("")
+    assert text(d) == ""
+    d.become("è")
+    d.become("é")
+    assert text(d) == "é"
+    d.become("éé")
+    assert text(d) == "éé"
+}
+
+test "undoing back to the saved text makes it clean" {
+    let d = bolt.doc.Doc.new(std.bytes.of_str("a"))
+    assert !d.is_dirty()
+    d.insert("b", 1_000)
+    assert d.is_dirty()
+    d.saved = d.stamp()
+    // Typed on at once, so it is the same step.
+    d.insert("c", 2_000)
+    assert d.is_dirty()
+    let _ = d.undo()
+    assert d.is_dirty()
+    let _ = d.redo()
+    assert d.is_dirty()
+    let e = bolt.doc.Doc.new(std.bytes.of_str("a"))
+    e.insert("b", 1_000)
+    let _ = e.undo()
+    assert !e.is_dirty()
+    let _ = e.redo()
+    assert e.is_dirty()
+    let _ = e.undo()
+    e.insert("x", 9_000_000_000)
+    assert e.is_dirty()
+    let f = bolt.doc.Doc.new(std.bytes.of_str("a"))
+    f.apply([bolt.doc.Patch { from: 0, to: 1, text: ['b'] }], .None)
+    assert f.is_dirty()
+    let _ = f.undo()
+    assert !f.is_dirty()
+}

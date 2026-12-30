@@ -1,0 +1,211 @@
+/// Leaving and saving, on real files.
+namespace bolt.app_tests
+
+fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write(path, std.bytes.of_str(text))? }
+
+fn text(a: bolt.app.App) -> str { std.text.from_utf8_slice(a.files[a.here()].doc.text.bytes.view_of()) ?? "" }
+
+fn names(dir: str) -> u64 needs { std.sys.Fs } { (std.sys.Fs.list(dir) ?? []).len() }
+
+/// What the window loop does with the effects that touch files. True when the app would quit.
+fn settle(mut a: bolt.app.App) -> bool needs { std.sys.Fs, std.os.Libc, bolt.syntax.Sitter } {
+    let quit = false
+    while !a.effects.is_empty() {
+        for e in std.mem.take(mut a.effects) {
+            match e {
+                .Save(n) => a.save(n)
+                .Overwrite(n) => a.overwrite(n)
+                .Revert(n) => a.revert(n)
+                .Quit => quit = true
+                _ => ()
+            }
+        }
+    }
+    quit
+}
+
+fn answer(mut a: bolt.app.App, by: bolt.app.Answer) -> bool needs { std.sys.Fs, std.os.Libc, bolt.syntax.Sitter } {
+    bolt.app.update(mut a, .Answer(by))
+    settle(mut a)
+}
+
+/// An app with two changed files, `one` active.
+fn two(dir: str) -> bolt.app.App needs { std.sys.Fs, bolt.syntax.Sitter } fails { std.sys.IoError } {
+    put("$dir/one", "one")?
+    put("$dir/two", "two")?
+    let a = bolt.app.App { settings: bolt.settings.Settings { autosave: false }, theme: bolt.theme.Theme {}, engine: bolt.syntax.Engine.new("assets/languages", []) }
+    a.open("$dir/two")?
+    a.files[0].doc.insert("my ", 0)
+    a.open("$dir/one")?
+    a.files[1].doc.insert("my ", 0)
+    a
+}
+
+fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "?" }
+
+/// Runs `body` in a fresh folder and returns what it saw; the folder is gone before anything is asserted.
+fn seen(body: |str| -> Vec<str> fails E) -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, E } {
+    let t = std.r#test.TempDir.with_prefix("bolt")?
+    let dir = t.path().clone()
+    defer std.r#test.TempDir.close_quiet(move t)
+    body(dir)?
+}
+
+test "quitting asks once, saves every changed file, and cancelling keeps the app" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = seen() { dir =>
+            let a = two(dir)?
+            bolt.app.update(mut a, .Close)
+            let asked = a.ask == .Some(.Unsaved(.Quit))
+            let stayed = !answer(mut a, .Cancel) && a.ask is .None && a.files.len() == 2
+            bolt.app.update(mut a, .Close)
+            let quit = answer(mut a, .Yes)
+            ["$asked $stayed $quit", read("$dir/one"), read("$dir/two"), "${names(dir)}"]
+        }?
+        assert got == ["true true true", "my one\n", "my two\n", "2"]
+    }
+}
+
+test "leaving without saving leaves the files alone" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = seen() { dir =>
+            let a = two(dir)?
+            bolt.app.update(mut a, .Close)
+            let quit = answer(mut a, .No)
+            ["$quit", read("$dir/one"), read("$dir/two")]
+        }?
+        assert got == ["true", "one", "two"]
+    }
+}
+
+test "a file changed on disk is not overwritten without asking" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = seen() { dir =>
+            let a = two(dir)?
+            put("$dir/one", "from outside")?
+            a.save(.Quit)
+            let asked = a.ask == .Some(.Stale(.Quit)) && !settle(mut a)
+            let kept = read("$dir/one")
+            let cancelled = !answer(mut a, .Cancel) && a.files[a.here()].doc.is_dirty()
+            a.save(.Stay)
+            let _ = answer(mut a, .No)
+            let reverted = text(a)
+            let clean = !a.files[a.here()].doc.is_dirty()
+            let _ = a.files[a.here()].doc.undo()
+            let undone = text(a)
+            put("$dir/one", "again")?
+            a.save(.Quit)
+            let quit = answer(mut a, .Yes)
+            ["$asked $cancelled $clean $quit", kept, reverted, undone, read("$dir/one"), read("$dir/two")]
+        }?
+        assert got == ["true true true true", "from outside", "from outside", "my one", "my one", "my two\n"]
+    }
+}
+
+test "saving keeps permissions and links, and brings back a deleted file" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = seen() { dir =>
+            let a = two(dir)?
+            let _ = std.sys.Process.run(std.sys.Command { args: ["755", "$dir/one"], ..std.sys.command("/bin/chmod") })?
+            let _ = std.sys.Process.run(std.sys.Command { args: ["-s", "one", "$dir/link"], ..std.sys.command("/bin/ln") })?
+            a.open("$dir/link")?
+            a.files[a.here()].doc.insert("by link ", 0)
+            a.save(.Stay)
+            let mode = std.sys.Fs.stat("$dir/one")?.mode % 512
+            let link = std.sys.Fs.lstat("$dir/link")?.kind is .Symlink
+            let through = read("$dir/one")
+            std.sys.Fs.remove("$dir/two")?
+            a.show(0)
+            a.save(.Stay)
+            ["$mode $link", through, read("$dir/two")]
+        }?
+        assert got == ["493 true", "by link one\n", "my two\n"]
+    }
+}
+
+test "closing a changed tab asks, a clean one just goes" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = seen() { dir =>
+            let a = two(dir)?
+            let w = ui.InputEvent { kind: .Key { key: .Char { ch: 'w' }, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, mods: ui.Mods { cmd: true }, time_ns: 0 }
+            bolt.app.update(mut a, .Input(w.clone()))
+            let asked = a.ask == .Some(.Unsaved(.Close))
+            let _ = answer(mut a, .Yes)
+            let left = a.files[a.here()].name.clone()
+            a.save(.Stay)
+            bolt.app.update(mut a, .Input(w))
+            ["$asked $left ${a.files.len()}", read("$dir/one")]
+        }?
+        assert got == ["true two 0", "my one\n"]
+    }
+}
+
+fn click(mut a: bolt.app.App, x: f32, y: f32) needs { std.sys.Fs, bolt.syntax.Sitter } {
+    let rect = ui.Rect { x: 0.0, y: 0.0, w: 1200.0, h: 800.0 }
+    bolt.app.update(mut a, .Input(ui.InputEvent { kind: .Move, x, y, rect, mods: ui.Mods {}, time_ns: 0 }))
+    bolt.app.update(mut a, .Input(ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x, y, rect, mods: ui.Mods {}, time_ns: 0 }))
+    bolt.app.update(mut a, .Input(ui.InputEvent { kind: .Up { button: .Left }, x, y, rect, mods: ui.Mods {}, time_ns: 0 }))
+}
+
+test "a click in the explorer opens the file and takes the keyboard" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = seen() { dir =>
+            let a = two(dir)?
+            a.tree = bolt.tree.Tree.new(dir)
+            let entries = bolt.scout.Lore.load("assets/explorer").read(dir)
+            a.tree.hear(dir, move entries, 700.0)
+            click(mut a, 100.0, bolt.app.TITLE_H + bolt.tree.ROW_H * 1.5)
+            for e in std.mem.take(mut a.effects) { if e is .Open { path, keep, .. } { a.open(path, keep)? } }
+            let before = text(a)
+            bolt.app.update(mut a, .Input(ui.InputEvent { kind: .Text { text: "zz" }, x: 0.0, y: 0.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, mods: ui.Mods {}, time_ns: 0 }))
+            let kept = text(a) == before && a.seat is .Side
+            click(mut a, 600.0, 300.0)
+            a.h = 200.0
+            a.files[a.here()].doc.insert("a\nb\nc\nd\ne", 0)
+            bolt.app.update(mut a, .Input(ui.InputEvent { kind: .Wheel { dx: 0.0, dy: 30.0, precise: true }, x: 600.0, y: 150.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, mods: ui.Mods {}, time_ns: 0 }))
+            let down = a.panes[a.pane].tabs[a.panes[a.pane].active].top == 30.0
+            let left = !(a.seat is .Side)
+            click(mut a, 15.0, bolt.app.TITLE_H + 10.0)
+            ["$kept $left $down ${a.frame().side.w == 0.0}", before]
+        }?
+        assert got == ["true true true true", "my two"]
+    }
+}
+
+test "the wheel goes one way at a time, and not past the longest line" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            bolt.files_tests.put("$dir/a", "short\n${"x".repeat(300)}\n")?
+            bolt.files_tests.put("$dir/b", "short\nb\nc\n")?
+            let a = bolt.files_tests.app(dir)
+            a.settings.wrap = [("[plaintext]", false)]
+            let out: Vec<str> = []
+            for n in ["b", "a"] {
+                a.open("$dir/$n")?
+                let moves: Vec<(f32, f32)> = [(3.0, 10.0), (50.0, 2.0), (90000.0, 0.0)]
+                for d in moves { bolt.files_tests.mouse(mut a, .Wheel { dx: d.0, dy: d.1, precise: true }, 700.0, 400.0) }
+                let (top, left) = a.scrolled(a.pane)
+                out.push("$n $top ${left > 0.0} ${left < 3000.0}")
+            }
+            out
+        }?
+        assert got == ["b 10.0 false true", "a 10.0 true true"]
+    }
+}
+
+test "the space bar writes a space, in a text and in the message of a commit" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            bolt.files_tests.put("$dir/a", "ab")?
+            let a = bolt.files_tests.app(dir)
+            a.open("$dir/a")?
+            a.files[0].doc.carets = [bolt.doc.Caret.at(1)]
+            bolt.files_tests.key(mut a, .Space)
+            let text = std.text.from_utf8_lossy(a.files[0].doc.text.bytes.view_of())
+            a.show_view(.Git)
+            bolt.files_tests.key(mut a, .Space)
+            ["$text|${a.source.message.text()}|"]
+        }?
+        assert got == ["a b| |"]
+    }
+}

@@ -1,0 +1,592 @@
+/// Reads folders for the explorer on its own thread: sorts, folds chains of single folders, nests related files, picks icons.
+namespace bolt.scout
+
+/// A line of a folder. A file with `kids` is followed by that many entries with `inner`.
+@derive(Eq)
+pub struct Entry {
+    /// The last folder of a chain.
+    pub path: str
+    pub label: str
+    pub dir: bool = false
+    pub empty: bool = false
+    pub inner: bool = false
+    pub kids: u64 = 0
+    pub icon: u32 = 0
+    pub icon_open: u32 = 0
+}
+
+struct Rule { parent: str, globs: Vec<str> }
+
+pub struct Lore { names: Map<str, u32> = Map.new(), suffixes: Map<str, u32> = Map.new(), folders: Map<str, (u32, u32)> = Map.new(), file: u32 = 0, folder: u32 = 0, folder_open: u32 = 0, rules: Vec<Rule> = [] }
+
+/// The first icon of `assets/icons/material.ttf`.
+const ICONS: u32 = 0xF0000
+
+/// `dir` holds `icons.txt` and `nesting.txt`, made by `script/explorer-assets.py`.
+pub fn Lore.load(dir: str) -> Lore needs { std.sys.Fs } {
+    let l = Lore {}
+    for line in (std.sys.Fs.read_text("$dir/icons.txt") ?? "").lines() {
+        let f = line.split("\t")
+        match f[0] {
+            "f" => l.file = icon(f[1])
+            "o" => { l.folder = icon(f[1]); l.folder_open = icon(f[2]) }
+            "n" => { let _ = l.names.insert(f[1].clone(), icon(f[2])) }
+            "s" => { let _ = l.suffixes.insert(f[1].clone(), icon(f[2])) }
+            "d" => { let _ = l.folders.insert(f[1].clone(), (icon(f[2]), icon(f[3]))) }
+            _ => ()
+        }
+    }
+    for line in (std.sys.Fs.read_text("$dir/nesting.txt") ?? "").lines() {
+        let f = line.split("\t")
+        if f.len() == 2 { l.rules.push(Rule { parent: f[0].lower(), globs: f[1].lower().split(",") }) }
+    }
+    l
+}
+
+priv fn icon(number: str) -> u32 { ICONS + (std.num.parse_u64(number) ?? 0).to_u32() }
+
+/// The whole name first, then what follows each dot, the longest first.
+pub fn Lore.file_icon(l: Lore, name: str) -> u32 {
+    let low = name.lower()
+    if l.names.lookup(low) is .Some(i) { return i }
+    if l.suffixes.lookup(low) is .Some(i) { return i }
+    for i in 0..low.len() {
+        if low.byte(i) != '.' { continue }
+        if l.suffixes.lookup(low[i + 1..low.len()].clone()) is .Some(k) { return k }
+    }
+    l.file
+}
+
+/// Case doesn't count, and numbers sort by value.
+pub fn natural(a: str, b: str) -> Ordering {
+    let x = a.lower()
+    let y = b.lower()
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < x.len() && j < y.len() {
+        if digit(x.byte(i)) && digit(y.byte(j)) {
+            while i < x.len() && x.byte(i) == '0' { i += 1 }
+            while j < y.len() && y.byte(j) == '0' { j += 1 }
+            let m = i
+            let n = j
+            while m < x.len() && digit(x.byte(m)) { m += 1 }
+            while n < y.len() && digit(y.byte(n)) { n += 1 }
+            if m - i != n - j { return (m - i).cmp(n - j) }
+            while i < m {
+                if x.byte(i) != y.byte(j) { return x.byte(i).cmp(y.byte(j)) }
+                i += 1
+                j += 1
+            }
+            continue
+        }
+        if x.byte(i) != y.byte(j) { return x.byte(i).cmp(y.byte(j)) }
+        i += 1
+        j += 1
+    }
+    let rest = (x.len() - i).cmp(y.len() - j)
+    if rest is .Equal { a.cmp(b) } else { rest }
+}
+
+priv fn digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+/// `*` stands for any run of characters.
+pub fn matches(glob: str, name: str) -> bool {
+    let g: u64 = 0
+    let n: u64 = 0
+    let star: Option<(u64, u64)> = .None
+    while n < name.len() {
+        if g < glob.len() && glob.byte(g) == '*' { star = .Some((g, n)); g += 1; continue }
+        if g < glob.len() && glob.byte(g) == name.byte(n) { g += 1; n += 1; continue }
+        let .Some((at, from)) = star else { return false }
+        g = at + 1
+        n = from + 1
+        star = .Some((at, from + 1))
+    }
+    while g < glob.len() && glob.byte(g) == '*' { g += 1 }
+    g == glob.len()
+}
+
+/// For each file, the file it is shown under.
+pub fn Lore.nest(l: Lore, files: Vec<str>) -> Vec<Option<u64>> {
+    let low: Vec<str> = [f.lower() for f in files]
+    let at: Map<str, u64> = Map.new()
+    for i in 0..low.len() { let _ = at.insert(low[i].clone(), i) }
+    let over: Vec<Option<u64>> = [.None for _ in files]
+    for r in l.rules {
+        let star = r.parent.find("*") ?? r.parent.len()
+        let exact = star == r.parent.len()
+        for p in 0..low.len() {
+            if exact { if low[p] != r.parent { continue } } else if !matches(r.parent, low[p]) { continue }
+            let capture = if exact { "" } else { low[p][star..low[p].len() - (r.parent.len() - star - 1)].clone() }
+            for g in r.globs {
+                let glob = g.replace("$(capture)", capture)
+                if !glob.contains("*") {
+                    if at.lookup(glob) is .Some(k) { if k != p && over[k].is_none() { over[k] = .Some(p) } }
+                    continue
+                }
+                for k in 0..low.len() { if k != p && over[k].is_none() && matches(glob, low[k]) { over[k] = .Some(p) } }
+            }
+        }
+    }
+    // One level: a nested file hands its own to the topmost one. Files that claim each other all stay out.
+    let top: Vec<Option<u64>> = []
+    for i in 0..over.len() {
+        let k = i
+        let steps: u64 = 0
+        while steps <= over.len() && over[k] is .Some(up) { k = up; steps += 1 }
+        top.push(if steps == 0 || steps > over.len() { .None } else { .Some(k) })
+    }
+    top
+}
+
+/// What never shows, as in VS Code.
+priv fn hidden(name: str) -> bool { match name { ".git" | ".svn" | ".hg" | ".DS_Store" | "Thumbs.db" => true, _ => false } }
+
+struct Found { name: str, dir: bool }
+
+priv fn find(dir: str) -> Vec<Found> needs { std.sys.Fs } {
+    let out: Vec<Found> = []
+    for e in std.sys.Fs.list(dir) ?? [] {
+        if hidden(e.name) { continue }
+        let is_dir = match e.kind {
+            .Dir => true
+            .Symlink => try { std.sys.Fs.stat(std.path.resolve("$dir/${e.name}")?)?.kind is .Dir } catch { std.sys.IoError { .. } => false }
+            _ => false
+        }
+        out.push(Found { name: e.name.clone(), dir: is_dir })
+    }
+    out
+}
+
+pub fn Lore.read(l: Lore, dir: str) -> Vec<Entry> needs { std.sys.Fs } {
+    let found = find(dir)
+    found.sort_by { a, b => natural(a.name, b.name) }
+    let out: Vec<Entry> = []
+    for f in found { if f.dir { out.push(l.folder(dir, f.name)) } }
+    let files: Vec<str> = [f.name.clone() for f in found if !f.dir]
+    let over = l.nest(files)
+    let under: Map<u64, Vec<u64>> = Map.new()
+    for i in 0..files.len() {
+        let .Some(p) = over[i] else { continue }
+        let list = under.remove(p) ?? []
+        list.push(i)
+        let _ = under.insert(p, move list)
+    }
+    for i in 0..files.len() {
+        if over[i].is_some() { continue }
+        let kids = under.lookup(i) ?? []
+        out.push(Entry { path: "$dir/${files[i]}", label: files[i].clone(), kids: kids.len(), icon: l.file_icon(files[i]) })
+        for k in kids { out.push(Entry { path: "$dir/${files[k]}", label: files[k].clone(), inner: true, icon: l.file_icon(files[k]) }) }
+    }
+    out
+}
+
+/// A folder whose only content is a folder shares its line with it.
+priv fn Lore.folder(l: Lore, dir: str, name: str) -> Entry needs { std.sys.Fs } {
+    let path = "$dir/$name"
+    let label = name.clone()
+    let last = name.clone()
+    let inside = find(path)
+    let deep: u64 = 0
+    // A link may lead back to where it is.
+    while inside.len() == 1 && inside[0].dir && deep < 32 {
+        last = inside[0].name.clone()
+        path = "$path/$last"
+        label = "$label/$last"
+        inside = find(path)
+        deep += 1
+    }
+    let (icon, icon_open) = l.folders.lookup(last.lower()) ?? (l.folder, l.folder_open)
+    Entry { path, label, dir: true, empty: inside.is_empty(), icon, icon_open }
+}
+
+/// The project's files as `⌘P` shows them: what `.gitignore` leaves out is not there.
+pub struct File { pub rel: str, pub icon: u32 }
+
+/// A link to a file is one. `every`: also what is ignored, but for the packages, which are too many.
+fn files(l: Lore, root: str, every: bool = false) -> Vec<File> needs { std.sys.Fs } {
+    let it = walk.Walk.new(walk.Options { hidden: true, no_ignore: every, excludes: if every { [walk.Glob.parse("**/node_modules")] } else { [] }, ..walk.Options.from_strs([root.clone()]) })
+    let out: Vec<File> = []
+    while it.next() is .Some(e) {
+        let rel = e.rel.to_str_lossy()
+        if e.kind is .Symlink { let there = try std.sys.Fs.stat(std.path.resolve("$root/$rel") ?? ""); if there is .Ok(s) { if !(s.kind is .File) { continue } } else { continue } } else if !(e.kind is .File) { continue }
+        let icon = l.file_icon(std.path.file_name(rel) ?? "")
+        out.push(File { rel, icon })
+    }
+    out
+}
+
+/// As much of a file as one looks at. Nothing for one that isn't text.
+pub fn glimpse(path: str) -> Option<str> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(path) ?? return .None
+    let some = bytes.view_of()[0..std.num.min(bytes.len(), 40_000)]
+    if some.any({ b => b == 0 }) { .None } else { .Some(std.text.from_utf8_lossy(some)) }
+}
+
+/// How a path stands in git. The higher one wins for the folder above.
+pub const IGNORED: u8 = 1
+pub const CREATED: u8 = 2
+pub const MODIFIED: u8 = 3
+pub const CONFLICT: u8 = 4
+
+pub struct Mark { pub path: str, pub state: u8 }
+
+/// From the two letters of `git status`.
+pub fn state_of(xy: str) -> u8 {
+    if xy == "!!" { return IGNORED }
+    if xy == "??" || xy.starts_with("A") && xy != "AA" && xy != "AU" { return CREATED }
+    if xy.contains("U") || xy == "AA" || xy == "DD" { CONFLICT } else { MODIFIED }
+}
+
+/// Every changed path with the folders above it.
+pub fn marks(root: str) -> Vec<Mark> needs { std.sys.Fs } {
+    let at: Map<str, u8> = Map.new()
+    try {
+        let repo = git.index.resolve(root)?
+        for e in git.status.status(repo, git.status.Options { include_ignored: true, recurse_untracked_dirs: false, ..git.status.Options.default() })? {
+            let state = state_of(e.xy())
+            let path = "${repo.root}/${if e.path.ends_with("/") { e.path[0..e.path.len() - 1].clone() } else { e.path.clone() }}"
+            loop {
+                if (at.lookup(path) ?? 0) < state { let _ = at.insert(path.clone(), state) }
+                path = std.path.parent(path) ?? break
+                if state == IGNORED || path.len() <= repo.root.len() { break }
+            }
+        }
+    } catch { _ => return [] }
+    let out: Vec<Mark> = []
+    at.for_each() { path, state => out.push(Mark { path: path.clone(), state }) }
+    out
+}
+
+/// What can be done to the files.
+pub enum Op {
+    Create { path: str, dir: bool }
+    /// `over`: what is at `to` goes to the Trash.
+    Move { from: str, to: str, over: bool }
+    /// Takes a free name when `to` is taken.
+    Copy { from: str, to: str }
+    /// Copies a file from the Finder. `over`: what is at `to` goes to the Trash.
+    Bring { from: str, to: str, over: bool }
+    Trash { path: str }
+    Reveal { path: str }
+    /// A line more in the `.gitignore` of the repository at `root`, or in what only this copy of it leaves out.
+    Ignore { root: str, path: str, dir: bool, local: bool }
+}
+
+pub enum Outcome { Fine, Taken, Failed }
+
+/// VS Code's names for copies: `a copy.ts`, `a copy 2.ts`.
+pub fn copy_name(name: str, dir: bool) -> str {
+    let dot = name.len()
+    if !dir { for i in 1..name.len() { if name.byte(i) == '.' { dot = i } } }
+    let stem = name[0..dot].clone()
+    let end = stem.len()
+    while end > 0 && digit(stem.byte(end - 1)) { end -= 1 }
+    let next = "$stem copy"
+    if stem.ends_with(" copy") && stem.len() > 5 { next = "$stem 2" } else if end < stem.len() && stem[0..end].ends_with(" copy ") && end > 6 {
+        next = "${stem[0..end]}${(std.num.parse_u64(stem[end..stem.len()]) ?? 1) + 1}"
+    }
+    "$next${name[dot..name.len()]}"
+}
+
+/// Moves to the Trash and tells where it is there. The tool says so: `# Moved "a" to "b"`.
+fn to_trash(path: str) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let said = std.sys.Process.run(std.sys.Command { args: ["-v", path.clone()], ..std.sys.command("/usr/bin/trash") })?
+    let start = "# Moved \"$path\" to \""
+    for line in said.stdout.lines() { if line.starts_with(start) && line.ends_with("\"") { return line[start.len()..line.len() - 1].clone() } }
+    ""
+}
+
+/// A path as a line of `.gitignore`: a name like `[id].vue` is no pattern.
+fn literal(move path: str) -> str { path.replace("\\", "\\\\").replace("[", "\\[").replace("*", "\\*").replace("?", "\\?") }
+
+/// Does it. Answers what was done, with where a copy ended up, and the operations that take it back, in the order to do them.
+pub fn perform(op: Op) -> (Op, Outcome, Vec<Op>) needs { std.sys.Fs, std.sys.Process } {
+    let back: Vec<Op> = []
+    try {
+        match op {
+            .Create { path, dir } => {
+                if std.sys.Fs.exists(path)? { return (op.clone(), .Taken, []) }
+                if dir { std.sys.Fs.make_dir_all(path)? } else {
+                    std.sys.Fs.make_dir_all(std.path.parent(path)?)?
+                    std.sys.Fs.write(path, [])?
+                }
+                back.push(.Trash { path: path.clone() })
+            }
+            .Move { from, to, over } => {
+                let gone = ""
+                // On a disk that ignores case, `a` and `A` are one file: that is a plain rename.
+                if std.sys.Fs.exists(to)? && std.sys.Fs.lstat(from)?.inode != std.sys.Fs.lstat(to)?.inode {
+                    if !over { return (op.clone(), .Taken, []) }
+                    gone = to_trash(to)?
+                }
+                std.sys.Fs.make_dir_all(std.path.parent(to)?)?
+                std.sys.Fs.rename_os(std.path.OsPath.from_str(from), std.path.OsPath.from_str(to))?
+                back.push(.Move { from: to.clone(), to: from.clone(), over: false })
+                if !gone.is_empty() { back.push(.Move { from: gone, to: to.clone(), over: false }) }
+            }
+            .Copy { from, to } => {
+                let dir = std.sys.Fs.stat(from)?.kind is .Dir
+                let free = to.clone()
+                while std.sys.Fs.exists(free)? { free = "${std.path.parent(free)?}/${copy_name(std.path.file_name(free)?, dir)}" }
+                run_quiet("/bin/cp", ["-cR", from.clone(), free.clone()])?
+                return (.Copy { from: from.clone(), to: free.clone() }, .Fine, [.Trash { path: free }])
+            }
+            .Bring { from, to, over } => {
+                let gone = ""
+                if std.sys.Fs.exists(to)? {
+                    if !over { return (op.clone(), .Taken, []) }
+                    gone = to_trash(to)?
+                }
+                run_quiet("/bin/cp", ["-cR", from.clone(), to.clone()])?
+                back.push(.Trash { path: to.clone() })
+                if !gone.is_empty() { back.push(.Move { from: gone, to: to.clone(), over: false }) }
+            }
+            .Trash { path } => {
+                let there = to_trash(path)?
+                if !there.is_empty() { back.push(.Move { from: there, to: path.clone(), over: false }) }
+            }
+            .Reveal { path } => run_quiet("/usr/bin/open", ["-R", path.clone()])?
+            .Ignore { root, path, dir, local } => {
+                let file = if local { "${git.index.resolve(root)?.common_dir}/info/exclude" } else { "$root/.gitignore" }
+                if local { std.sys.Fs.make_dir_all(std.path.parent(file)?)? }
+                let line = "${literal(path[root.len() + 1..path.len()].clone())}${if dir { "/" } else { "" }}"
+                let text = if std.sys.Fs.exists(file)? { std.sys.Fs.read_text(file)? } else { "" }
+                if !text.lines().view_of().any({ l => l.trim() == line }) {
+                    if !text.is_empty() && !text.ends_with("\n") { text.push("\n") }
+                    std.sys.Fs.write(std.path.resolve(file) ?? file, std.bytes.of_str("$text$line\n"))?
+                }
+            }
+        }
+    } catch {
+        _ => return (op.clone(), .Failed, [])
+    }
+    (op.clone(), .Fine, back)
+}
+
+priv fn run_quiet(program: str, args: Vec<str>) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let _ = std.sys.Process.run(std.sys.Command { args: args.clone(), ..std.sys.command(program) })?
+}
+
+pub enum Ask { Dir(str), Files(str), Git(str), Picture(str), Shown { path: str, data: Vec<u8> }, Frame(str), Still(str), Lines(Vec<(str, u64)>), Reach { token: u64, tries: Vec<str> }, Rewrite { id: u64, files: Vec<bolt.lsp.FileEdits> }, Swap { id: u64, back: bool, files: Vec<bolt.app.Both> }, Browse(str), Console { app: str, dir: str }, Do(Op), Glimpse(str), Ignored(str), Tasks { root: str, dir: str } }
+
+/// The window's end of the thread.
+pub linear struct Scout { asks: std.sync.Channel<Ask>, thread: Option<std.sys.Thread<()>> }
+
+/// `stat` does not follow links.
+pub fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    let found = try std.sys.Fs.stat(std.path.resolve(path) ?? path)
+    if found is .Ok(s) { s.kind is .File } else { false }
+}
+
+/// The text of some lines. They come in the order of the files, so each is read once.
+fn lines(places: Vec<(str, u64)>) -> Vec<str> needs { std.sys.Fs } {
+    let path = ""
+    let t = bolt.text.Text.new([])
+    let out: Vec<str> = []
+    for p in places {
+        if p.0 != path { path = p.0.clone(); t = bolt.text.Text.new(std.sys.Fs.read(path) ?? []) }
+        out.push(if p.1 < t.lines() { std.text.from_utf8_slice(t.bytes.view_of()[t.line_start(p.1)..t.line_end(p.1)]) ?? "" } else { "" })
+    }
+    out
+}
+
+/// Makes edits in a file that isn't open. Answers what it was and what it is.
+pub fn rewrite(f: bolt.lsp.FileEdits) -> Option<bolt.app.Both> needs { std.sys.Fs, std.os.Libc } {
+    try {
+        if f.new && !std.sys.Fs.exists(f.path)? { std.sys.Fs.make_dir_all(std.path.parent(f.path) ?? "/")?; std.sys.Fs.write(f.path, [])? }
+        let before = std.sys.Fs.read(f.path)?
+        let d = bolt.doc.Doc.new(before.clone())
+        if !bolt.app.fresh(d.text, f.edits) { return .None }
+        d.apply(bolt.app.patches(d.text, f.edits), .None)
+        std.os.save_atomic(std.path.resolve(f.path)?, d.raw())?
+        .Some(bolt.app.Both { path: f.path.clone(), before: move before, after: d.raw() })
+    } catch { std.sys.IoError { .. } => .None, std.os.Errno { .. } => .None }
+}
+
+/// Writes `after` where there is `before`: in all the files, or in none. Answers the names of the ones that hold something else, or that
+/// can't be written.
+pub fn swap(files: Vec<bolt.app.Both>) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
+    let changed: Vec<str> = []
+    for f in files {
+        let now = std.sys.Fs.read(f.path) catch { std.sys.IoError { .. } => { changed.push(std.path.file_name(f.path) ?? f.path.clone()); continue } }
+        if now.view_of() != f.before.view_of() { changed.push(std.path.file_name(f.path) ?? f.path.clone()) }
+    }
+    if !changed.is_empty() { return changed }
+    for k in 0..files.len() {
+        if put(files[k].path, files[k].after) { continue }
+        for j in 0..k { let _ = put(files[j].path, files[j].before) }
+        return [std.path.file_name(files[k].path) ?? files[k].path.clone()]
+    }
+    []
+}
+
+fn put(path: str, bytes: Vec<u8>) -> bool needs { std.sys.Fs, std.os.Libc } {
+    try { std.os.save_atomic(std.path.resolve(path)?, bytes)?; true } catch { std.sys.IoError { .. } => false, std.os.Errno { .. } => false }
+}
+
+/// An open GIF: one frame at a time is decoded, when the window wants it.
+struct Film { path: str, data: Vec<u8>, reader: image.GifReader, seen: u64 = 0 }
+
+/// `None` for an image that isn't a GIF.
+fn Film.open(path: str, data: Vec<u8>) -> Option<Film> {
+    if !data.view_of().starts_with(std.bytes.of_str("GIF8")) { return .None }
+    try {
+        let reader = image.gif_open(data, image.Caps {})?
+        .Some(Film { path: path.clone(), data: data.clone(), reader: move reader })
+    } catch { _ => .None }
+}
+
+/// The next frame, after the last one the first again. A single frame has no rest: it stays.
+fn Film.next(mut f: Film) -> bolt.mail.News {
+    let got = image.gif_next(f.data, mut f.reader) catch { _ => .None }
+    if got.is_none() && f.seen > 1 {
+        f.seen = 0
+        f.reader = image.gif_open(f.data, image.Caps {}) catch { _ => return Film.end(f) }
+        got = image.gif_next(f.data, mut f.reader) catch { _ => .None }
+    }
+    let .Some(g) = got else { return Film.end(f) }
+    f.seen += 1
+    let shown = f.reader.frame()
+    // As browsers do with a rest that is too short to mean it.
+    .Picture { path: f.path.clone(), w: shown.w.to_u64(), h: shown.h.to_u64(), pixels: shown.pixels.clone(), rest_ms: if g.delay_ms <= 10 { 100 } else { g.delay_ms.to_u64() }, scale: 1 }
+}
+
+/// What is on screen stays there; a file with nothing to show is broken.
+fn Film.end(f: Film) -> bolt.mail.News {
+    if f.seen == 0 { return .Picture { path: f.path.clone(), w: 0, h: 0, pixels: [], rest_ms: 0, scale: 1 } }
+    let shown = f.reader.frame()
+    .Picture { path: f.path.clone(), w: shown.w.to_u64(), h: shown.h.to_u64(), pixels: shown.pixels.clone(), rest_ms: 0, scale: 1 }
+}
+
+/// How large an SVG can be, in points.
+const WIDEST: f32 = 4096.0
+
+/// How the colors of an image are kept, from its first bytes; nothing for a format that doesn't say.
+pub fn colors(b: [u8]) -> str {
+    let (n, bits): (u64, u64) = if b.len() > 33 && reads(b, 1, "PNG") {
+        let head = b[0..bolt.doc.find(b, std.bytes.of_str("IDAT"), 0) ?? b.len()]
+        let clear = bolt.doc.find(head, std.bytes.of_str("tRNS"), 0).is_some()
+        // A palette, and less than 8 bits, are spread out when they are read.
+        (match b[25] { 0 => 1, 4 => 2, 6 => 4, _ => 3 } + (if clear { 1 } else { 0 }), std.num.max(b[24], 8).to_u64())
+    } else if reads(b, 0, "GIF8") { (4, 8) } else if b.len() > 24 && reads(b, 8, "WEBP") {
+        (if reads(b, 12, "VP8X") && b[20] & 16 != 0 || reads(b, 12, "VP8L") && b[24] & 16 != 0 { 4 } else { 3 }, 8)
+    } else if b.len() > 3 && b[0] == 0xFF && b[1] == 0xD8 { (parts_of(b), 8) } else { (0, 0) }
+    if n == 0 { "" } else { "$n channel${if n == 1 { "" } else { "s" }}, ${n * bits} bits per pixel" }
+}
+
+fn reads(b: [u8], at: u64, s: str) -> bool { at + s.len() <= b.len() && b[at..at + s.len()] == std.bytes.of_str(s).view_of() }
+
+/// The components of a JPEG, told where its frame begins.
+fn parts_of(b: [u8]) -> u64 {
+    let at: u64 = 2
+    while at + 9 < b.len() && b[at] == 0xFF {
+        if b[at + 1] >= 0xC0 && b[at + 1] <= 0xCF && b[at + 1] != 0xC4 && b[at + 1] != 0xC8 && b[at + 1] != 0xCC { return b[at + 9].to_u64() }
+        at += 2 + b[at + 2].to_u64() * 256 + b[at + 3].to_u64()
+    }
+    0
+}
+
+/// An image from its bytes. A GIF joins the open ones.
+fn show(path: str, data: Vec<u8>, mut films: Vec<Film>) -> bolt.mail.News needs { bolt.iconify.Canvas } {
+    films.retain { f => f.path != path }
+    if Film.open(path, data) is .Some(f) { let f = f.clone(); let first = f.next(); films.push(move f); return move first }
+    if is_svg(data) {
+        let data = std.bytes.of_str(placed(std.text.from_utf8_lossy(data.view_of())))
+        let size: [f32; 2] = [0.0; 2]
+        if bolt.iconify.Canvas.size(data, mut size) && size[0] <= WIDEST && size[1] <= WIDEST {
+            // Two pixels to a point: it is drawn here once, for any screen.
+            let (w, h) = (std.f32.ceil(size[0]).to_u64() * 2, std.f32.ceil(size[1]).to_u64() * 2)
+            let pixels: Vec<u8> = Vec.filled(w * h * 4, 0)
+            if bolt.iconify.Canvas.draw(data, w.to_u32(), h.to_u32(), mut pixels) { return .Picture { path: path.clone(), w, h, pixels: move pixels, rest_ms: 0, scale: 2 } }
+        }
+    }
+    let got = image.decode(data, image.Caps {}) catch { _ => image.Image { w: 0, h: 0, pixels: [] } }
+    .Picture { path: path.clone(), w: got.w.to_u64(), h: got.h.to_u64(), pixels: got.pixels.clone(), rest_ms: 0, scale: 1 }
+}
+
+/// macOS leaves the words of a `<tspan>` where the `<text>` is, which in GitHub's badges is nowhere: it is put where the first one goes.
+fn placed(document: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    while (try document.find_from("<text", from)) is .Ok(at) {
+        let end = document.find_from(">", at) ?? break
+        let inner = document[end + 1..document.len()].trim_start()
+        out.push(document[from..at + 5])
+        if inner.starts_with("<tspan") && bolt.hover.attribute(document[at..end], "x").is_empty() && bolt.hover.attribute(document[at..end], "y").is_empty() {
+            let tag = inner[0..inner.find(">") ?? inner.len()].clone()
+            for name in ["x", "y"] { let v = bolt.hover.attribute(tag, name); if !v.is_empty() { out.push(" $name=\"${v.replace("\"", "")}\"") } }
+        }
+        from = at + 5
+    }
+    out.push(document[from..document.len()])
+    out
+}
+
+/// Its name doesn't tell: a badge has none. What a site says instead of an image can have one inside.
+fn is_svg(data: Vec<u8>) -> bool {
+    let start = std.text.from_utf8_lossy(data.view_of()[0..std.num.min(data.len(), 4096)])
+    start.contains("<svg") && !start.lower().contains("<html")
+}
+
+linear struct Job { assets: str, queue: std.sync.Receiver<Ask>, post: bolt.mail.Post<bolt.mail.News> }
+
+fn run(move j: Job) needs { bolt.iconify.Canvas, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let Job { assets, queue, post } = move j
+    let lore = Lore.load(assets)
+    let films: Vec<Film> = []
+    loop {
+        let ask = queue.recv() catch { std.sync.ChannelClosed { .. } => break }
+        let sent = match move ask {
+            .Dir(dir) => { let entries = lore.read(dir); let real = std.path.resolve(dir) ?? dir.clone(); post.send(.Listed { dir, real, entries: move entries }) }
+            .Files(root) => post.send(.Files { list: files(lore, root) })
+            .Ignored(root) => post.send(.Ignored { list: files(lore, root, true) })
+            .Tasks { root, dir } => post.send(.Tasks { kit: bolt.tasks.Kit.read(root, dir) })
+            .Glimpse(path) => post.send(.Glimpse { text: glimpse(path), path })
+            .Picture(path) => { let data = std.sys.Fs.read(path) ?? []; post.send(.Colors { path: path.clone(), said: colors(data.view_of()) }) && post.send(show(path, data, mut films)) }
+            .Shown { path, data } => post.send(show(path, data, mut films))
+            .Frame(path) => if films.view_of().find_index({ f => f.path == path }) is .Some(k) { post.send(films[k].next()) } else { true }
+            .Still(path) => { films.retain { f => f.path != path }; true }
+            .Lines(places) => post.send(.Lines { texts: lines(places) })
+            .Reach { token, tries } => post.send(.Reached { token, found: tries.view_of().find_index({ p => is_file(p) }) })
+            .Rewrite { id, files } => {
+                let failed: Vec<str> = []
+                let done: Vec<bolt.app.Both> = []
+                for f in files { if rewrite(f) is .Some(b) { done.push(b.clone()) } else { failed.push(f.path.clone()) } }
+                post.send(.Rewrote { id, done: move done, failed: move failed })
+            }
+            .Swap { id, back, files } => { let changed = swap(files); post.send(.Swapped { id, back, changed: move changed }) }
+            .Browse(url) => { let _: Option<()> = try run_quiet("/usr/bin/open", [url]); true }
+            .Console { app, dir } => { let opened: Option<()> = try run_quiet("/usr/bin/open", ["-a", app.clone(), dir]); if opened.is_none() { post.send(.Unopened { app }) } else { true } }
+            .Git(root) => post.send(.Git { marks: marks(root) })
+            .Do(op) => { let (done, outcome, back) = perform(op); post.send(.Did { op: move done, outcome: move outcome, back: move back }) }
+        }
+        if !sent { break }
+    }
+    std.sync.Receiver.release(move queue)
+    bolt.mail.Post.close(move post)
+}
+
+fn drop_job(move j: Job) needs { std.os.Libc } {
+    let Job { assets: _, queue, post } = move j
+    std.sync.Receiver.release(move queue)
+    bolt.mail.Post.close(move post)
+}
+
+pub fn Scout.start(assets: str, mail: bolt.mail.Mail<bolt.mail.News>) -> Scout needs { bolt.iconify.Canvas, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Threads } fails { std.os.Errno } {
+    let post = mail.post()?
+    let asks = std.sync.Channel.unbounded<Ask>()
+    let queue = asks.with_receiver { rx => rx.share() }
+    let thread = bolt.program.thread(Job { assets: assets.clone(), queue: move queue, post: move post }, { move j => run(move j) }, { move j => drop_job(move j) })
+    Scout { asks: move asks, thread: move thread }
+}
+
+/// The answer comes by mail.
+pub fn Scout.ask(s: Scout, move ask: Ask) { let _ = s.asks.send(move ask) }
+
+pub fn Scout.close(move s: Scout) {
+    let Scout { asks, thread } = move s
+    asks.close()
+    if move thread is .Some(t) { std.sys.Thread.join(move t) }
+    std.sync.Channel.release(move asks)
+}

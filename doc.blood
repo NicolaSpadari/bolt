@@ -1,0 +1,542 @@
+namespace bolt.doc
+
+/// `goal` is the column that moving up and down returns to.
+@derive(Copy, Eq)
+pub struct Caret { pub anchor: u64, pub head: u64, pub goal: Option<u64> = .None }
+
+@derive(Copy, Eq)
+pub enum Motion { Left, Right, Up, Down, WordLeft, WordRight, LineStart, LineEnd, DocStart, DocEnd, PageUp(u64), PageDown(u64), PartLeft, PartRight, ParagraphUp, ParagraphDown }
+
+@derive(Copy, Eq)
+pub enum Kind { Typing, Deleting, Other }
+
+struct Change { at: u64, gone: Vec<u8>, came: Vec<u8> }
+
+struct Group { kind: Kind, time_ns: u64, changes: Vec<Change> = [], before: Vec<Caret>, after: Vec<Caret> = [], joint: u64 = 0, stamp: u64 = 0 }
+
+/// One edit as the parser and the language servers need it: positions in the text just before it.
+pub struct Splice { pub edit: bolt.syntax.Edit, pub from16: u64, pub to16: u64, pub text: Vec<u8> }
+
+pub struct Doc {
+    pub text: bolt.text.Text
+    pub carets: Vec<Caret> = [Caret { anchor: 0, head: 0 }]
+    pub tab: u64 = 4
+    pub soft_tabs: bool = false
+    pub version: u64 = 1
+    pub saved: u64 = 1
+    pub splices: Vec<Splice> = []
+    /// Nobody can change it.
+    pub locked: bool = false
+    /// On disk its lines end with `\r\n`; here always with `\n`.
+    pub crlf: bool = false
+    /// Brackets and quotes closed by the editor: where they open and close, while a caret is still between them.
+    closed: Vec<(u64, u64)> = []
+    /// The selections that `add_next` has made from a caret: while they stay so, it looks for whole words.
+    words: Vec<Caret> = []
+    /// The lines that don't show where the keyboard is: moving up and down passes over them.
+    hidden: Vec<(u64, u64)> = []
+    past: Vec<Group> = []
+    future: Vec<Group> = []
+}
+
+const GROUP_NS: u64 = 300_000_000
+
+pub fn Caret.lo(c: Caret) -> u64 { std.num.min(c.anchor, c.head) }
+pub fn Caret.hi(c: Caret) -> u64 { std.num.max(c.anchor, c.head) }
+pub fn Caret.is_empty(c: Caret) -> bool { c.anchor == c.head }
+pub fn Caret.at(head: u64) -> Caret { Caret { anchor: head, head } }
+
+/// `tab` and `soft` are for a text that doesn't show how it is indented.
+pub fn Doc.new(move bytes: Vec<u8>, tab: u64 = 4, soft: bool = false) -> Doc {
+    let crlf = ends_crlf(bytes)
+    let d = Doc { text: bolt.text.Text.new(lf(move bytes)), tab, soft_tabs: soft, crlf }
+    d.read_indent()
+    d
+}
+
+/// The first line decides, as in Zed.
+pub fn ends_crlf(b: [u8]) -> bool {
+    let end = std.num.min(b.len, 1000)
+    let at = std.bytes.find_byte(b, 0, end, '\n')
+    at < end && at > 0 && b[at - 1] == '\r'
+}
+
+/// Every line break as `\n`.
+pub fn lf(move b: Vec<u8>) -> Vec<u8> {
+    let n = b.len()
+    let at = std.bytes.find_byte(b, 0, n, '\r')
+    if at == n { return b }
+    let out = std.bytes.Bytes.with_capacity(n)
+    let from: u64 = 0
+    while at < n {
+        out.push_bytes(b.view_of()[from..at])
+        if at + 1 >= n || b[at + 1] != '\n' { out.push_byte('\n') }
+        from = at + 1
+        at = std.bytes.find_byte(b, from, n, '\r')
+    }
+    out.push_bytes(b.view_of()[from..n])
+    std.bytes.Bytes.into_vec(move out)
+}
+
+pub fn with_crlf(b: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(b.len + b.len / 16)
+    let from: u64 = 0
+    while from < b.len {
+        let at = std.bytes.find_byte(b, from, b.len, '\n')
+        out.push_bytes(b[from..at])
+        if at < b.len { out.push_str("\r\n") }
+        from = at + 1
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// The text as it is written on disk.
+pub fn Doc.raw(d: Doc) -> Vec<u8> { if d.crlf { with_crlf(d.text.bytes) } else { d.text.bytes.clone() } }
+
+/// The first indented line decides.
+fn Doc.read_indent(mut d: Doc) {
+    for line in 0..std.num.min(d.text.lines(), 1000) {
+        let from = d.text.line_start(line)
+        let end = d.text.line_end(line)
+        if from == end { continue }
+        if d.text.bytes[from] == '\t' { d.soft_tabs = false; return }
+        let n: u64 = 0
+        while from + n < end && d.text.bytes[from + n] == ' ' { n += 1 }
+        if n >= 2 && from + n < end && d.text.bytes[from + n] != '*' {
+            d.soft_tabs = true
+            d.tab = std.num.min(n, 8)
+            return
+        }
+    }
+}
+
+/// Undoing back to the saved text makes it clean again.
+pub fn Doc.is_dirty(d: Doc) -> bool { d.stamp() != d.saved }
+
+/// Tells the texts of the history from each other: the version that the last step still done has made.
+fn Doc.stamp(d: Doc) -> u64 { if d.past.is_empty() { 1 } else { d.past[d.past.len() - 1].stamp } }
+
+/// The caret added last; the view follows it.
+pub fn Doc.main(d: Doc) -> Caret { d.carets[d.carets.len() - 1] }
+
+pub fn point(p: bolt.text.Place) -> bolt.syntax.Point { bolt.syntax.Point { row: p.line.to_u32(), col: p.col.to_u32() } }
+
+fn Doc.splice(mut d: Doc, from: u64, to: u64, with: [u8]) {
+    let start_at = point(d.text.place(from))
+    let old_end_at = point(d.text.place(to))
+    let from16 = d.text.col16(from)
+    let to16 = d.text.col16(to)
+    d.text.edit(from, to, with)
+    let end = from + with.len()
+    d.closed = [(slid(p.0, from, to, end), slid(p.1, from, to, end)) for p in d.closed if !(p.0 >= from && p.0 < to || p.1 >= from && p.1 < to)]
+    let edit = bolt.syntax.Edit { start: from.to_u32(), old_end: to.to_u32(), new_end: end.to_u32(), start_at, old_end_at, new_end_at: point(d.text.place(end)) }
+    d.splices.push(Splice { edit, from16, to16, text: with.to_vec() })
+}
+
+fn slid(at: u64, from: u64, to: u64, end: u64) -> u64 { if at >= to { at - to + end } else { at } }
+
+/// Replaces what each caret selects, after growing empty carets with `reach`; the carets end up after the new text.
+fn Doc.replace(mut d: Doc, kind: Kind, now_ns: u64, reach: (Doc, Caret) -> (u64, u64), with: (Doc, u64) -> Vec<u8>) {
+    if d.locked { return }
+    let before = d.carets.clone()
+    let spans: Vec<(u64, u64, Vec<u8>)> = []
+    for i in 0..before.len() {
+        let c = before[i]
+        let (from, to) = if c.is_empty() { reach(d, c) } else { (c.lo(), c.hi()) }
+        spans.push((from, to, with(d, i)))
+    }
+    let order: Vec<u64> = [i for i in 0..spans.len()]
+    order.sort_by { a, b => spans[b].0.cmp(spans[a].0) }
+    let changes: Vec<Change> = []
+    let low = std.u64.MAX
+    for i in order {
+        let from = spans[i].0
+        let to = std.num.min(spans[i].1, low)
+        low = from
+        if from == to && spans[i].2.is_empty() { continue }
+        changes.push(Change { at: from, gone: d.text.bytes.view_of()[from..to].to_vec(), came: spans[i].2.clone() })
+        d.splice(from, to, spans[i].2)
+    }
+    if changes.is_empty() { return }
+    place_after(mut d.carets, order, spans)
+    d.version += 1
+    d.future.clear()
+    if !d.joins(kind, now_ns, before) { d.past.push(Group { kind, time_ns: now_ns, before: move before }) }
+    let last = d.past.len() - 1
+    d.past[last].changes.append_move(move changes)
+    d.past[last].after = d.carets.clone()
+    d.past[last].time_ns = now_ns
+    d.past[last].stamp = d.version
+    d.merge()
+}
+
+/// Quick typing is undone in one step.
+fn Doc.joins(d: Doc, kind: Kind, now_ns: u64, before: Vec<Caret>) -> bool {
+    if d.past.is_empty() || kind is .Other || now_ns < d.past[d.past.len() - 1].time_ns { return false }
+    let g = d.past[d.past.len() - 1]
+    g.kind == kind && now_ns - g.time_ns < GROUP_NS && g.after == before
+}
+
+/// `order` runs from the end of the text to its start.
+fn place_after(mut carets: Vec<Caret>, order: Vec<u64>, spans: Vec<(u64, u64, Vec<u8>)>) {
+    let k = order.len()
+    let came: u64 = 0
+    let gone: u64 = 0
+    let last: u64 = 0
+    while k > 0 {
+        k -= 1
+        let i = order[k]
+        let from = std.num.max(spans[i].0, last)
+        let to = std.num.max(spans[i].1, from)
+        came += spans[i].2.len()
+        carets[i] = Caret.at(from + came - gone)
+        gone += to - from
+        last = to
+    }
+}
+
+fn Doc.travel(mut d: Doc, back: bool) -> bool {
+    if d.locked { return false }
+    let g = (if back { d.past.pop()? } else { d.future.pop()? }) catch { NotFound { .. } => return false }
+    for k in 0..g.changes.len() {
+        let i = if back { g.changes.len() - 1 - k } else { k }
+        let at = g.changes[i].at
+        if back { d.splice(at, at + g.changes[i].came.len(), g.changes[i].gone) } else { d.splice(at, at + g.changes[i].gone.len(), g.changes[i].came) }
+    }
+    d.carets = if back { g.before.clone() } else { g.after.clone() }
+    d.version += 1
+    if back { d.future.push(move g) } else { d.past.push(move g) }
+    true
+}
+
+/// The change to several files that the step to undo, or to redo, is part of; zero is none.
+fn Doc.joint(d: Doc, back: bool) -> u64 {
+    let steps = if back { d.past.view_of() } else { d.future.view_of() }
+    if steps.is_empty() { 0 } else { steps[steps.len() - 1].joint }
+}
+
+/// The last two steps become one.
+fn Doc.fuse(mut d: Doc) {
+    if d.past.len() < 2 { return }
+    let .Some(g) = d.past.try_pop() else { return }
+    let k = d.past.len() - 1
+    d.past[k].changes.append_move(move g.changes)
+    d.past[k].after = move g.after
+    d.past[k].stamp = g.stamp
+}
+
+/// Makes the last step part of such a change.
+fn Doc.join(mut d: Doc, id: u64) { let n = d.past.len(); if n > 0 { d.past[n - 1].joint = id } }
+
+pub fn Doc.undo(mut d: Doc) -> bool { d.travel(true) }
+pub fn Doc.redo(mut d: Doc) -> bool { d.travel(false) }
+
+pub fn Doc.insert(mut d: Doc, text: str, now_ns: u64) {
+    let kind: Kind = if text.len() == 1 { .Typing } else { .Other }
+    d.replace(kind, now_ns, { _, c => (c.head, c.head) }, { _, _ => std.bytes.of_str(text) })
+}
+
+/// Puts `text` over `from..to`, as accepting a completion does.
+pub fn Doc.put(mut d: Doc, from: u64, to: u64, text: str) {
+    d.carets = [Caret { anchor: from, head: to }]
+    d.insert(text, 0)
+}
+
+/// Takes `text` in place of the whole text, as one edit of the part that differs: carets and undo stay.
+pub fn Doc.become(mut d: Doc, text: str) {
+    let text = if text.contains("\r") { text.replace("\r\n", "\n").replace("\r", "\n") } else { text.clone() }
+    let old = d.text.bytes.view_of()
+    let new = std.bytes.of_str(text)
+    let most = std.num.min(old.len(), new.len())
+    let head: u64 = 0
+    while head < most && old[head] == new[head] { head += 1 }
+    while head > 0 && (inside(old, head) || inside(new, head)) { head -= 1 }
+    let tail: u64 = 0
+    while tail < most - head && old[old.len() - 1 - tail] == new[new.len() - 1 - tail] { tail += 1 }
+    while tail > 0 && (inside(old, old.len() - tail) || inside(new, new.len() - tail)) { tail -= 1 }
+    let to = old.len() - tail
+    let end = new.len() - tail
+    if head == to && head == end { return }
+    let carets: Vec<Caret> = [c.moved(head, to, end) for c in d.carets]
+    d.put(head, to, text[head..end].clone())
+    d.carets = [d.whole_caret(c) for c in carets]
+}
+
+/// Where `at` ends up when `from..to` becomes `from..end`.
+fn moved(at: u64, from: u64, to: u64, end: u64) -> u64 { if at <= from { at } else if at >= to { at - to + end } else { std.num.min(at, end) } }
+
+/// Where the caret ends up when `from..to` becomes `from..end`.
+fn Caret.moved(c: Caret, from: u64, to: u64, end: u64) -> Caret { Caret { anchor: moved(c.anchor, from, to, end), head: moved(c.head, from, to, end) } }
+
+/// `at` is in the middle of a character.
+fn inside(b: [u8], at: u64) -> bool { at < b.len() && b[at] >= 0x80 && b[at] < 0xC0 }
+
+fn Doc.whole(d: Doc, at: u64) -> u64 {
+    let k = at
+    while k > 0 && inside(d.text.bytes.view_of(), k) { k -= 1 }
+    k
+}
+
+fn Doc.whole_caret(d: Doc, c: Caret) -> Caret { Caret { anchor: d.whole(c.anchor), head: d.whole(c.head) } }
+
+fn opens(c: u8) -> bool { c == '{' || c == '(' || c == '[' }
+
+fn Doc.indent_unit(d: Doc, col: u64) -> Vec<u8> { if d.soft_tabs { Vec.filled(d.tab - col % d.tab, ' ') } else { ['\t'] } }
+
+pub fn Doc.tab_key(mut d: Doc) {
+    d.replace(.Other, 0, { _, c => (c.head, c.head) }, { d, i => d.indent_unit(d.col_of(d.carets[i].lo())) })
+}
+
+pub fn Doc.delete(mut d: Doc, m: Motion, now_ns: u64) {
+    d.replace(.Deleting, now_ns, { d, c =>
+        let to = d.target(c, m).0
+        (std.num.min(c.head, to), std.num.max(c.head, to))
+    }, { _, _ => [] })
+}
+
+/// The column on screen, with tabs expanded and wide characters counted twice.
+pub fn Doc.col_of(d: Doc, at: u64) -> u64 {
+    let col: u64 = 0
+    d.cells(d.text.line_of(at)) { from, _, c, w =>
+        if from >= at { return false }
+        col = c + w
+        true
+    }
+    col
+}
+
+pub fn Doc.at_col(d: Doc, line: u64, col: u64) -> u64 {
+    let at = d.text.line_end(line)
+    d.cells(line) { from, _, c, w =>
+        if col < c + (w + 1) / 2 { at = from; return false }
+        true
+    }
+    at
+}
+
+/// Visits a line's characters as (byte, length, column, width) until `f` answers false.
+pub fn Doc.cells(d: Doc, line: u64, f: (u64, u64, u64, u64) -> bool from {}) {
+    let at = d.text.line_start(line)
+    let end = d.text.line_end(line)
+    let col: u64 = 0
+    while at < end {
+        let b = d.text.bytes[at]
+        let next = std.num.min(d.text.after(at), end)
+        let w: u64 = if b == '\t' { d.tab - col % d.tab } else if next == at + 1 { 1 } else { std.text.grapheme_width(std.text.from_utf8_slice(d.text.bytes.view_of()[at..next]) ?? "?") }
+        if !f(at, next - at, col, w) { return }
+        col += w
+        at = next
+    }
+}
+
+/// 0 space, 1 word, 2 punctuation.
+fn class(b: u8) -> u64 {
+    if b == ' ' || b == '\t' || b == '\n' || b == '\r' { return 0 }
+    if b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b == '$' || b >= 0x80 { 1 } else { 2 }
+}
+
+pub fn Doc.word_left(d: Doc, from: u64) -> u64 {
+    let at = from
+    while at > 0 && class(d.text.bytes[at - 1]) == 0 { at -= 1 }
+    if at == 0 { return 0 }
+    let k = class(d.text.bytes[at - 1])
+    while at > 0 && class(d.text.bytes[at - 1]) == k { at -= 1 }
+    at
+}
+
+pub fn Doc.word_right(d: Doc, from: u64) -> u64 {
+    let at = from
+    while at < d.text.len() && class(d.text.bytes[at]) == 0 { at += 1 }
+    if at == d.text.len() { return at }
+    let k = class(d.text.bytes[at])
+    while at < d.text.len() && class(d.text.bytes[at]) == k { at += 1 }
+    at
+}
+
+/// The start of the word that ends at `at`.
+pub fn Doc.word_start(d: Doc, at: u64) -> u64 {
+    let from = at
+    while from > 0 && class(d.text.bytes[from - 1]) == 1 { from -= 1 }
+    from
+}
+
+fn Doc.target(d: Doc, c: Caret, m: Motion) -> (u64, Option<u64>) {
+    let line = d.text.line_of(c.head)
+    match m {
+        .Left => (d.text.before(c.head), .None)
+        .Right => (d.text.after(c.head), .None)
+        .WordLeft => (d.word_left(c.head), .None)
+        .WordRight => (d.word_right(c.head), .None)
+        .LineStart => {
+            let from = d.text.line_start(line)
+            let ink = from
+            while ink < d.text.line_end(line) && class(d.text.bytes[ink]) == 0 { ink += 1 }
+            (if c.head == ink { from } else { ink }, .None)
+        }
+        .LineEnd => (d.text.line_end(line), .None)
+        .DocStart => (0, .None)
+        .DocEnd => (d.text.len(), .None)
+        .Up => d.rows(c, line, 1, true)
+        .Down => d.rows(c, line, 1, false)
+        .PageUp(n) => d.rows(c, line, n, true)
+        .PageDown(n) => d.rows(c, line, n, false)
+        .PartLeft => (d.part_left(c.head), .None)
+        .PartRight => (d.part_right(c.head), .None)
+        .ParagraphUp => (d.paragraph_up(line), .None)
+        .ParagraphDown => (d.paragraph_down(line), .None)
+    }
+}
+
+fn Doc.rows(d: Doc, c: Caret, line: u64, n: u64, up: bool) -> (u64, Option<u64>) {
+    let goal = c.goal ?? d.col_of(c.head)
+    let row = bolt.fold.row_of(d.hidden, line)
+    let last = bolt.fold.row_of(d.hidden, d.text.lines() - 1)
+    if up && row == 0 { return (0, .Some(goal)) }
+    if !up && row == last { return (d.text.len(), .Some(goal)) }
+    let to = if up { row - std.num.min(n, row) } else { std.num.min(row + n, last) }
+    (d.at_col(bolt.fold.line_at(d.hidden, to), goal), .Some(goal))
+}
+
+pub fn Doc.move_by(mut d: Doc, m: Motion, extend: bool) {
+    for i in 0..d.carets.len() {
+        let c = d.carets[i]
+        if !extend && !c.is_empty() && m is .Left | .Right {
+            d.carets[i] = Caret.at(if m is .Left { c.lo() } else { c.hi() })
+            continue
+        }
+        let (head, goal) = d.target(c, m)
+        d.carets[i] = Caret { anchor: if extend { c.anchor } else { head }, head, goal }
+    }
+    d.merge()
+}
+
+/// A caret on a hidden line goes to the end of the line above the hidden ones, or with `ahead` to the start of the one below.
+fn Doc.leave_hidden(mut d: Doc, ahead: bool) {
+    if d.hidden.is_empty() { return }
+    for i in 0..d.carets.len() {
+        let c = d.carets[i]
+        let line = d.text.line_of(c.head)
+        let k = d.hidden.view_of().find_index({ h => line >= h.0 && line <= h.1 }) ?? continue
+        let (first, last) = d.hidden[k]
+        let head = if ahead && last + 1 < d.text.lines() { d.text.line_start(last + 1) } else { d.text.line_end(first - 1) }
+        d.carets[i] = Caret { anchor: if c.is_empty() { head } else { c.anchor }, head }
+    }
+    d.merge()
+}
+
+/// Carets that touch become one.
+fn Doc.merge(mut d: Doc) {
+    if d.carets.len() < 2 { return }
+    let main = d.main()
+    let all = d.carets.clone()
+    all.sort_by { a, b => a.lo().cmp(b.lo()) }
+    let out: Vec<Caret> = [all[0]]
+    for i in 1..all.len() {
+        let c = all[i]
+        let p = out[out.len() - 1]
+        if c.lo() < p.hi() || c.lo() == p.hi() && (c.is_empty() || p.is_empty()) {
+            let hi = std.num.max(p.hi(), c.hi())
+            let last = out.len() - 1
+            out[last] = if c.head < c.anchor { Caret { anchor: hi, head: p.lo() } } else { Caret { anchor: p.lo(), head: hi } }
+        } else { out.push(c) }
+    }
+    let k = out.view_of().find_index({ c => c.lo() <= main.head && main.head <= c.hi() }) ?? 0
+    let keep = out[k]
+    let _ = out.try_remove(k)
+    out.push(keep)
+    d.carets = move out
+}
+
+pub fn Doc.select_all(mut d: Doc) { d.carets = [Caret { anchor: 0, head: d.text.len() }] }
+
+pub fn Doc.word_at(d: Doc, at: u64) -> Caret {
+    let from = d.word_start(at)
+    let to = at
+    while to < d.text.len() && class(d.text.bytes[to]) == 1 { to += 1 }
+    Caret { anchor: from, head: if to == from { d.text.after(at) } else { to } }
+}
+
+/// What a double click selects: the word, the signs or the spaces around `at`, never more than its line.
+pub fn Doc.run_at(d: Doc, at: u64) -> Caret {
+    let b = d.text.bytes.view_of()
+    let line = d.text.line_of(at)
+    let (first, end) = (d.text.line_start(line), d.text.line_end(line))
+    let next = at < end && (at == first || class(b[at]) != 0 && class(b[at - 1]) != 1 || class(b[at]) == 1)
+    if !next && at == first { return Caret.at(at) }
+    let kind = class(b[if next { at } else { at - 1 }])
+    let from = at
+    let to = at
+    while from > first && class(b[from - 1]) == kind { from -= 1 }
+    while to < end && class(b[to]) == kind { to += 1 }
+    Caret { anchor: from, head: to }
+}
+
+/// Selects the words under the carets, then adds the next place where the selected text occurs: only as a word of its own when it began with a caret.
+pub fn Doc.add_next(mut d: Doc) {
+    if d.carets.view_of().all({ c => c.is_empty() }) {
+        d.carets = [d.run_at(c.head) for c in d.carets]
+        d.merge()
+        d.words = d.carets.clone()
+        return
+    }
+    let whole = d.words == d.carets
+    let c = d.main()
+    if c.is_empty() { return }
+    let n = c.hi() - c.lo()
+    let hit = d.next_place(c.lo(), c.hi(), c.hi(), whole) ?? d.next_place(c.lo(), c.hi(), 0, whole) ?? return
+    if d.carets.view_of().any({ o => o.lo() == hit }) { return }
+    d.carets.push(if c.head < c.anchor { Caret { anchor: hit + n, head: hit } } else { Caret { anchor: hit, head: hit + n } })
+    if whole { d.words = d.carets.clone() }
+}
+
+/// The same backwards.
+pub fn Doc.add_previous(mut d: Doc) {
+    if d.carets.view_of().all({ c => c.is_empty() }) { d.add_next(); return }
+    let whole = d.words == d.carets
+    let c = d.main()
+    if c.is_empty() { return }
+    let hit: Option<u64> = .None
+    let last: Option<u64> = .None
+    let at: u64 = 0
+    while d.next_place(c.lo(), c.hi(), at, whole) is .Some(k) { if k < c.lo() { hit = .Some(k) }; last = .Some(k); if k >= c.lo() && hit.is_some() { break }; at = k + c.hi() - c.lo() }
+    let to = hit ?? last ?? return
+    if d.carets.view_of().any({ o => o.lo() == to }) { return }
+    let n = c.hi() - c.lo()
+    d.carets.push(if c.head < c.anchor { Caret { anchor: to + n, head: to } } else { Caret { anchor: to, head: to + n } })
+    if whole { d.words = d.carets.clone() }
+}
+
+/// Where the text `lo..hi` occurs from `at` on, or only where it is a word of its own.
+fn Doc.next_place(d: Doc, lo: u64, hi: u64, at: u64, whole: bool) -> Option<u64> {
+    let b = d.text.bytes.view_of()
+    let from = at
+    while find(b, b[lo..hi], from) is .Some(hit) {
+        if !whole || !(d.in_word(hit) || d.in_word(hit + hi - lo)) { return .Some(hit) }
+        from = hit + 1
+    }
+    .None
+}
+
+/// Letters on both sides.
+fn Doc.in_word(d: Doc, at: u64) -> bool { at > 0 && at < d.text.len() && class(d.text.bytes[at - 1]) == 1 && class(d.text.bytes[at]) == 1 }
+
+pub fn find(text: [u8], what: [u8], from: u64) -> Option<u64> {
+    if what.is_empty() { return .None }
+    let at = from
+    while at + what.len() <= text.len() {
+        at = std.bytes.find_byte(text, at, text.len(), what[0])
+        if at + what.len() > text.len() { break }
+        if text[at..at + what.len()].eq(what) { return .Some(at) }
+        at += 1
+    }
+    .None
+}
+
+pub fn Doc.cut(mut d: Doc) {
+    d.replace(.Other, 0, { d, c =>
+        let line = d.text.line_of(c.head)
+        let from = d.text.line_start(line)
+        // The last line goes with the break before it.
+        if line + 1 == d.text.lines() && line > 0 { (from - 1, d.text.len()) } else { (from, std.num.min(d.text.line_end(line) + 1, d.text.len())) }
+    }, { _, _ => [] })
+}

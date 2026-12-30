@@ -1,0 +1,225 @@
+/// What a hover says, from Markdown to lines of a given width. `pkg/md` reads the Markdown.
+namespace bolt.hover
+
+@derive(Copy, Eq)
+pub enum Ink { Text, Muted, Link, Error, Warning, Info, Hint }
+
+/// `style` is a color of the theme's syntax, for code. `level` is that of the heading it is in. With `image` it is a picture, `wide` when
+/// the text says how much, and `text` is what stands for it.
+pub struct Piece { pub text: str, pub code: bool = false, pub bold: bool = false, pub italic: bool = false, pub struck: bool = false, pub level: u8 = 0, pub ink: Ink = .Text, pub style: u8 = 0, pub url: str = "", pub image: str = "", pub wide: f32 = 0.0 }
+
+/// A paragraph, a line of code or, without pieces, a rule. `far` leaves room above.
+pub struct Para { pub pieces: Vec<Piece> = [], pub code: bool = false, pub far: bool = false, pub indent: f32 = 0.0 }
+
+/// A word. `stops` are the ends of its characters, from its own start.
+pub struct Bit { pub x: f32, pub piece: Piece, pub stops: Vec<f32> }
+
+pub fn Bit.w(b: Bit) -> f32 { if b.stops.is_empty() { 0.0 } else { b.stops[b.stops.len() - 1] } }
+
+pub struct Line { pub y: f32, pub h: f32, pub rule: bool = false, pub bits: Vec<Bit> = [], pub goes_on: bool = false }
+
+/// A place between two characters: the line, and how many characters before it there.
+@derive(Copy, Eq)
+pub struct Spot { pub line: u64, pub n: u64 }
+
+pub fn Spot.before(a: Spot, b: Spot) -> bool { a.line < b.line || a.line == b.line && a.n < b.n }
+
+/// `color` gives the pieces of each line of some code in a language.
+pub fn read(source: str, color: (str, str) -> Vec<Vec<Piece>> from {}) -> Vec<Para> {
+    let out: Vec<Para> = []
+    let indent: f32 = 0.0
+    let mark = ""
+    md.parse_events(source, .Gfm) { batch, mut inlines =>
+        for e in batch.events {
+            match e {
+                .Code { info, text } => {
+                    let code = (std.text.from_utf8_slice(batch.text[text.start..text.end]) ?? "").trim_end().clone()
+                    let lang = (std.text.from_utf8_slice(batch.text[info.start..info.end]) ?? "").trim().clone()
+                    let first = true
+                    for pieces in color(code, lang) { out.push(Para { pieces: pieces.clone(), code: true, far: first, indent }); first = false }
+                }
+                .Heading { text, .. } => out.push(Para { pieces: prose(mut inlines, batch.text[text.start..text.end], true), far: true, indent })
+                .Para { text, .. } => {
+                    let pieces = prose(mut inlines, batch.text[text.start..text.end], false)
+                    if !mark.is_empty() { let _ = try pieces.insert(0, Piece { text: mark.clone(), ink: .Muted }) }
+                    out.push(Para { pieces, far: mark.is_empty(), indent })
+                    mark = ""
+                }
+                .Item { kind, .. } => { mark = if kind is .Ordered { .. } { "– " } else { "• " }; indent += 12.0 }
+                .EndItem => { indent = std.num.max(indent - 12.0, 0.0); mark = "" }
+                .EndList { count, .. } => { indent = std.num.max(indent - 12.0 * count.to_f32(), 0.0); mark = "" }
+                .Rule => out.push(Para { indent })
+                .Raw { text } | .Table { text, .. } => out.push(Para { pieces: [Piece { text: std.text.from_utf8_slice(batch.text[text.start..text.end]) ?? "" }], far: true, indent })
+                _ => ()
+            }
+        }
+    }
+    out
+}
+
+/// What holds for the next words of a paragraph.
+struct Pen { bold: u64 = 0, italic: u64 = 0, struck: u64 = 0, link: bool = false, url: str = "", level: u8 = 0, image: Option<Piece> = .None }
+
+fn Pen.piece(p: Pen, text: str, code: bool = false) -> Piece { Piece { text: text.clone(), code, bold: p.bold > 0, italic: p.italic > 0, struck: p.struck > 0, level: p.level, ink: if p.link { .Link } else { .Text }, url: p.url.clone() } }
+
+/// The words of a paragraph. Of HTML it knows links, images and line breaks; the other tags are left out.
+pub fn prose(mut inlines: md.Inlines, text: [u8], strong: bool, level: u8 = 0) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let pen = Pen { bold: if strong { 1 } else { 0 }, level }
+    md.Inlines.parse(mut inlines, text) { i => pen.take(i, mut out) }
+    out
+}
+
+/// The same for the cell of a table, where bars are written `\|`.
+pub fn cell(mut inlines: md.Inlines, text: [u8], strong: bool) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let pen = Pen { bold: if strong { 1 } else { 0 } }
+    md.Inlines.parse_cell(mut inlines, text) { i => pen.take(i, mut out) }
+    out
+}
+
+fn Pen.take(mut p: Pen, i: md.Inline, mut out: Vec<Piece>) {
+    match i {
+        .Text { text } => {
+            let said = std.text.from_utf8_slice(text) ?? ""
+            if p.image is .Some(x) { p.image = .Some(Piece { text: "${x.text}$said", ..x.clone() }) } else { out.push(p.piece(said)) }
+        }
+        .Code { text } => out.push(p.piece(std.text.from_utf8_slice(text) ?? "", true))
+        .Autolink { kind, text, .. } => {
+            let said = std.text.from_utf8_slice(text) ?? ""
+            out.push(Piece { ink: .Link, url: match kind { .Www => "http://$said", .Email => "mailto:$said", _ => said.clone() }, ..p.piece(said) })
+        }
+        .Open { tag } => match tag { .Strong => p.bold += 1, .Em => p.italic += 1, .Del => p.struck += 1 }
+        .Close { tag } => match tag { .Strong => p.bold -= 1, .Em => p.italic -= 1, .Del => p.struck -= 1 }
+        .Link { dest, .. } => { p.link = true; p.url = std.text.from_utf8_slice(dest) ?? "" }
+        .EndLink => { p.link = false; p.url = "" }
+        .Image { dest, .. } => p.image = .Some(Piece { image: std.text.from_utf8_slice(dest) ?? "", ..p.piece("") })
+        .EndImage => if std.mem.take(mut p.image) is .Some(x) { out.push(move x) }
+        .Html { text } => {
+            let tag = std.text.from_utf8_slice(text) ?? ""
+            let low = tag.lower()
+            if low.starts_with("<br") { out.push(Piece { text: "\n" }) } else if low.starts_with("<a ") { p.link = true; p.url = attribute(tag, "href") } else if low.starts_with("</a") { p.link = false; p.url = "" } else if low.starts_with("<img") {
+                out.push(Piece { image: attribute(tag, "src"), wide: (std.num.parse_f64(attribute(tag, "width").replace("px", "")) ?? 0.0).to_f32(), ..p.piece(attribute(tag, "alt")) })
+            }
+        }
+        .Break { kind } => out.push(Piece { text: if kind is .Hard { "\n" } else { " " } })
+    }
+}
+
+/// The value of an attribute of an HTML tag; empty when it has none.
+pub fn attribute(tag: str, name: str) -> str {
+    let low = tag.lower()
+    let at: u64 = 0
+    loop {
+        let k = low.find_from("$name=", at) ?? return ""
+        at = k + name.len() + 1
+        if k == 0 || low.byte(k - 1) > ' ' || at >= tag.len() { continue }
+        let quote = tag.byte(at)
+        if quote == '"' || quote == '\'' { return tag[at + 1..tag.find_from(if quote == '"' { "\"" } else { "'" }, at + 1) ?? tag.len()].clone() }
+        let end = at
+        while end < tag.len() && tag.byte(end) > ' ' && tag.byte(end) != '>' { end += 1 }
+        return tag[at..end].clone()
+    }
+}
+
+/// Breaks the paragraphs into lines at most `w` wide. Answers the width and the height taken.
+pub fn lay(paras: Vec<Para>, w: f32, code_h: f32, text_h: f32, measure: Piece -> Vec<f32>, mut out: Vec<Line>) -> (f32, f32) {
+    let y: f32 = 0.0
+    let widest: f32 = 0.0
+    out.clear()
+    for p in paras {
+        if p.far && !out.is_empty() { y += 6.0 }
+        if p.pieces.is_empty() {
+            if p.code { out.push(Line { y, h: code_h }); y += code_h; continue }
+            if !out.is_empty() { out.push(Line { y: y + 4.0, h: 1.0, rule: true }); y += 9.0 }
+            continue
+        }
+        let h = if p.code { code_h } else { text_h }
+        let x = p.indent
+        let bits: Vec<Bit> = []
+        for piece in p.pieces { for word in words(piece.text) {
+            if word == "\n" && !piece.code { out.push(Line { y, h, bits: std.mem.take(mut bits) }); y += h; x = p.indent; continue }
+            let part = piece.clone()
+            part.text = word.clone()
+            let stops = measure(part)
+            let wide = if stops.is_empty() { 0.0 } else { stops[stops.len() - 1] }
+            if x + wide > w && x > p.indent {
+                out.push(Line { y, h, bits: std.mem.take(mut bits), goes_on: true })
+                y += h
+                x = p.indent + (if p.code { 16.0 } else { 0.0 })
+                if word.trim().is_empty() { continue }
+            }
+            bits.push(Bit { x, piece: move part, stops })
+            x += wide
+            widest = std.num.max(widest, x)
+        } }
+        out.push(Line { y, h, bits: move bits })
+        y += h
+    }
+    (std.num.min(widest, w), y)
+}
+
+/// Each word with the spaces after it.
+fn words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 1..std.num.max(s.len(), 1) { if s.byte(i - 1) == ' ' && s.byte(i) != ' ' { out.push(s[from..i].clone()); from = i } }
+    if from < s.len() { out.push(s[from..s.len()].clone()) }
+    out
+}
+
+/// The place nearest to a point.
+pub fn spot(lines: Vec<Line>, x: f32, y: f32) -> Spot {
+    let k: u64 = 0
+    for i in 0..lines.len() { if !lines[i].rule && lines[i].y <= y { k = i } }
+    if lines.is_empty() { return Spot { line: 0, n: 0 } }
+    let n: u64 = 0
+    for b in lines[k].bits {
+        let from: f32 = 0.0
+        for s in b.stops {
+            if b.x + (from + s) / 2.0 > x { return Spot { line: k, n } }
+            from = s
+            n += 1
+        }
+    }
+    Spot { line: k, n }
+}
+
+/// How far from the start of the line `n` characters go.
+pub fn Line.reach(l: Line, n: u64) -> f32 {
+    let left = n
+    let end: f32 = 0.0
+    for b in l.bits {
+        if left == 0 { return end }
+        if left <= b.stops.len() { return b.x + b.stops[left - 1] }
+        left -= b.stops.len()
+        end = b.x + b.w()
+    }
+    end
+}
+
+pub fn Line.length(l: Line) -> u64 { let n: u64 = 0; for b in l.bits { n += b.stops.len() }; n }
+
+/// The link under a point.
+pub fn link_at(lines: Vec<Line>, x: f32, y: f32) -> str {
+    for l in lines { if y >= l.y && y < l.y + l.h { for b in l.bits {
+        if !b.piece.url.is_empty() && x >= b.x && x < b.x + b.w() { return b.piece.url.clone() }
+    } } }
+    ""
+}
+
+/// The text between two places, with the line breaks of the text and not those of the box.
+pub fn cut(lines: Vec<Line>, from: Spot, to: Spot) -> str {
+    let out = ""
+    for k in from.line..std.num.min(to.line + 1, lines.len()) {
+        let all = ""
+        for b in lines[k].bits { all.push(b.piece.text) }
+        let n: u64 = 0
+        for c in all.chars() {
+            if (k > from.line || n >= from.n) && (k < to.line || n < to.n) { std.text.push_char(mut out, std.text.Char(c)) }
+            n += 1
+        }
+        if k < to.line && !lines[k].goes_on { out.push("\n") }
+    }
+    out
+}

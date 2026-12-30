@@ -1,0 +1,130 @@
+/// Colors that only a language server can tell, from its numbers to places in the text.
+namespace bolt.semantic
+
+/// What the numbers of a server mean: its types, and its modifiers bit by bit.
+pub struct Legend { pub types: Vec<str> = [], pub mods: Vec<str> = [] }
+
+/// Added to the style of code that is of no use: the theme has fewer styles than this has thirds.
+pub const FADED: u8 = 168
+
+/// A change to the numbers told before.
+pub struct Cut { pub start: u64, pub gone: u64, pub data: Vec<u32> }
+
+/// `from..to` in the text, with a style of the theme.
+@derive(Copy, Eq)
+pub struct Token { pub from: u32, pub to: u32, pub style: u8 }
+
+/// The numbers after the changes, whose places are all in the old ones. `None` when they don't fit.
+pub fn patched(old: [u32], cuts: Vec<Cut>) -> Option<Vec<u32>> {
+    let sorted = cuts.clone()
+    sorted.sort_by { a, b => a.start.cmp(b.start) }
+    let out: Vec<u32> = []
+    let at: u64 = 0
+    for c in sorted {
+        if c.start < at || c.start + c.gone > old.len { return .None }
+        out.append_copy(old[at..c.start].to_vec())
+        out.append_copy(c.data)
+        at = c.start + c.gone
+    }
+    out.append_copy(old[at..old.len].to_vec())
+    .Some(out)
+}
+
+/// The style for a type and its modifiers, zero when the theme has none. What each is follows VS Code's table of default scopes, as One Dark
+/// Pro colors them.
+pub fn style(names: Vec<str>, kind: str, mods: Vec<str>) -> u8 {
+    let ours = mods.contains("defaultLibrary")
+    let fixed = mods.contains("readonly")
+    bolt.syntax.style_of(names, match kind {
+        "variable" => if ours { "variable.builtin" } else if fixed { "constant" } else { "variable" }
+        "property" => if fixed { "property.readonly" } else { "property" }
+        "parameter" => "variable.parameter"
+        "function" => if ours { "function.builtin" } else { "function" }
+        "method" | "member" => "function.method"
+        "macro" => "function.macro"
+        "decorator" => "function.decorator"
+        "type" | "class" | "struct" | "interface" => if ours { "type.builtin" } else if kind == "class" { "type.class" } else { "type" }
+        "typeParameter" => "type.parameter"
+        "enumMember" => "type.enum.member"
+        "event" => "variable"
+        "regexp" => "string.regex"
+        "keyword" => "keyword.control"
+        // Vue's own, for the tags of components.
+        "component" => "tag.component.jsx"
+        _ => kind
+    })
+}
+
+/// The tokens in the text the numbers were told for: five each, counted from the token before. Without a color in the theme they are left out.
+pub fn read(t: bolt.text.Text, data: [u32], legend: Legend, names: Vec<str>) -> Vec<Token> {
+    let out: Vec<Token> = []
+    let known: Vec<(u32, u32, u8)> = []
+    let line: u64 = 0
+    let col: u64 = 0
+    // A place on the line of the last token, in bytes and in UTF-16 units: the next one is near.
+    let at: u64 = 0
+    let units: u64 = 0
+    let i: u64 = 0
+    while i + 5 <= data.len {
+        if data[i] > 0 { line += data[i].to_u64(); col = 0; units = 0 }
+        if line >= t.lines() { break }
+        if units == 0 { at = t.line_start(line) }
+        col += data[i + 1].to_u64()
+        let (kind, bits) = (data[i + 3], data[i + 4])
+        let end = t.line_end(line)
+        let from = go(t, mut at, mut units, col, end)
+        // The end is looked for apart: the next token may start before it.
+        let (to, n) = (from, units)
+        let to = go(t, mut to, mut n, col + data[i + 2].to_u64(), end)
+        i += 5
+        let k = known.view_of().find_index({ s => s.0 == kind && s.1 == bits })
+        let style = if k is .Some(k) { known[k].2 } else {
+            let mods: Vec<str> = [legend.mods[b].clone() for b in 0..std.num.min(legend.mods.len(), 32) if bits >> b.to_u32() & 1 == 1]
+            let s = if kind.to_u64() < legend.types.len() { style(names, legend.types[kind.to_u64()], mods) } else { 0 }
+            known.push((kind, bits, s))
+            s
+        }
+        if style > 0 && to > from { out.push(Token { from: from.to_u32(), to: to.to_u32(), style }) }
+    }
+    out
+}
+
+/// Moves `at` on to column `col`, no further than `end`.
+priv fn go(t: bolt.text.Text, mut at: u64, mut units: u64, col: u64, end: u64) -> u64 {
+    while at < end && units < col {
+        units += if t.bytes[at] >= 0xF0 { 2 } else { 1 }
+        at = t.next(at)
+    }
+    at
+}
+
+/// Moves the tokens as VS Code does: what is deleted goes, a letter typed at the edge of a token is part of it, a line break ends it.
+pub fn follow(mut all: Vec<Token>, start: u32, old_end: u32, came: [u8]) {
+    let gone = old_end - start
+    let n = came.len.to_u32()
+    let letter = n == 1 && (came[0] >= '0' && came[0] <= '9' || came[0] >= 'a' && came[0] <= 'z' || came[0] >= 'A' && came[0] <= 'Z')
+    let breaks = std.bytes.find_byte(came, 0, came.len, '\n') < came.len
+    let first = std.slice.partition_point(all.view_of()) { t => t.to < start }
+    let kept = first
+    for i in first..all.len() {
+        let t = all[i]
+        let from = if t.from <= start { t.from } else if t.from >= old_end { t.from - gone } else { start }
+        let to = if t.to <= start { t.to } else if t.to >= old_end { t.to - gone } else { start }
+        if to <= from { continue }
+        if from > start || from == start && !letter { from += n; to += n } else if from == start || to > start && !breaks || to == start && letter { to += n } else { to = start }
+        all[kept] = Token { from, to, style: t.style }
+        kept += 1
+    }
+    all.truncate(kept)
+}
+
+/// Puts the tokens over the colors of the syntax.
+pub fn cover(all: Vec<Token>, mut out: bolt.syntax.Paint) {
+    let end = out.from + out.styles.len()
+    let first = std.slice.partition_point(all.view_of()) { t => t.to.to_u64() <= out.from }
+    for i in first..all.len() {
+        let t = all[i]
+        if t.from.to_u64() >= end { break }
+        for k in std.num.max(t.from.to_u64(), out.from)..std.num.min(t.to.to_u64(), end) { out.styles[k - out.from] = t.style }
+    }
+}

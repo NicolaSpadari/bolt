@@ -1,0 +1,200 @@
+/// Formatting a file or what is selected, by hand or on saving. Which server does it, and when, are VS Code's rules.
+namespace bolt.app
+
+/// A question to the server that formats: one for the whole file, or one for each of the `spans`. `carets` are the ones it was asked with.
+pub struct Format { token: u64, path: str, version: u64, server: u64, saving: bool, step: bolt.zed.Step, carets: Vec<bolt.doc.Caret>, spans: Vec<(u64, u64)>, got: Vec<Option<Vec<bolt.doc.Patch>>> }
+
+/// The servers that format, and the extensions they are in VS Code.
+const FORMATTERS: [(str, str); 10] = [
+    ("vue", "Vue.volar"), ("vtsls", "vscode.typescript-language-features"), ("css", "vscode.css-language-features"), ("css-format", "vscode.css-language-features"), ("scss", "vscode.css-language-features"),
+    ("html", "vscode.html-language-features"), ("json", "vscode.json-language-features"), ("yaml", "redhat.vscode-yaml"), ("stylelint", "stylelint.vscode-stylelint"), ("prettier", "esbenp.prettier-vscode"),
+]
+
+fn lang_name(id: str) -> str {
+    match id {
+        "vue" => "Vue", "typescript" => "TypeScript", "typescriptreact" => "TypeScript JSX", "javascript" => "JavaScript", "javascriptreact" => "JavaScript JSX"
+        "css" => "CSS", "scss" => "SCSS", "html" => "HTML", "json" => "JSON", "jsonc" => "JSON with Comments", "yaml" => "YAML"
+        _ => id.clone()
+    }
+}
+
+/// The one that runs the project's Prettier, where file `i` has it and may be formatted by it.
+fn App.prettier_of(a: App, i: u64) -> Option<u64> {
+    let dir = std.path.parent(a.files[i].path) ?? ""
+    let k = a.servers.view_of().find_index({ s => s.name == "prettier" && !(s.phase is .Gone) && s.langs.contains(a.files[i].lang) && s.local.view_of().any({ l => l.0 == dir }) })?
+    if a.project.lets_prettier(a.zed_lang(i)) { .Some(k) } else { .None }
+}
+
+/// The server that does `step` for file `i`, or else why there is none. `Auto` is the one of the settings, the project's Prettier, or the only one there is.
+fn App.formatter(a: App, i: u64, part: bool, step: bolt.zed.Step) -> std.Result<u64, str> {
+    let path = a.files[i].path.clone()
+    let id = server_lang(path, a.files[i].lang)
+    // vtsls says it formats Vue files too, and does nothing.
+    let able: Vec<u64> = [k for k in 0..a.servers.len() if (a.servers[k].phase is .Asleep && a.servers[k].langs.contains(a.files[i].lang) || a.servers[k].speaks(a.files[i].lang) && a.servers[k].open.contains(path)) && a.servers[k].formats(path, id, part) && !(id == "vue" && a.servers[k].name == "vtsls") && a.servers[k].name != "prettier" && a.serves(k, i)]
+    let pretty = a.prettier_of(i)
+    match step {
+        .Prettier => return if pretty is .Some(k) { .Ok(k) } else { .Err("Prettier can't format '${lang_name(id)}' files here: it is not among the project's packages, or not allowed") }
+        .Command { program, .. } => return if a.servers.view_of().find_index({ s => s.name == "prettier" && !(s.phase is .Gone) }) is .Some(k) { .Ok(k) } else { .Err("Can't run $program") }
+        .Server(name) => {
+            for k in able { if name.is_empty() || bolt.zed.is_called(a.servers[k].name, name) { return .Ok(k) } }
+            return .Err(if name.is_empty() { "There is no formatter for '${lang_name(id)}' files installed." } else { "$name does not format '${lang_name(id)}' files here" })
+        }
+        _ => ()
+    }
+    let wanted = a.settings.formatter(id)
+    if pretty is .Some(k) { if wanted.is_empty() || wanted.lower() == "esbenp.prettier-vscode" { return .Ok(k) } }
+    .Err(if !wanted.is_empty() {
+        for f in FORMATTERS { if f.1.lower() == wanted.lower() { for k in able { if a.servers[k].name == f.0 { return .Ok(k) } } } }
+        "'$wanted' is configured as formatter but not available. Select a different default formatter to continue."
+    } else if able.len() == 1 { return .Ok(able[0]) } else if able.is_empty() { "There is no formatter for '${lang_name(id)}' files installed." } else {
+        let names: Vec<str> = []
+        for k in able { for f in FORMATTERS { if f.0 == a.servers[k].name { names.push(f.1.clone()) } } }
+        "There are multiple formatters for '${lang_name(id)}' files. One of them should be configured as \"editor.defaultFormatter\": ${std.text.join(names, ", ")}"
+    })
+}
+
+/// Asks for file `i` formatted, or only its `parts`. False when nobody can.
+fn App.format(mut a: App, i: u64, parts: Vec<(u64, u64)>, step: bolt.zed.Step, saving: bool) -> bool {
+    // Who was asked for by name must say why it doesn't come.
+    let loud = !saving || !(step is .Auto)
+    let k = match a.formatter(i, !parts.is_empty(), step) { .Ok(k) => k, .Err(why) => { if loud { a.warn(why) }; return false } }
+    a.flush(i)
+    let path = a.files[i].path.clone()
+    let d = a.files[i].doc
+    let id = server_lang(path, a.files[i].lang)
+    if a.servers[k].phase is .Asleep {
+        // What it is told waits until it has started.
+        a.servers[k].phase = .Starting
+        a.servers[k].did_open(path, id, d.version, std.text.from_utf8_slice(d.text.bytes.view_of()) ?? "")
+    }
+    // Who formats only parts is given the whole as one.
+    let spans: Vec<(u64, u64)> = if parts.is_empty() && !a.servers[k].formats_whole(path, id) { [(0, d.text.len())] } else { parts.clone() }
+    let ends = d.text.len() > 0 && d.text.bytes[d.text.len() - 1] == '\n'
+    // The servers of styles and markup drop the last line break, unless told otherwise.
+    let more = if ends { ",\"insertFinalNewline\":true" } else { "" }
+    if loud && a.servers[k].name == "prettier" { more.push(",\"loud\":true") }
+    if step is .Command { program, args } { more.push(",\"command\":${bolt.lsp.quote(program)},\"arguments\":[${std.text.join([bolt.lsp.quote(x) for x in args], ",")}]") }
+    let how = "{\"tabSize\":${d.tab},\"insertSpaces\":${d.soft_tabs}$more}"
+    let at: Vec<Option<bolt.lsp.Span>> = [.Some(bolt.lsp.Span { line: d.text.line_of(s.0), col: d.text.col16(s.0), end_line: d.text.line_of(s.1), end_col: d.text.col16(s.1) }) for s in spans]
+    if at.is_empty() { at.push(.None) }
+    a.questions += 1
+    a.formats.retain { f => f.path != path }
+    a.formats.push(Format { token: a.questions, path: path.clone(), version: d.version, server: k, saving, step: step.clone(), carets: d.carets.clone(), spans, got: [.None for _ in at] })
+    for n in 0..at.len() { a.servers[k].format(path, at[n], how, a.questions, n) }
+    true
+}
+
+/// By hand: what the project says, or whoever formats these files.
+fn App.format_file(mut a: App, i: u64) {
+    let steps = a.steps(i, false, false)
+    if steps.len() == 1 && !(steps[0] is .Action(_)) { let _ = a.format(i, [], steps[0].clone(), false); return }
+    if a.saves.view_of().any({ s => s.path == a.files[i].path }) { return }
+    if !a.begin_steps(i, .Stay, false, steps) { a.note = "Nothing here formats this file" }
+}
+
+fn App.format_selection(mut a: App) {
+    let i = a.here()
+    // The fixes of a linter, and a command, are for the whole file.
+    let steps: Vec<bolt.zed.Step> = [s.clone() for s in a.steps(i, false, false) if !(s is .Action(_) | .Command { .. })]
+    if steps.is_empty() { a.note = "Nothing here formats only a part of this file"; return }
+    let d = a.files[i].doc
+    let spans: Vec<(u64, u64)> = []
+    for c in d.ordered() {
+        // Without a selection, its line.
+        let line = d.text.line_of(c.head)
+        let (lo, hi) = if c.is_empty() { (d.text.line_start(line), d.text.line_end(line)) } else { (c.lo(), c.hi()) }
+        let n = spans.len()
+        if n > 0 && spans[n - 1].1 >= lo { spans[n - 1].1 = std.num.max(spans[n - 1].1, hi) } else { spans.push((lo, hi)) }
+    }
+    let _ = a.format(i, spans, steps[0], false)
+}
+
+/// One answer. `None` is an error: the text stays as it is.
+fn App.take_format(mut a: App, token: u64, part: u64, edits: Option<Vec<bolt.lsp.Edit>>) {
+    let k = a.formats.view_of().find_index({ f => f.token == token }) ?? return
+    let i = a.files.view_of().find_index({ t => t.path == a.formats[k].path }) ?? { let _ = a.formats.try_remove(k); return }
+    // They count only for the text they were made for, and by hand only while the caret is where it was.
+    let same = a.files[i].doc.version == a.formats[k].version && (a.formats[k].saving || a.files[i].doc.carets == a.formats[k].carets)
+    a.formats[k].got[part] = .Some(if same { patches(a.files[i].doc.text, edits ?? []) } else { [] })
+    if a.formats[k].got.view_of().any({ g => g.is_none() }) { return }
+    let f = a.formats.try_remove(k) ?? return
+    if same {
+        let got: Vec<Vec<bolt.doc.Patch>> = [g.clone() ?? [] for g in f.got]
+        if clash(got) is .Some((x, y)) {
+            // Two selections change the same text: they are formatted as one.
+            let spans: Vec<(u64, u64)> = [f.spans[n] for n in 0..f.spans.len() if n != x && n != y]
+            spans.push((std.num.min(f.spans[x].0, f.spans[y].0), std.num.max(f.spans[x].1, f.spans[y].1)))
+            if a.format(i, spans, f.step, f.saving) { return }
+        }
+        let made: Vec<bolt.doc.Patch> = []
+        for g in got { for p in least(a.files[i].doc.text.bytes, g) { made.push(p.clone()) } }
+        if !made.is_empty() {
+            let was = a.files[i].doc.version
+            a.also(i, move made, .Pushing)
+            if f.saving { a.one_step(f.path, was) }
+            if !a.files.is_empty() && i == a.here() { a.after() }
+        }
+    }
+    if f.saving { if a.saves.view_of().find_index({ s => s.path == f.path }) is .Some(n) { a.step_done(n) } }
+}
+
+/// The first two lists with patches that touch.
+fn clash(got: Vec<Vec<bolt.doc.Patch>>) -> Option<(u64, u64)> {
+    for x in 0..got.len() { for y in x + 1..got.len() {
+        if got[x].view_of().any({ p => got[y].view_of().any({ q => p.from <= q.to && q.from <= p.to }) }) { return .Some((x, y)) }
+    } }
+    .None
+}
+
+/// Larger texts are replaced as they come.
+const MOST_COMPARED: u64 = 100_000
+
+/// The same change in the smallest pieces, so that carets and what is on screen stay where they are.
+fn least(text: [u8], edits: Vec<bolt.doc.Patch>) -> Vec<bolt.doc.Patch> {
+    let sorted = edits.clone()
+    sorted.sort_by { x, y => x.from.cmp(y.from) }
+    let whole: Vec<bolt.doc.Patch> = []
+    for p in sorted {
+        let n = whole.len()
+        if n > 0 && whole[n - 1].to == p.from { whole[n - 1].to = p.to; whole[n - 1].text.push_bytes(p.text) } else { whole.push(p.clone()) }
+    }
+    let out: Vec<bolt.doc.Patch> = []
+    for p in whole {
+        let old = text[p.from..p.to]
+        if old.eq(p.text.view_of()) { continue }
+        if std.num.max(old.len, p.text.len()) > MOST_COMPARED { out.push(p.clone()); continue }
+        let (a, from) = words_of(old)
+        let (b, came) = words_of(p.text)
+        let x: u64 = 0
+        let y: u64 = 0
+        let open = false
+        for e in diff.diff_lines(a, b) {
+            if e.op is .Equal { open = false } else {
+                if !open { out.push(bolt.doc.Patch { from: p.from + from[x], to: p.from + from[x], text: [] }); open = true }
+                let n = out.len() - 1
+                out[n].to = p.from + from[x + e.a_len]
+                out[n].text.push_bytes(p.text.view_of()[came[y]..came[y + e.b_len]])
+            }
+            x += e.a_len
+            y += e.b_len
+        }
+    }
+    out
+}
+
+/// Words, and every other byte by itself, each on its own line for `diff_lines`; and where each one starts.
+fn words_of(s: [u8]) -> (Vec<u8>, Vec<u64>) {
+    let out: Vec<u8> = []
+    let starts: Vec<u64> = []
+    for i in 0..s.len() {
+        if i == 0 || bolt.doc.class(s[i]) != 1 || bolt.doc.class(s[i - 1]) != 1 {
+            if i > 0 { out.push('\n') }
+            starts.push(i)
+        }
+        // A line break of the text must not look like the end of a line, nor a carriage return.
+        out.push(if s[i] == '\n' { 1 } else if s[i] == '\r' { 2 } else { s[i] })
+    }
+    if !out.is_empty() { out.push('\n') }
+    starts.push(s.len())
+    (out, starts)
+}

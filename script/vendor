@@ -1,0 +1,32 @@
+#!/bin/sh
+# Downloads tree-sitter and the grammars into vendor/, each at a fixed commit or tag.
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p vendor
+
+get() {
+  dir="vendor/$1"
+  [ "$(cat "$dir/.ref" 2>/dev/null || true)" = "$3" ] && return
+  rm -rf "$dir"
+  git init -q "$dir"
+  git -C "$dir" fetch -q --depth 1 "https://github.com/$2" "$3"
+  git -C "$dir" checkout -q FETCH_HEAD
+  rm -rf "$dir/.git"
+  echo "$3" > "$dir/.ref"
+  echo "$1 $3"
+}
+
+get tree-sitter tree-sitter/tree-sitter 80e2aa24464f4388d5436f9f13cd02bb46f0ff9c &
+get typescript zed-industries/tree-sitter-typescript e2c53597d6a5d9cf7bbe8dccde576fe1e46c5899 &
+get javascript tree-sitter/tree-sitter-javascript v0.23.1 &
+get vue tree-sitter-grammars/tree-sitter-vue 7e48557b903a9db9c38cea3b7839ef7e1f36c693 &
+get html tree-sitter/tree-sitter-html bfa075d83c6b97cd48440b3829ab8d24a2319809 &
+get css tree-sitter/tree-sitter-css v0.23.2 &
+get scss simeonoff/tree-sitter-scss 3f918284a73a54b53e4f326b0aa8c74ccbf4ee4d &
+get json tree-sitter/tree-sitter-json v0.24.8 &
+get yaml tree-sitter-grammars/tree-sitter-yaml v0.7.2 &
+get markdown tree-sitter-grammars/tree-sitter-markdown v0.5.4 &
+get bash tree-sitter/tree-sitter-bash v0.25.1 &
+get toml tree-sitter-grammars/tree-sitter-toml v0.7.0 &
+get dockerfile camdencheek/tree-sitter-dockerfile v0.2.0 &
+wait

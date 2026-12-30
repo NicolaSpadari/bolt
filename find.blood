@@ -1,0 +1,224 @@
+/// Patterns, and search and replace in one text. `pkg/regex` does the searching, plain words included.
+namespace bolt.find
+
+@derive(Copy, Eq)
+pub enum Box { What, With }
+
+pub struct Find {
+    pub open: bool = false
+    pub replacing: bool = false
+    pub what: ui.TextField = ui.TextField {}
+    pub with: ui.TextField = ui.TextField {}
+    pub case: bool = false
+    pub word: bool = false
+    pub regex: bool = false
+    /// What replaces a match takes its capitals.
+    pub keep: bool = false
+    /// Only what is inside of these places counts, when there are any.
+    pub scope: Vec<(u64, u64)> = []
+    /// The field that has the keyboard.
+    pub focus: Option<Box> = .None
+    pub hits: Vec<regex.Span> = []
+    /// Why the pattern can't be used.
+    pub wrong: str = ""
+    /// Where the search started: typing more looks again from there.
+    pub from: u64 = 0
+    seen: str = ""
+    seen_version: u64 = 0
+}
+
+fn escape(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(s) {
+        if std.bytes.of_str("\\.+*?()|[]{}^$#&-~").contains(b) { out.push_byte('\\') }
+        out.push_byte(b)
+    }
+    out.to_str() ?? ""
+}
+
+/// What searches: the quick engine, or for what that one refuses, such as looking around and back, the slower one.
+pub enum Pattern { Quick(regex.Matcher), Deep(regex.PcreMatcher) }
+
+/// With `regex` it is a regular expression, else plain words.
+@derive(Copy)
+pub struct How { pub case: bool = false, pub word: bool = false, pub regex: bool = false }
+
+pub fn pattern(what: str, how: How) -> Pattern fails { regex.Refused } {
+    let flags = if how.case { "(?m)" } else { "(?m)(?i)" }
+    let body = if how.regex { what.clone() } else { escape(what) }
+    let quick = try regex.Matcher.compile("$flags$body", regex.CompileOptions { word: how.word })
+    if quick is .Ok(m) { return .Quick(m.clone()) }
+    .Deep(regex.compile_pcre(if how.word { "$flags(?<!\\w)(?:$body)(?!\\w)" } else { "$flags$body" })?)
+}
+
+/// Adds every match, in order.
+pub fn Pattern.all(p: Pattern, text: [u8], mut out: Vec<regex.Span>) {
+    match p {
+        .Quick(m) => m.find_all_bytes_into(text, mut out.items)
+        .Deep(m) => {
+            let work = m.scratch()
+            let at: u64 = 0
+            while at <= text.len() {
+                let s = m.find_at_scratch(text, at, mut work) ?? break
+                out.push(s)
+                at = if s.hi > s.lo { s.hi } else { s.hi + 1 }
+                while at < text.len() && text[at] & 0xC0 == 0x80 { at += 1 }
+            }
+        }
+    }
+}
+
+/// The groups of the match at `s`, the whole of it first. One that took no part is not there.
+pub fn Pattern.groups(p: Pattern, text: [u8], s: regex.Span) -> Vec<Option<str>> {
+    let spans: Vec<Option<regex.Span>> = []
+    match p {
+        .Quick(m) => { let work = m.scratch(); if m.captures_bytes_span_scratch(text, s, mut work) is .Some(c) { for i in 0..c.len() { spans.push(c.get(i)) } } }
+        .Deep(m) => if m.captures_at(text, s.lo) is .Some(c) { spans = c.clone() }
+    }
+    [if g is .Some(x) { .Some(std.text.from_utf8_lossy(text[x.lo..x.hi])) } else { .None } for g in spans]
+}
+
+/// What replaces a match of a pattern. The rules are VS Code's: `$1` and `$&` are groups, one that doesn't exist stays as it is written, `\n`, `\t`
+/// and `\\` are what they say, `\u`, `\U`, `\l` and `\L` before a group change its case.
+pub fn expand(with: str, groups: Vec<Option<str>>) -> str {
+    let out = std.bytes.Bytes.new()
+    let w = std.bytes.of_str(with)
+    let n = w.len()
+    let i: u64 = 0
+    while i < n {
+        let c = w[i]
+        let next: u8 = if i + 1 < n { w[i + 1] } else { 0 }
+        if c == '\\' && (next == 'n' || next == 't' || next == '\\') { out.push_byte(if next == 'n' { '\n' } else if next == 't' { '\t' } else { next }); i += 2; continue }
+        if c == '$' && next == '$' { out.push_byte('$'); i += 2; continue }
+        let ops = i
+        while ops + 1 < n && w[ops] == '\\' && (w[ops + 1] == 'u' || w[ops + 1] == 'U' || w[ops + 1] == 'l' || w[ops + 1] == 'L') { ops += 2 }
+        if group_at(w, ops, groups.len()) is .Some((k, end)) {
+            out.push_str(cased(groups[k] ?? "", w.view_of()[i..ops]))
+            i = end
+            continue
+        }
+        out.push_byte(c)
+        i += 1
+    }
+    out.to_str() ?? ""
+}
+
+/// The group named at `i` and where its name ends. Two digits when there are that many groups.
+fn group_at(w: Vec<u8>, i: u64, count: u64) -> Option<(u64, u64)> {
+    if i + 1 >= w.len() || w[i] != '$' || count == 0 { return .None }
+    if w[i + 1] == '&' { return .Some((0, i + 2)) }
+    if !digit(w[i + 1]) { return .None }
+    let one = (w[i + 1] - '0').to_u64()
+    if i + 2 < w.len() && digit(w[i + 2]) {
+        let two = one * 10 + (w[i + 2] - '0').to_u64()
+        if two > 0 && two < count { return .Some((two, i + 3)) }
+    }
+    if one < count { .Some((one, i + 2)) } else { .None }
+}
+
+fn digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+/// Each small letter changes one character, a capital one all that are left.
+fn cased(s: str, ops: [u8]) -> str {
+    let out = ""
+    let from: u64 = 0
+    for k in 0..ops.len() / 2 {
+        if from >= s.len() { break }
+        let op = ops[k * 2 + 1]
+        let to = if op == 'U' || op == 'L' { s.len() } else { from + std.text.decode_char(s, from).len }
+        let part = s[from..to].clone()
+        out.push(if op == 'U' || op == 'u' { std.text.upper(part) } else { part.lower() })
+        from = to
+    }
+    out.push(s[from..s.len()])
+    out
+}
+
+fn Find.matcher(mut f: Find) -> Option<Pattern> {
+    f.wrong = ""
+    if f.what.value.is_empty() { return .None }
+    .Some(pattern(f.what.value, How { case: f.case, word: f.word, regex: f.regex }) catch { regex.Refused { why, .. } => { f.wrong = why.clone(); return .None } })
+}
+
+/// Searches again when the text, the file or the pattern is another one. `again` is for the pattern.
+pub fn Find.search(mut f: Find, text: [u8], path: str, version: u64, again: bool) {
+    if !again && f.seen == path && f.seen_version == version { return }
+    f.seen = path.clone()
+    f.seen_version = version
+    let hits: Vec<regex.Span> = []
+    if f.matcher() is .Some(m) { m.all(text, mut hits) }
+    if !f.scope.is_empty() { hits.retain { h => f.scope.view_of().any({ s => h.lo >= s.0 && h.hi <= s.1 }) } }
+    f.hits = move hits
+}
+
+/// The first match that starts at `at` or after it.
+pub fn Find.after(f: Find, at: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = f.hits.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if f.hits[mid].lo < at { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// The match that is exactly `lo..hi`.
+pub fn Find.which(f: Find, lo: u64, hi: u64) -> Option<u64> {
+    let i = f.after(lo)
+    if i < f.hits.len() && f.hits[i].lo == lo && f.hits[i].hi == hi { .Some(i) } else { .None }
+}
+
+/// The new text for each match, see `expand`.
+pub fn Find.replacements(mut f: Find, text: str) -> Vec<Vec<u8>> {
+    let m: Option<Pattern> = if f.regex { f.matcher() } else { .None }
+    if f.regex && m.is_none() { return [] }
+    [{
+        let new = if m is .Some(p) { expand(f.with.value, p.groups(std.bytes.of_str(text), h)) } else { f.with.value.clone() }
+        std.bytes.of_str(if f.keep { alike(text[h.lo..h.hi].clone(), new) } else { new })
+    } for h in f.hits]
+}
+
+/// `new` with the capitals of `was`: all, none, or only the first; part by part when both have as many between dashes, or underscores.
+pub fn alike(was: str, new: str) -> str {
+    if was.is_empty() || new.is_empty() { return new.clone() }
+    let dash = parts_like(was, new, "-")
+    let line = parts_like(was, new, "_")
+    if dash != line {
+        let mark = if dash { "-" } else { "_" }
+        let a = was.split(mark)
+        let b = new.split(mark)
+        return std.text.join([alike(a[i], b[i]) for i in 0..b.len()], mark)
+    }
+    if std.text.upper(was) == was { return std.text.upper(new) }
+    if was.lower() == was { return new.lower() }
+    let one = std.text.decode_char(new, 0).len
+    let first = was[0..std.text.decode_char(was, 0).len].clone()
+    let head = new[0..one].clone()
+    "${if first.lower() != first { std.text.upper(head) } else { head.lower() }}${new[one..new.len()]}"
+}
+
+fn parts_like(was: str, new: str, mark: str) -> bool { was.contains(mark) && new.contains(mark) && was.split(mark).len() == new.split(mark).len() }
+
+/// What a field has searched, the last at the end; where one is among them, and what was being typed. The rules are Bolt's.
+pub struct Past { list: Vec<str> = [], at: u64 = 0, draft: str = "" }
+
+/// Keeps `s`. While a word grows it is one search.
+pub fn Past.note(mut p: Past, s: str) {
+    if s.is_empty() { p.at = p.list.len(); return }
+    if p.at < p.list.len() { if p.list[p.at] == s { return } }
+    let n = p.list.len()
+    if n > 0 { if s.contains(p.list[n - 1]) { p.list[n - 1] = s.clone(); p.at = n - 1; return } }
+    p.list.push(s.clone())
+    if p.list.len() > 50 { let _ = p.list.try_remove(0) }
+    p.at = p.list.len() - 1
+}
+
+/// The search before `now`, or the one after it; after the last comes back what was being typed. Nothing where there is no more.
+pub fn Past.step(mut p: Past, now: str, back: bool) -> Option<str> {
+    let known = if p.at < p.list.len() { p.list[p.at] == now } else { false }
+    if back && !known { p.draft = now.clone() }
+    // From an empty field the first step is the last search itself.
+    let to = if back { if known { if p.at == 0 { return .None }; p.at - 1 } else if p.list.is_empty() { return .None } else { p.list.len() - 1 } } else { if !known { return .None }; p.at + 1 }
+    p.at = to
+    .Some(if to < p.list.len() { p.list[to].clone() } else { std.mem.take(mut p.draft) })
+}

@@ -1,0 +1,65 @@
+/// Text with places to fill in, as the language servers write it: `$1`, `${2:name}`, `${3|one,two|}`, `$0` where the caret ends.
+namespace bolt.snippet
+
+/// A place to fill in: its number and its bytes in the plain text. The same number twice is written once for both.
+@derive(Copy, Eq)
+pub struct Hole { pub n: u64, pub lo: u64, pub hi: u64 }
+
+pub struct Plain { pub text: str = "", pub holes: Vec<Hole> = [] }
+
+/// `lead` is the indentation of the line it goes in, `unit` one step of it: a new line starts with them.
+pub fn read(s: str, lead: str, unit: str) -> Plain {
+    let out = Plain {}
+    let i: u64 = 0
+    while i < s.len() { i = piece(s, i, lead, unit, mut out) }
+    if !out.holes.view_of().any({ h => h.n == 0 }) { out.holes.push(Hole { n: 0, lo: out.text.len(), hi: out.text.len() }) }
+    out
+}
+
+fn digits(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && s.byte(i) >= '0' && s.byte(i) <= '9' { i += 1 }
+    i
+}
+
+fn letters(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && (s.byte(i) >= 'A' && s.byte(i) <= 'Z' || s.byte(i) >= 'a' && s.byte(i) <= 'z' || s.byte(i) == '_') { i += 1 }
+    i
+}
+
+/// Reads one character or one place at `i`. Answers where the next starts.
+fn piece(s: str, i: u64, lead: str, unit: str, mut out: Plain) -> u64 {
+    let c = s.byte(i)
+    if c == '\\' && i + 1 < s.len() && (s.byte(i + 1) == '$' || s.byte(i + 1) == '}' || s.byte(i + 1) == '\\') { out.text.push(s[i + 1..i + 2]); return i + 2 }
+    if c == '\n' { out.text.push("\n"); out.text.push(lead); return i + 1 }
+    if c == '\t' { out.text.push(unit); return i + 1 }
+    if c != '$' || i + 1 >= s.len() { let end = i + 1; while end < s.len() && !s.is_char_boundary(end) { end += 1 }; out.text.push(s[i..end]); return end }
+    let end = digits(s, i + 1)
+    if end > i + 1 { out.holes.push(Hole { n: std.num.parse_u64(s[i + 1..end]) ?? 0, lo: out.text.len(), hi: out.text.len() }); return end }
+    // A variable has no value here: what stands for it is its default.
+    if letters(s, i + 1) > i + 1 { return letters(s, i + 1) }
+    if s.byte(i + 1) != '{' { out.text.push("$$"); return i + 1 }
+    let to = digits(s, i + 2)
+    let place = to > i + 2
+    if !place { to = letters(s, i + 2) }
+    if to == i + 2 || to >= s.len() { out.text.push("$$"); return i + 1 }
+    let n = if place { std.num.parse_u64(s[i + 2..to]) ?? 0 } else { 0 }
+    let lo = out.text.len()
+    let slot = out.holes.len()
+    if place { out.holes.push(Hole { n, lo, hi: lo }) }
+    let k = to
+    match s.byte(to) {
+        ':' => { k = to + 1; while k < s.len() && s.byte(k) != '}' { k = piece(s, k, lead, unit, mut out) } }
+        '|' => {
+            let stop = s.find_from("|}", to + 1) ?? s.len()
+            let first = s.find_from(",", to + 1) ?? stop
+            out.text.push(s[to + 1..std.num.min(first, stop)])
+            k = stop + 1
+        }
+        // A change by pattern is left out.
+        _ => while k < s.len() && s.byte(k) != '}' { k += 1 }
+    }
+    if place { out.holes[slot].hi = out.text.len() }
+    k + 1
+}

@@ -1,0 +1,116 @@
+/// Several windows, the welcome page, messages and images.
+namespace bolt.desk_tests
+
+fn desk() -> bolt.desk.Desk needs { std.sys.Fs, std.sys.Process, std.os.Libc, bolt.syntax.Sitter } {
+    let d = bolt.desk.Desk { front: 1 }
+    for n in 1..=2 { let a = bolt.files_tests.app(""); a.win = n; d.apps.push(move a) }
+    d
+}
+
+test "events reach their window, the rest the one with the keyboard" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let d = desk()
+        d.update(.In(2, .Window(ui.WindowInfo { w: 700.0, h: 500.0, scale: 2.0, focused: true })))
+        d.update(.Run(.Commands))
+        assert d.front == 2 && d.apps[1].w == 700.0 && d.apps[0].w == 1200.0
+        assert d.apps[1].finder.open && !d.apps[0].finder.open
+        d.update(.In(1, .Close))
+        assert d.apps[0].effects.view_of().any({ e => e is .Quit }) && !d.apps[1].effects.view_of().any({ e => e is .Quit })
+    }
+}
+
+test "a message stays once, and goes away" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let a = bolt.files_tests.app("")
+        a.warn("one")
+        a.warn("two")
+        a.warn("one")
+        assert [t.title.clone() for t in a.toasts.items()] == ["two", "one"]
+        assert a.next_toast().is_some()
+        let _ = a.toasts.tick(8000)
+        assert a.next_toast().is_none()
+    }
+}
+
+test "an image is shown, never written" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let red = image.Image { w: 2, h: 1, pixels: [255, 0, 0, 255, 0, 255, 0, 255] }
+            let bytes = image.png_encode(red) catch { _ => [] }
+            std.sys.Fs.write("$dir/a.png", bytes)?
+            let a = bolt.files_tests.app(dir)
+            a.open("$dir/a.png")?
+            let asked = a.asks.view_of().any({ k => k is .Picture(_) })
+            a.take_picture("$dir/a.png", 2, 1, [255, 0, 0, 255, 0, 255, 0, 255])
+            a.paste("text")
+            bolt.files_tests.key(mut a, .Enter)
+            bolt.app.update(mut a, .Run(.LineBelow))
+            a.save(.Stay)
+            let same = std.sys.Fs.read("$dir/a.png")? == bytes
+            ["$asked $same ${a.files[0].doc.is_dirty()} ${bytes.len() > 0}"]
+        }?
+        assert got == ["true true false true"]
+    }
+}
+
+/// One point, first red and then green, half a second each.
+const FILM: [u8; 66] = [71, 73, 70, 56, 57, 97, 1, 0, 1, 0, 128, 0, 0, 255, 0, 0, 0, 255, 0, 33, 249, 4, 0, 50, 0, 0, 0, 44, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 68, 1, 0, 33, 249, 4, 0, 50, 0, 0, 0, 44, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 76, 1, 0, 59]
+
+test "a GIF goes from frame to frame and starts again" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            std.sys.Fs.write("$dir/a.gif", [b for b in FILM])?
+            let .Some(f) = bolt.scout.Film.open("$dir/a.gif", [b for b in FILM]) else { return [] }
+            let out: Vec<str> = []
+            for _ in 0..3 { if f.next() is .Picture { pixels, rest_ms, .. } { out.push("${pixels[0]} ${pixels[1]} $rest_ms") } }
+            let a = bolt.files_tests.app(dir)
+            a.open("$dir/a.gif")?
+            a.asks.clear()
+            a.take_picture("$dir/a.gif", 1, 1, [255, 0, 0, 255], 1)
+            let due = a.next_frame().is_some()
+            a.now = std.perf.now_ns() + 2_000_000
+            a.play()
+            out.push("$due ${a.asks.view_of().any({ k => k is .Frame(_) })} ${a.next_frame().is_some()}")
+            out
+        }?
+        assert got == ["255 0 500", "0 255 500", "255 0 500", "true true false"]
+    }
+}
+
+test "a window without a project has a session of its own, and quitting waits for the text written meanwhile" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter, bolt.desk.Menus } {
+        let d = desk()
+        assert d.new_den() == "empty-1"
+        d.apps[0].den = "empty-1"
+        d.apps[1].root = "/x"
+        assert d.new_den() == "empty-2" && d.standing() == ["/x"]
+        d.apps[0].open("untitled:Untitled-1")?
+        assert d.standing() == ["empty-1", "/x"]
+        d.quitting = true
+        for a in mut d.apps { a.leaving = .Ready }
+        assert d.quit()
+        d.apps[0].files[0].doc.insert("x", 0)
+        d.apps[0].keeps = true
+        assert !d.quit() && d.apps[0].effects.view_of().any({ e => e is .Away })
+        d.apps[0].kept_as = d.apps[0].unsaved_now()
+        d.apps[0].leaving = .Ready
+        assert d.quit()
+    }
+}
+
+test "a window comes back inside of the screens" {
+    provide { bolt.desk.Menus } {
+        let away: [f32; 4] = [90000.0, -90000.0, 800.0, 600.0]
+        if !bolt.desk.Menus.fit(mut away) { return }
+        let at = away
+        // Now it is whole on one, and stays.
+        assert bolt.desk.Menus.fit(mut at) && at[0] == away[0] && at[1] == away[1] && at[2] == 800.0 && away[0] < 20000.0
+        let large: [f32; 4] = [0.0, 0.0, 50000.0, 50000.0]
+        assert bolt.desk.Menus.fit(mut large) && large[2] < 50000.0 && large[3] < 50000.0
+    }
+}
+
+test "what stands in the menu bar runs what it says" {
+    for (name, _) in bolt.desk.BAR { for i in bolt.desk.items(name) { if i is .Some(c) { assert bolt.app.tagged(c.tag()) == .Some(c) } } }
+    assert bolt.app.tagged(bolt.app.Cmd.RunLine(1).tag()) == .None
+}

@@ -1,0 +1,137 @@
+/// How the panes share the space: rows and columns inside each other. The rules are VS Code's.
+namespace bolt.grid
+
+@derive(Copy, Eq)
+pub enum Side { Left, Right, Up, Down }
+
+pub fn Side.down(s: Side) -> bool { s is .Up || s is .Down }
+fn Side.before(s: Side) -> bool { s is .Left || s is .Up }
+
+pub const MIN_W: f32 = 80.0
+pub const MIN_H: f32 = 100.0
+
+/// Without `kids` it is the pane number `pane`. `size` is a share: only its ratio to the ones beside it counts.
+@derive(std.Default)
+pub struct Grid { pub pane: u64 = 0, pub size: f32 = 1.0, pub down: bool = false, pub kids: Vec<Grid> = [] }
+
+/// The line between two neighbors. `down`: they are one above the other.
+@derive(Copy)
+pub struct Edge { pub at: ui.Rect, pub down: bool }
+
+fn Grid.whole(g: Grid) -> f32 {
+    let sum: f32 = 0.0
+    for k in g.kids { sum += k.size }
+    sum
+}
+
+/// The room of child `i` when all of them have `r`.
+fn Grid.part(g: Grid, r: ui.Rect, i: u64) -> ui.Rect {
+    let whole = g.whole()
+    let before: f32 = 0.0
+    for k in 0..i { before += g.kids[k].size }
+    let room = if g.down { r.h } else { r.w }
+    let from = std.f32.round(room * before / whole)
+    let to = std.f32.round(room * (before + g.kids[i].size) / whole)
+    if g.down { ui.Rect { x: r.x, y: r.y + from, w: r.w, h: to - from } } else { ui.Rect { x: r.x + from, y: r.y, w: to - from, h: r.h } }
+}
+
+pub fn Grid.rect(g: Grid, r: ui.Rect, pane: u64) -> Option<ui.Rect> {
+    if g.kids.is_empty() { return if g.pane == pane { .Some(r) } else { .None } }
+    for i in 0..g.kids.len() { if g.kids[i].rect(g.part(r, i), pane) is .Some(found) { return .Some(found) } }
+    .None
+}
+
+/// The panes as they are met from the top left.
+pub fn Grid.panes(g: Grid, mut out: Vec<u64>) {
+    if g.kids.is_empty() { out.push(g.pane) }
+    for k in g.kids { k.panes(mut out) }
+}
+
+pub fn Grid.edges(g: Grid, r: ui.Rect, mut out: Vec<Edge>) {
+    for i in 1..std.num.max(g.kids.len(), 1) {
+        let p = g.part(r, i)
+        out.push(Edge { at: if g.down { ui.Rect { h: 1.0, ..p } } else { ui.Rect { w: 1.0, ..p } }, down: g.down })
+    }
+    for i in 0..g.kids.len() { g.kids[i].edges(g.part(r, i), mut out) }
+}
+
+/// The least it can shrink to, in height or in width.
+fn Grid.least(g: Grid, down: bool) -> f32 {
+    if g.kids.is_empty() { return if down { MIN_H } else { MIN_W } }
+    let n: f32 = 0.0
+    for k in g.kids { n = if g.down == down { n + k.least(down) } else { std.num.max(n, k.least(down)) } }
+    n
+}
+
+/// Moves edge `n`, in the order of `edges`, to `to`; without it everything beside that edge gets the same room.
+/// Answers how many edges are still to count, or nothing when it is done.
+pub fn Grid.pull(mut g: Grid, r: ui.Rect, n: u64, to: Option<(f32, f32)>) -> Option<u64> {
+    if g.kids.is_empty() { return .Some(n) }
+    let own = g.kids.len() - 1
+    if n < own {
+        let .Some((x, y)) = to else {
+            for k in mut g.kids { k.size = 1.0 }
+            return .None
+        }
+        let a = g.part(r, n)
+        let b = g.part(r, n + 1)
+        let (from, end, at) = if g.down { (a.y, b.y + b.h, y) } else { (a.x, b.x + b.w, x) }
+        let lo = from + g.kids[n].least(g.down)
+        let hi = end - g.kids[n + 1].least(g.down)
+        if hi <= lo { return .None }
+        let both = g.kids[n].size + g.kids[n + 1].size
+        let first = both * (std.num.clamp(at, lo, hi) - from) / (end - from)
+        g.kids[n].size = first
+        g.kids[n + 1].size = both - first
+        return .None
+    }
+    let left = n - own
+    for i in 0..g.kids.len() {
+        let room = g.part(r, i)
+        left = g.kids[i].pull(room, left, to) ?? return .None
+    }
+    .Some(left)
+}
+
+/// Puts pane `new` at a side of `pane`: as large as the others when they are all alike, else half of it.
+pub fn Grid.split(mut g: Grid, pane: u64, side: Side, new: u64) -> bool {
+    if g.kids.is_empty() {
+        if g.pane != pane { return false }
+        g.down = side.down()
+        g.kids = if side.before() { [Grid { pane: new }, Grid { pane }] } else { [Grid { pane }, Grid { pane: new }] }
+        return true
+    }
+    if g.down == side.down() { if g.kids.view_of().find_index({ k => k.kids.is_empty() && k.pane == pane }) is .Some(i) {
+        let size = g.kids[i].size
+        if g.kids.view_of().any({ k => std.f32.abs(k.size - size) > size * 0.01 }) {
+            size /= 2.0
+            g.kids[i].size = size
+        }
+        let _ = try g.kids.insert(if side.before() { i } else { i + 1 }, Grid { pane: new, size })
+        return true
+    } }
+    for i in 0..g.kids.len() { if g.kids[i].split(pane, side, new) { return true } }
+    false
+}
+
+/// Takes `pane` out; the ones beside it share its room, and the panes after it count one less.
+pub fn Grid.remove(mut g: Grid, pane: u64) {
+    if g.kids.is_empty() { if g.pane > pane { g.pane -= 1 }; return }
+    if g.kids.view_of().find_index({ k => k.kids.is_empty() && k.pane == pane }) is .Some(i) { let _ = g.kids.try_remove(i) }
+    let kids: Vec<Grid> = []
+    for k in move std.mem.take(mut g.kids) {
+        k.remove(pane)
+        // A row inside a row, or a column inside a column, is one.
+        if !k.kids.is_empty() && k.down == g.down {
+            let scale = k.size / k.whole()
+            for inner in move std.mem.take(mut k.kids) { inner.size *= scale; kids.push(move inner) }
+        } else { kids.push(move k) }
+    }
+    if kids.len() == 1 { if kids.try_pop() is .Some(only) {
+        g.pane = only.pane
+        g.down = only.down
+        g.kids = std.mem.take(mut only.kids)
+        return
+    } }
+    g.kids = move kids
+}

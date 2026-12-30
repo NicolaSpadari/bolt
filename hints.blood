@@ -1,0 +1,185 @@
+/// Signature help: what a call takes, above the line, with the parameter being typed standing out. The rules are VS Code's.
+namespace bolt.app
+
+/// How long after the last key the servers are asked.
+const HINT_NS: u64 = 120_000_000
+const HINT_W: f32 = 440.0
+const HINT_H: f32 = 250.0
+
+/// Why the servers are asked, with the numbers of the protocol.
+const INVOKED: u64 = 1
+const TYPED: u64 = 2
+const CHANGED: u64 = 3
+
+/// `at` and `version` are the caret and the text it is for. `due` is when to ask, zero is never; `left` how many servers have still to
+/// answer. What was known stays on screen until they do.
+pub struct Hint { pub help: Option<bolt.lsp.Help> = .None, path: str = "", at: u64 = 0, version: u64 = 0, due: u64 = 0, why: u64 = 0, typed: str = "", token: u64 = 0, left: u64 = 0, waits: bool = false, pub sheet: Sheet = Sheet {} }
+
+fn Hint.is_on(h: Hint) -> bool { h.help.is_some() || h.due > 0 || h.left > 0 }
+
+/// Asks at the caret, after `wait`.
+fn App.want_hint(mut a: App, why: u64, typed: str, wait: u64) {
+    let t = a.files[a.here()]
+    let (path, at, version) = (t.path.clone(), t.doc.main().head, t.doc.version)
+    // A change says nothing about a question that is already on its way.
+    if why != CHANGED || a.hint.due == 0 { a.hint.why = why; a.hint.typed = typed.clone() }
+    a.hint.path = path
+    a.hint.at = at
+    a.hint.version = version
+    a.hint.due = std.perf.now_ns() + wait
+}
+
+fn App.show_hint(mut a: App) { a.want_hint(INVOKED, "", 0) }
+
+/// Some characters open it; others count only while it is open.
+fn App.hint_typed(mut a: App, text: str) {
+    if text.is_empty() { return }
+    let last = text[text.floor_char_boundary(text.len() - 1)..text.len()].clone()
+    let lang = a.files[a.here()].lang.clone()
+    let on = a.hint.is_on()
+    if !a.settings.auto_hint && !on { return }
+    if a.servers.view_of().any({ s => s.speaks(lang) && (s.opens.contains(last) || on && s.reopens.contains(last)) }) { a.want_hint(TYPED, last, HINT_NS) }
+}
+
+/// Goes along with the caret, and closes when the keyboard leaves the text. Every turn.
+fn App.follow_hint(mut a: App) {
+    if !a.hint.is_on() { return }
+    if !a.focused || !(a.focus() is .Main) || a.typing_in() != .Some(a.hint.path.clone()) { a.hint = Hint {}; return }
+    let d = a.files[a.here()].doc
+    if d.main().head != a.hint.at || d.version != a.hint.version { a.want_hint(CHANGED, "", HINT_NS) }
+}
+
+/// Asks when it is time.
+pub fn App.tick_hint(mut a: App) {
+    if a.hint.due == 0 || std.perf.now_ns() < a.hint.due { return }
+    let again = a.hint.help.is_some() || a.hint.left > 0
+    a.hint.due = 0
+    a.hint.left = 0
+    let i = a.files.view_of().find_index({ t => t.path == a.hint.path }) ?? return
+    a.flush(i)
+    let line = a.files[i].doc.text.line_of(a.hint.at)
+    let col = a.files[i].doc.text.col16(a.hint.at)
+    a.questions += 1
+    a.hint.token = a.questions
+    for s in mut a.servers { if s.speaks(a.files[i].lang) && s.open.contains(a.hint.path) { if s.signs(a.hint.path, line, col, a.hint.why, a.hint.typed, again, a.hint.help, a.questions) { a.hint.left += 1 } } }
+    if a.hint.left == 0 { a.hint = Hint {} }
+}
+
+/// The first server that knows something is listened to.
+fn App.take_hint(mut a: App, token: u64, help: Option<bolt.lsp.Help>) {
+    if token != a.hint.token || a.hint.left == 0 { return }
+    a.hint.left -= 1
+    if help is .Some(h) {
+        a.hint.left = 0
+        a.hint.help = .Some(h.clone())
+        a.hint.waits = true
+    } else if a.hint.left == 0 { if a.hint.due > 0 { a.hint.help = .None } else { a.hint = Hint {} } }
+}
+
+fn App.step_hint(mut a: App, down: bool) {
+    let .Some(h) = std.mem.take(mut a.hint.help) else { return }
+    let n = h.signs.len()
+    h.pick = (h.pick + (if down { 1 } else { n - 1 })) % n
+    a.hint.help = .Some(move h)
+    a.hint.waits = true
+}
+
+/// The keys and the mouse on the box. The completions, which are above it, come first. True when it keeps the event.
+fn App.on_hint(mut a: App, ev: ui.InputEvent) -> bool {
+    let .Some(h) = a.hint.help else { return false }
+    if ev.kind is .Key { key, .. } {
+        if a.menu.open || !a.waiting.is_empty() || ev.mods.cmd { return false }
+        if key is .Escape { a.hint = Hint {}; return true }
+        let bare = !ev.mods.ctrl && !ev.mods.shift
+        let up = bare && key is .Up || ev.mods.ctrl && key == (ui.KeyIn.Char { ch: 'p' })
+        let down = bare && key is .Down || ev.mods.ctrl && key == (ui.KeyIn.Char { ch: 'n' })
+        if h.signs.len() < 2 || !up && !down { return false }
+        a.step_hint(down)
+        return true
+    }
+    let r = a.hint_box() ?? return false
+    if !inside(r, ev.x, ev.y) { return false }
+    match ev.kind {
+        .Down { .. } => {
+            match bolt.hover.link_at(a.hint.sheet.lines, ev.x - r.x - HOVER_PAD, ev.y - r.y - HOVER_PAD + a.hint.sheet.top) {
+                "" => ()
+                "up" => a.step_hint(false)
+                "down" => a.step_hint(true)
+                url => a.follow_link(url)
+            }
+            true
+        }
+        .Wheel { dy, .. } => { a.hint.sheet.top = std.num.clamp(a.hint.sheet.top + dy, 0.0, std.num.max(a.hint.sheet.h - r.h + HOVER_PAD * 2.0, 0.0)); true }
+        .Up { .. } | .Move => a.drag is .Idle
+        _ => false
+    }
+}
+
+/// The signature in one or more lines, its parameter in another color, after which one of how many it is.
+fn signature(h: bolt.lsp.Help) -> Vec<bolt.hover.Para> {
+    let s = h.signs[h.pick]
+    let row: Vec<bolt.hover.Piece> = []
+    if h.signs.len() > 1 {
+        let all = "${h.signs.len()}"
+        let one = "${h.pick + 1}"
+        while one.len() < all.len() { one = "0$one" }
+        row = [bolt.hover.Piece { text: "↑", code: true, ink: .Link, url: "up" }, bolt.hover.Piece { text: "$one/$all", code: true }, bolt.hover.Piece { text: "↓", code: true, ink: .Link, url: "down" }, bolt.hover.Piece { text: "  ", code: true }]
+    }
+    let (lo, hi): (u64, u64) = if h.active() is .Some(p) { (p.from, p.to) } else { (0, 0) }
+    let out: Vec<bolt.hover.Para> = []
+    let runs: Vec<(u64, u64, bool)> = [(0, lo, false), (lo, hi, true), (hi, s.label.len(), false)]
+    for (from, to, on) in runs {
+        let lines = s.label[from..to].clone().split("\n")
+        for k in 0..lines.len() {
+            if k > 0 { out.push(bolt.hover.Para { pieces: std.mem.take(mut row), code: true }) }
+            if !lines[k].is_empty() { row.push(bolt.hover.Piece { text: lines[k].clone(), code: true, ink: if on { .Link } else { .Text } }) }
+        }
+    }
+    out.push(bolt.hover.Para { pieces: move row, code: true })
+    out
+}
+
+/// There is something to lay out: `read_hint` says which widths it needs.
+pub fn App.hint_waits(a: App) -> bool { a.hint.waits }
+
+pub fn App.read_hint(mut a: App) -> Vec<(str, f32, u8)> needs { bolt.syntax.Sitter, std.sys.Fs } {
+    let .Some(h) = a.hint.help.clone() else { return [] }
+    let paras = signature(h)
+    let docs: Vec<str> = []
+    if h.active() is .Some(p) { if !p.about.trim().is_empty() { docs.push(p.about.clone()) } }
+    if !h.signs[h.pick].about.trim().is_empty() { docs.push(h.signs[h.pick].about.clone()) }
+    if !docs.is_empty() {
+        paras.push(bolt.hover.Para {})
+        for p in a.read_said(std.text.join(docs, "\n\n")) { paras.push(p.clone()) }
+    }
+    let out = widths_of(paras)
+    a.hint.sheet.paras = move paras
+    out
+}
+
+pub fn App.lay_hint(mut a: App, widths: Vec<f32>) {
+    a.hint.waits = false
+    let lines: Vec<bolt.hover.Line> = []
+    let (w, h) = lay_paras(a.hint.sheet.paras, std.num.min(HINT_W, a.w - 40.0), a.cell, a.settings.line_height, widths, mut lines)
+    a.hint.sheet.lines = move lines
+    a.hint.sheet.w = w
+    a.hint.sheet.h = h
+    a.hint.sheet.top = 0.0
+}
+
+/// Above the caret when there is room, else below, and never where the completions are.
+pub fn App.hint_box(a: App) -> Option<ui.Rect> {
+    if a.hint.help.is_none() || a.hint.sheet.lines.is_empty() || a.files.is_empty() { return .None }
+    let f = a.frame()
+    let (x, y) = a.point(f, a.files[a.here()].doc.main().head)
+    if y + a.settings.line_height <= f.text.y || y >= f.text.y + f.text.h { return .None }
+    let w = a.hint.sheet.w + HOVER_PAD * 2.0
+    let h = std.num.min(a.hint.sheet.h + HOVER_PAD * 2.0, std.num.max(f.text.h / 4.0, HINT_H))
+    let under = y + a.settings.line_height + 2.0
+    let above = y - h - 2.0 >= f.text.y - TABS_H
+    if a.menu.open { above = a.menu_box().y > y }
+    // Where the completions leave less room it is lower, and scrolls.
+    let room = if above { y - 2.0 - TITLE_H } else { f.status.y - under }
+    h = std.num.max(std.num.min(h, room), 0.0)
+    .Some(ui.Rect { x: std.f32.round(std.num.max(std.num.min(x, a.w - w - 8.0), 4.0)), y: std.f32.round(if above { y - h - 2.0 } else { under }), w, h })
+}

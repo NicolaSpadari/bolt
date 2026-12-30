@@ -1,0 +1,72 @@
+/// Drawing what stands in place of a key or of the name of an icon.
+namespace bolt.view
+
+/// The styles of the text have numbers under 84. With 84 more it is a name after its icon, with `bolt.semantic.FADED` code that is of no use.
+const DIM: u8 = 84
+const MISSING: u8 = 255
+
+/// How the part of a line is drawn whose own style is `style`.
+fn style_of(part: bolt.swap.Part, style: u8) -> u8 { match part { .Missing => MISSING, .Name => if style < DIM { style + DIM } else { style }, _ => style } }
+
+fn ink_of(a: bolt.app.App, style: u8, plain: ui.Color) -> ui.Color {
+    if style == MISSING { return a.theme.get("warning") }
+    if style >= bolt.semantic.FADED { let c = a.theme.style(style - bolt.semantic.FADED, plain); return c.with_alpha(c.a * 0.7) }
+    if style >= DIM { let c = a.theme.style(style - DIM, plain); return c.with_alpha(c.a * 0.6) }
+    a.theme.style(style, plain)
+}
+
+/// A label, a cell for each of its characters.
+fn value(a: bolt.app.App, s: bolt.swap.Swap, x: f32, y: f32, mut v: ui.View<bolt.app.Msg>) {
+    if s.look is .Color { sample(a, s, x, y, mut v); return }
+    if s.look is .Icon { return }
+    let color = a.theme.get("hint")
+    let run: u64 = 0
+    let run_x = x
+    let at: u64 = 0
+    while at < s.text.len() {
+        let next = std.text.next_grapheme(s.text, at)
+        // Letters from another font may be wider or narrower: each starts from its own cell.
+        if next > at + 1 {
+            put(mut v, s.text[run..at], run_x, y, a.settings.line_height, color, code(a))
+            let own = run_x + std.text.str_width(s.text[run..at]).to_f32() * a.cell
+            put(mut v, s.text[at..next], own, y, a.settings.line_height, color, code(a))
+            run = next
+            run_x = own + std.text.grapheme_width(s.text[at..next]).to_f32() * a.cell
+        }
+        at = next
+    }
+    put(mut v, s.text[run..s.text.len()], run_x, y, a.settings.line_height, color, code(a))
+}
+
+/// The icons of a pane, on their own layer, as high as the letters.
+fn icons(a: bolt.app.App, f: bolt.app.Frame, mut v: ui.View<bolt.app.Msg>) {
+    let tab = a.panes[f.pane].tabs[a.panes[f.pane].active]
+    let t = a.files[tab.file]
+    if t.tags.swaps.is_empty() { return }
+    let size = a.settings.font_size
+    let n: u64 = 0
+    let (first, last) = a.visible(f)
+    for line in first..last + 1 {
+        let (k, end) = bolt.swap.on(t.doc, t.tags.swaps, line)
+        if k == end || bolt.fold.covers(tab.folds.hidden, line) { continue }
+        let y = f.text.y + a.line_y(f.pane, line) - tab.top + (a.settings.line_height - size) / 2.0
+        a.cells(f.pane, line) { _, _, whole, w, part =>
+            let .Swap(i) = part else { return true }
+            let s = t.tags.swaps[i]
+            if !(s.look is .Icon) { return true }
+            let (dx, dy) = a.offset(f.pane, line, whole)
+            let y = y + dy
+            let x = f.text.x + f.gutter - tab.left + dx + (w.to_f32() * a.cell - size) / 2.0
+            if x > f.text.x + f.text.w || y > f.text.y + f.text.h { return false }
+            if x < f.text.x || y < 0.0 { return true }
+            let image = a.icon_image(s.text) ?? return true
+            let at = v.style(ui.Style { pad: ui.Insets { left: half(x), top: half(y), right: 0.0, bottom: 0.0 } })
+            v.stack("icon$n", ui.Box { h: .Fill, style: at }) { mut v => v.image("image", ui.Size { w: size, h: size }, image) }
+            n += 1
+            true
+        }
+    }
+}
+
+/// On a pixel of a Retina display: between two an image is blurred.
+fn half(x: f32) -> f32 { std.f32.round(x * 2.0) / 2.0 }

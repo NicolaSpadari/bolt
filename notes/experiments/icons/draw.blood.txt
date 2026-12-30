@@ -1,0 +1,55 @@
+namespace icons
+
+const FACE_ICONS: u8 = 20
+struct Pics { ids: Vec<ui.ImageId>, names: Vec<str> }
+
+fn glyph(cp: u32) -> str { let s = ""; std.text.push_char(mut s, std.text.Char(cp)); s }
+
+fn draw(p: Pics, mut v: ui.View<u64>) {
+    let root = v.style(ui.Style { bg: .Some(ui.Color.srgb(30, 30, 46, 1.0)) })
+    v.stack("root", ui.Box { h: .Fill, style: root }) { mut v =>
+        for i in 0..p.names.len() {
+            let y = 8.0 + i.to_f32() * 22.0
+            let cp: u32 = match i { 0 => 0xf04a3, 1 => 0xf04c6, 2 => 0xf035b, 3 => 0xf008c, 4 => 0xf02a6, _ => 0xf0316 }
+            let white = ui.Color.srgb(220, 220, 230, 1.0)
+            let _ = v.paint_text(glyph(cp), ui.PaintText { at: ui.Rect { x: 8.0, y, w: 24.0, h: 22.0 }, color: if i % 2 == 1 { white.with_alpha(0.3) } else { white }, font: ui.Font { face: FACE_ICONS, size_pt: 16.0, explicit_face: true } })
+            let _ = v.paint_text(p.names[i], ui.PaintText { at: ui.Rect { x: 32.0, y, w: 120.0, h: 22.0 }, color: white, font: ui.Font { size_pt: 13.0 } })
+        }
+        for k in 0..5u64 {
+            let face = 21u8 + k.to_u8()
+            let _ = v.paint_text("a != b => c >= 0iIl", ui.PaintText { at: ui.Rect { x: 8.0, y: 150.0 + k.to_f32() * 22.0, w: 200.0, h: 22.0 }, color: ui.Color.srgb(220, 220, 230, 1.0), font: ui.Font { face, size_pt: 14.0, explicit_face: true } })
+        }
+        v.col("pics", ui.Box { pad: ui.Insets { left: 180.0, top: 8.0, right: 0.0, bottom: 0.0 }, gap: 6.0 }) { mut v =>
+            for i in 0..p.ids.len() { v.image("i$i", ui.Size { w: 16.0, h: 16.0 }, p.ids[i]) }
+        }
+    }
+}
+
+pub fn shot() -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio } {
+    let r = ui.app.Runner.open_headless<u64, u64>()
+    let p = Pics { ids: [], names: ["typescript", "vue", "json", "css", "folder-src", "git"] }
+    let turn: u64 = 0
+    r.font(FACE_ICONS, "/private/tmp/claude-501/s/720153519745/scratchpad/lab2/icons.ttf")
+    let dir = "~/Projects/bolt/assets/fonts/lilex"
+    r.font(21, "$dir/Lilex-Regular.ttf")
+    r.font(22, "$dir/Lilex-Regular.ttf")
+    r.font(23, "$dir/Lilex-Italic.ttf")
+    r.font(24, "JetBrainsMonoNL Nerd Font", 3)
+    r.font(25, "JetBrainsMonoNLNF-Italic")
+    while turn < 6 && r.next(mut p, { _, mut sh => sh.window(1, "icons", 220.0, 270.0) }, { _, s, mut v => draw(s, mut v) }, { mut _s, move _m, mut _c => () }) {
+        if turn == 1 {
+            let _ = r.with_window(1) { mut w => { let ok = w.font_features(22, "-calt,-liga"); std.sys.Stdio.eprintln("features $ok") } }
+            for n in p.names.clone() {
+                let doc = std.sys.Fs.read("~/Projects/bolt/assets/icons/bundled_icon_themes/material_icon_theme/$n.svg") catch { std.sys.IoError { .. } => [] }
+                let s = svg.render(doc, 32, 32) catch { _ => continue }
+                let _ = r.with_window(1) { mut w => p.ids.push(w.upload_image(s.pixels, 32, 32)) }
+            }
+        }
+        r.invalidate(1)
+        r.wake_now()
+        turn += 1
+    }
+    let _ = r.with_window(1) { mut w => std.sys.Stdio.eprintln("shot ${w.screenshot("/private/tmp/claude-501/s/720153519745/scratchpad/lab2/shot.png")}") }
+    r.close()
+    0
+}

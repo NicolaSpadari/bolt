@@ -1,0 +1,125 @@
+/// The language of a text that has no name, from what is in it. Bolt asks a trained model; here each language has marks of its own, line by line,
+/// and wins only when it clearly has more of them than any other.
+namespace bolt.syntax
+
+/// Shorter texts tell nothing.
+pub const GUESS_LEAST: u64 = 20
+/// Of a long text only the beginning and the end are looked at.
+const BLOCK: u64 = 4096
+
+/// `now` is the language it is taken for, which stays unless another is clearly better.
+pub fn guess(b: [u8], now: str) -> str {
+    if b.len < GUESS_LEAST { return now.clone() }
+    let text = sample(b)
+    let whole = text.trim()
+    if by_start(whole) is .Some(lang) { return lang }
+    let all = scores(whole)
+    let best: u64 = 0
+    for i in 1..all.len() { if all[i].1 > all[best].1 { best = i } }
+    let second: u64 = 0
+    for i in 0..all.len() { if i != best { second = std.num.max(second, all[i].1) } }
+    let kept: u64 = 0
+    for s in all { if s.0 == now { kept = s.1 } }
+    if all[best].1 < 3 || all[best].1 < second * 2 || kept * 2 >= all[best].1 { now.clone() } else { all[best].0.clone() }
+}
+
+priv fn sample(b: [u8]) -> str {
+    if b.len <= BLOCK * 2 { return (std.text.from_utf8_slice(b) ?? "").clone() }
+    // Whole lines: a character is never cut.
+    let head = std.bytes.find_byte(b, BLOCK, b.len, '\n')
+    let tail = std.bytes.find_byte(b, b.len - BLOCK, b.len, '\n')
+    if head > BLOCK * 4 || tail < head { return "" }
+    "${std.text.from_utf8_slice(b[0..head]) ?? ""}${std.text.from_utf8_slice(b[tail..b.len]) ?? ""}"
+}
+
+/// What the first characters settle.
+priv fn by_start(t: str) -> Option<str> {
+    let first = t[0..t.find("\n") ?? t.len()].lower()
+    if first.starts_with("#!") { return .Some(if first.contains("node") || first.contains("bun") || first.contains("deno") { "tsx" } else if first.contains("sh") { "bash" } else { return .None }) }
+    if first.starts_with("<?xml") || first.starts_with("<!doctype") || first.starts_with("<html") || first.starts_with("<svg") { return .Some("html") }
+    if first.starts_with("<") && first.len() > 1 {
+        let c = first.byte(1)
+        if (c >= 'a' && c <= 'z' || c == '!') && (t.contains("</") || t.contains("/>")) { return .Some(if t.contains("<template") || t.contains("<script setup") { "vue" } else { "html" }) }
+        return .None
+    }
+    if t.starts_with("{") || t.starts_with("[") {
+        let rest = t[1..t.len()].trim()
+        if t.starts_with("{") && rest.starts_with("\"") {
+            let end = rest.find_from("\"", 1) catch { NotFound { .. } => return .None }
+            return if rest[end + 1..rest.len()].trim().starts_with(":") { .Some("json") } else { .None }
+        }
+        if t.starts_with("[") && (rest.starts_with("{") || rest.starts_with("\"") || rest.starts_with("[")) && is_json(t) { return .Some("json") }
+    }
+    if first.starts_with("from ") || first.starts_with("arg ") {
+        if t.lines().view_of().any({ l => starts(l, ["RUN ", "COPY ", "CMD ", "ENTRYPOINT ", "WORKDIR "]) }) { return .Some("dockerfile") }
+    }
+    .None
+}
+
+priv fn is_json(t: str) -> bool { let r = try std.json.format_pretty(t); r is .Ok(_) }
+
+priv fn starts(l: str, words: Vec<str>) -> bool { words.view_of().any({ w => l.starts_with(w) }) }
+priv fn has(l: str, words: Vec<str>) -> bool { words.view_of().any({ w => l.contains(w) }) }
+
+/// The letters, digits, `-`, `_` and `.` it begins with.
+priv fn opening(l: str) -> str {
+    let n: u64 = 0
+    while n < l.len() { let c = l.byte(n); if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.' { n += 1 } else { break } }
+    l[0..n].clone()
+}
+
+priv fn scores(t: str) -> Vec<(str, u64)> {
+    let js: u64 = 0
+    let ts: u64 = 0
+    let css: u64 = 0
+    let scss: u64 = 0
+    let md: u64 = 0
+    let yaml: u64 = 0
+    let toml: u64 = 0
+    let sh: u64 = 0
+    for raw in t.lines() {
+        let l = raw.trim()
+        if l.is_empty() { continue }
+        let name = opening(l)
+        let after = l[name.len()..l.len()].clone()
+        let code = starts(l, ["const ", "let ", "var ", "function ", "async function ", "class ", "export ", "return ", "if (", "for (", "while (", "switch (", "} else", "await ", "throw ", "try {", "} catch"])
+        if code || l.starts_with("import ") && has(l, [" from ", "import '", "import \""]) { js += 2 } else if has(l, [" => ", "console.", "require(", "document."]) { js += 1 }
+        if starts(l, ["interface ", "export interface ", "enum ", "export enum ", "import type ", "export type ", "declare ", "namespace "]) || l.starts_with("type ") && l.contains(" = ") || has(l, [": string", ": number", ": boolean", ": void", " as const", ": unknown", "Promise<", "Record<"]) { ts += 3 }
+        let rule = !name.is_empty() && after.starts_with(":") && l.ends_with(";") && !code
+        if rule || l.starts_with("--") && l.contains(": ") && l.ends_with(";") { css += 2 }
+        if starts(l, ["@media", "@import ", "@font-face", "@keyframes", ":root", "@layer", "@supports", "@apply"]) || l.ends_with("{") && starts(l, [".", "#", "*", "body", "html", "a:", "::"]) { css += 2 }
+        if l.starts_with("$") && l.contains(": ") && l.ends_with(";") || starts(l, ["@include ", "@mixin ", "@use ", "@extend ", "&:", "&.", "&-", "& "]) { scss += 3 }
+        let hashes: u64 = 0
+        while hashes < l.len() && l.byte(hashes) == '#' { hashes += 1 }
+        if hashes > 0 && hashes < 7 && hashes < l.len() && l.byte(hashes) == ' ' { md += if hashes > 1 { 3 } else { 1 } }
+        if l.starts_with("```") || has(l, ["]("]) { md += 3 } else if has(l, ["**"]) || starts(l, ["> ", "* ", "- [ ] ", "- [x] ", "| "]) { md += 1 }
+        if starts(l, ["- ", "1. "]) && !l.contains(": ") { md += 1; yaml += 1 }
+        let key = if l.starts_with("- ") { opening(l[2..l.len()].clone()) } else { name }
+        let value = l[(if l.starts_with("- ") { 2 } else { 0 }) + key.len()..l.len()].clone()
+        if !key.is_empty() && (value == ":" || value.starts_with(": ")) && !starts(l, ["default:", "http"]) && !l.ends_with(";") && !l.ends_with(",") && !l.ends_with("{") { yaml += 2 }
+        if l == "---" { yaml += 1; md += 1 }
+        if l.starts_with("[") && l.ends_with("]") && !has(l, [" ", "\"", ","]) { toml += 3 }
+        if !name.is_empty() && after.starts_with(" = ") && !l.ends_with(";") && starts(after, [" = \"", " = [", " = {", " = true", " = false", " = 0", " = 1", " = 2", " = 3"]) { toml += 2 }
+        if l == "fi" || l == "done" || l == "esac" || l == "then" || starts(l, ["if [", "for i in ", "elif [", "echo ", "sudo ", "cd ", "npm ", "npx ", "pnpm ", "yarn ", "git ", "curl ", "mkdir ", "brew ", "chmod ", "set -e", "source "]) || l.starts_with("export ") && opening(l[7..l.len()].clone()).len() + 7 < l.len() && l.byte(opening(l[7..l.len()].clone()).len() + 7) == '=' { sh += 3; if l.starts_with("export ") { js -= 2 } } else if has(l, ["$("]) && !code { sh += 1 }
+    }
+    // What extends another language has the marks of that one too.
+    if ts > 0 { ts += js; js = 0 }
+    if scss > 0 { scss += css; css = 0 }
+    [("typescript", ts), ("tsx", js), ("css", css), ("scss", scss), ("markdown", md), ("yaml", yaml), ("toml", toml), ("bash", sh)]
+}
+
+namespace bolt.app
+
+const GUESS_NS: u64 = 200_000_000
+
+/// When a text without a name is to be looked at.
+pub fn App.next_guess(a: App) -> Option<u64> { let i = a.files.view_of().find_index({ t => t.guess && t.guess_at > 0 })?; .Some(a.files[i].guess_at) }
+
+fn App.guess_languages(mut a: App) needs { bolt.syntax.Sitter } {
+    for i in 0..a.files.len() {
+        if !a.files[i].guess || a.files[i].guess_at == 0 || a.now < a.files[i].guess_at { continue }
+        a.files[i].guess_at = 0
+        let lang = bolt.syntax.guess(a.files[i].doc.text.bytes.view_of(), a.files[i].lang)
+        a.relearn(i, lang)
+    }
+}

@@ -1,0 +1,109 @@
+/// Hears from macOS what changes in the project folder, on its own thread.
+namespace bolt.watcher
+
+/// What is followed besides the project. `files` are looked at every now and then: macOS follows only whole trees, and theirs can be the home folder.
+@derive(Eq)
+pub struct More { pub near: Vec<str> = [], pub files: Vec<str> = [] }
+
+/// `near` are the folders of `node_modules`, or outside of the project, whose changes are told: the others there change too much at once.
+pub linear struct Watcher { stop: std.sync.Shared<std.sync.Atomic<bool>>, more: std.sync.Shared<std.sync.Mutex<More>>, told: More, thread: Option<std.sys.Thread<()>> }
+
+linear struct Job { root: str, stop: std.sync.Shared<std.sync.Atomic<bool>>, more: std.sync.Shared<std.sync.Mutex<More>>, post: bolt.mail.Post<bolt.mail.News> }
+
+/// Of `.git` only what moves the status counts. The last one is how Blood saves.
+const IGNORE: [str; 4] = [".git/objects", ".git/logs", ".git/*.lock", ".*.blood-tmp-*"]
+/// Ignored while no folder of `node_modules` is near; the folder itself is not.
+const PACKAGES: str = "**/node_modules/*"
+
+/// How long quitting may wait for the thread, and a folder that was opened to be followed.
+const NAP_MS: u64 = 500
+
+fn open(root: str, wide: bool) -> Option<watch.Watch> needs { std.sys.Fs } {
+    let ignore: Vec<str> = [s.clone() for s in IGNORE]
+    if !wide { ignore.push(PACKAGES.clone()) }
+    try {
+        let w = watch.Watch.open(watch.Config { ignore, coalesce_ms: 50, gitignore: false })?
+        if !root.is_empty() { let _ = w.attach(root) }
+        .Some(move w)
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Whether a change is told: anywhere in the project but in `node_modules`, and in the folders that are near.
+fn tells(root: str, near: Vec<str>, path: str) -> bool {
+    if bolt.app.under(path, root) && !path.contains("/node_modules/") { return true }
+    let dir = std.path.parent(path) ?? return false
+    near.contains(dir) || near.contains(std.path.parent(dir) ?? "")
+}
+
+/// Adds the files that aren't as they were at the last look.
+fn look(files: Vec<str>, mut seen: Map<str, (u64, u64)>, mut changes: Vec<bolt.mail.Change>) needs { std.sys.Fs } {
+    for f in files {
+        let now: (u64, u64) = if (try std.sys.Fs.stat(f)) is .Ok(x) { (x.modified.ns.to_u64(), x.len) } else { (0, 0) }
+        let was = seen.lookup(f)
+        let _ = seen.insert(f.clone(), now)
+        if was is .Some(w) { if w != now { changes.push(bolt.mail.Change { path: f.clone(), kind: if now == (0, 0) { 3 } else if w == (0, 0) { 1 } else { 2 } }) } }
+    }
+}
+
+fn run(move j: Job) needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let Job { root, stop, more, post } = move j
+    let wide = false
+    let seen: Map<str, (u64, u64)> = Map.new()
+    if move open(root, false) is .Some(w) {
+        let batch: Vec<watch.Event> = []
+        let over: Vec<watch.Overflow> = []
+        while !stop.with({ f => f.load(.Relaxed) }) {
+            let More { near: now, files } = more.with_mutex { mut n => n.clone() }
+            if !wide && !now.is_empty() {
+                // The new one listens before the old one stops: nothing is lost between them.
+                let more = open(root, true)
+                if move more is .Some(m) { watch.Watch.close(std.mem.replace(mut w, move m)) }
+                wide = true
+            }
+            for dir in now { if !bolt.app.under(dir, root) { let _ = w.attach(dir) } }
+            let _ = w.next_batch(mut batch, NAP_MS) catch { std.sys.IoError { .. } => break }
+            let lost = w.take_overflow(mut over) > 0
+            over.clear()
+            let changes: Vec<bolt.mail.Change> = [bolt.mail.Change { path: e.path.clone(), kind: match e.kind { .Create => 1, .Update => 2, .Delete => 3 } } for e in batch if tells(root, now, e.path)]
+            batch.clear()
+            look(files, mut seen, mut changes)
+            if changes.is_empty() && !lost { continue }
+            if !post.send(.Changed { changes, lost }) { break }
+        }
+        watch.Watch.close(move w)
+    }
+    std.sync.Shared.release_atomic(move stop)
+    std.sync.Shared.release_mutex(move more)
+    bolt.mail.Post.close(move post)
+}
+
+fn drop_job(move j: Job) needs { std.os.Libc } {
+    let Job { root: _, stop, more, post } = move j
+    std.sync.Shared.release_atomic(move stop)
+    std.sync.Shared.release_mutex(move more)
+    bolt.mail.Post.close(move post)
+}
+
+/// `root` without links in it. The changes come by mail, as `Changed`.
+pub fn Watcher.start(root: str, mail: bolt.mail.Mail<bolt.mail.News>) -> Watcher needs { std.sys.Fs, std.sys.Clock, std.os.Libc, std.sys.Threads } fails { std.os.Errno } {
+    let post = mail.post()?
+    let stop = std.sync.Shared.new_atomic(false)
+    let more = std.sync.Shared.new_mutex(More {})
+    let job = Job { root: root.clone(), stop: stop.share(), more: more.share(), post: move post }
+    let thread = bolt.program.thread(move job, { move j => run(move j) }, { move j => drop_job(move j) })
+    Watcher { stop: move stop, more: move more, told: More {}, thread: move thread }
+}
+
+pub fn Watcher.want(mut w: Watcher, more: More) {
+    if more == w.told { return }
+    w.told = more.clone()
+    w.more.with_mutex { mut n => n = more.clone() }
+}
+
+pub fn Watcher.close(move w: Watcher) {
+    let Watcher { stop, more, told: _, thread } = move w
+    stop.with { f => f.store(true, .Relaxed) }
+    if move thread is .Some(t) { std.sys.Thread.join(move t) }
+    std.sync.Shared.release_atomic(move stop)
+    std.sync.Shared.release_mutex(move more)
+}

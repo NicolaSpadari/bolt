@@ -1,0 +1,295 @@
+/// The tabs: pinned ones, closing many, going to one by its number or by its last use; and the lists that go with them.
+namespace bolt.tabs_tests
+
+/// `a+ b c*`: pinned, active.
+fn tabs(a: bolt.app.App) -> str {
+    let p = a.panes[a.pane]
+    std.text.join(["${a.files[p.tabs[i].file].name}${if p.tabs[i].pinned { "+" } else { "" }}${if i == p.active { "*" } else { "" }}" for i in 0..p.tabs.len()], " ")
+}
+
+fn send(mut a: bolt.app.App, kind: ui.InputKind, x: f32 = 0.0, y: f32 = 0.0, mods: ui.Mods = ui.Mods {}) needs { std.sys.Fs, bolt.syntax.Sitter } {
+    bolt.app.update(mut a, .Input(ui.InputEvent { kind: kind.clone(), x, y, rect: ui.Rect { x: 0.0, y: 0.0, w: 1200.0, h: 800.0 }, mods, time_ns: 0 }))
+}
+
+fn key(mut a: bolt.app.App, k: ui.KeyIn, mods: ui.Mods) needs { std.sys.Fs, bolt.syntax.Sitter } { send(mut a, .Key { key: k, repeat: false }, 0.0, 0.0, mods) }
+
+fn letters(names: Vec<str>, body: |mut bolt.app.App| -> Vec<str>) -> Vec<str> needs { std.sys.Env, std.sys.Fs, bolt.syntax.Sitter } fails { std.sys.IoError } {
+    let t = std.r#test.TempDir.with_prefix("bolt")?
+    let dir = t.path().clone()
+    defer std.r#test.TempDir.close_quiet(move t)
+    let a = bolt.app.App { settings: bolt.settings.Settings { autosave: false }, theme: bolt.theme.Theme {}, engine: bolt.syntax.Engine.new("assets/languages", []) }
+    a.start(dir)
+    for n in names { std.sys.Fs.write("$dir/$n", std.bytes.of_str(n))?; a.open("$dir/$n")? }
+    for f in mut a.files { f.w = 100.0 }
+    let out = body(mut a)
+    for f in mut a.files { f.tree.close() }
+    out
+}
+
+test "a pinned tab stays at the left and is spared by what closes many" {
+    provide { std.sys.Host, bolt.syntax.Sitter } {
+        let seen = letters(["a", "b", "c", "d", "e"]) { mut a =>
+            let out: Vec<str> = []
+            a.run(.Tab(3))
+            a.run(.PinTab)
+            out.push(tabs(a))
+            // cmd+W goes to the first that isn't pinned.
+            key(mut a, .Char { ch: 'w' }, ui.Mods { cmd: true })
+            out.push(tabs(a))
+            key(mut a, .Char { ch: '4' }, ui.Mods { ctrl: true })
+            a.run(.CloseLeft)
+            out.push(tabs(a))
+            // Dragged among the pinned ones it is pinned too.
+            let y = bolt.app.TITLE_H + 10.0
+            let x = a.frame().tabs.x
+            send(mut a, .Down { button: .Left, clicks: 1 }, x + 210.0, y)
+            send(mut a, .Move, x + 10.0, y)
+            send(mut a, .Up { button: .Left }, x + 10.0, y)
+            out.push(tabs(a))
+            // Its button lets it go.
+            send(mut a, .Down { button: .Left, clicks: 1 }, x + 95.0, y)
+            out.push(tabs(a))
+            a.run(.CloseAll)
+            out.push(tabs(a))
+            out
+        }?
+        assert seen == ["c+* a b d e", "c+ a* b d e", "c+ d* e", "e+* c+ d", "c+ e* d", "c+*"]
+    }
+}
+
+test "control and tab go through the tabs by use, letting go stays there" {
+    provide { std.sys.Host, bolt.syntax.Sitter } {
+        let seen = letters(["a", "b", "c", "d"]) { mut a =>
+            let out: Vec<str> = []
+            let held = ui.Mods { ctrl: true }
+            key(mut a, .Tab, held)
+            out.push("${std.text.join([l.label.clone() for l in a.finder.lines], "")} ${a.finder.pick} ${tabs(a)} ${a.focus() is .Main}")
+            key(mut a, .Tab, held)
+            out.push(tabs(a))
+            send(mut a, .Mods)
+            out.push("${a.finder.open} ${tabs(a)}")
+            // The two last used are one step away, each from the other.
+            key(mut a, .Tab, held)
+            send(mut a, .Mods)
+            key(mut a, .Tab, ui.Mods { ctrl: true, shift: true })
+            out.push(tabs(a))
+            key(mut a, .Escape, held)
+            out.push("${a.finder.open} ${tabs(a)}")
+            key(mut a, .Tab, held)
+            key(mut a, .Backspace, held)
+            out.push("${a.finder.lines.len()} ${tabs(a)}")
+            send(mut a, .Mods)
+            out.push(tabs(a))
+            out
+        }?
+        assert seen == ["dcba 1 a b c* d true", "a b* c d", "false a b* c d", "a* b c d", "false a b c d*", "3 a c* d", "a c* d"]
+    }
+}
+
+test "twice on the empty bar is a new file, a tab tells its path, Save All leaves nothing" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let seen = letters(["a", "b"]) { mut a =>
+            let out: Vec<str> = []
+            let r = a.frame().tabs
+            send(mut a, .Down { button: .Left, clicks: 2 }, r.x + 300.0, r.y + 5.0)
+            out.push("${a.effects.view_of().any({ e => if e is .Open { path, .. } { path.starts_with("untitled:") } else { false } })}")
+            a.effects.clear()
+            send(mut a, .Move, r.x + 20.0, r.y + 5.0)
+            out.push("${a.tab_tip().is_some()} ${a.next_tab_tip().is_some()}")
+            a.tab_since = 1
+            out.push(if a.tab_tip() is .Some(t) { "${t.0.ends_with("/a")}" } else { "" })
+            for i in 0..2 { a.files[i].doc.insert("x", 0) }
+            key(mut a, .Char { ch: 's' }, ui.Mods { cmd: true, opt: true })
+            for e in std.mem.take(mut a.effects) { match e { .Keep(p) => a.keep(p), .Save(n) => a.save(n), _ => () } }
+            out.push("${a.files.view_of().any({ f => f.doc.is_dirty() })}")
+            out
+        }?
+        assert seen == ["true", "false true", "true", "false"]
+    }
+}
+
+test "earlier searches come back with the arrows" {
+    provide { std.sys.Host, bolt.syntax.Sitter } {
+        let seen = letters(["a"]) { mut a =>
+            let out: Vec<str> = []
+            a.open_find(false)
+            for s in ["o", "on", "one", "two", "th"] { a.panes[0].find.what.set(s); a.sought.note(s) }
+            a.panes[0].find.what.set("")
+            a.sought.note("")
+            for k in [ui.KeyIn.Up, ui.KeyIn.Up, ui.KeyIn.Up, ui.KeyIn.Up, ui.KeyIn.Down, ui.KeyIn.Down, ui.KeyIn.Down] {
+                bolt.app.update(mut a, .Pressed(k))
+                out.push(a.panes[0].find.what.value.clone())
+            }
+            out
+        }?
+        assert seen == ["th", "two", "one", "a", "one", "two", "th"]
+    }
+}
+
+test "the finder shows the picked file, and takes a project away" {
+    provide { std.sys.Host, bolt.syntax.Sitter } {
+        let seen = letters(["a.ts", "b.ts"]) { mut a =>
+            let out: Vec<str> = []
+            a.take_files([bolt.scout.File { rel: p.clone(), icon: 0 } for p in ["a.ts", "b.ts"]])
+            a.run(.Files)
+            a.asks.clear()
+            bolt.app.update(mut a, .Press(.Beside))
+            // One at a time: the last picked is asked for when the first comes.
+            bolt.app.update(mut a, .Pressed(.Down))
+            let asked: Vec<str> = []
+            for _ in 0..3 { for k in std.mem.take(mut a.asks) { if k is .Glimpse(p) { asked.push(std.path.file_name(p) ?? ""); a.take_glimpse(p, bolt.scout.glimpse(p)) } } }
+            a.settle()
+            out.push("${std.text.join(asked, " ")} ${a.glimpse.rows.len()}")
+            a.close_finder(true)
+            a.projects = ["/x/one", "/x/two"]
+            a.run(.OpenRecent)
+            bolt.app.update(mut a, .Press(.Erase(0)))
+            out.push("${std.text.join([l.label.clone() for l in a.finder.lines], " ")} ${a.effects.view_of().any({ e => if e is .Forget(p) { p == "/x/one" } else { false } })}")
+            out
+        }?
+        assert seen == ["a.ts b.ts 1", "two true"]
+    }
+}
+
+test "ignored files are listed when asked for, packages never, links to files always" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("bolt")?
+        let dir = t.path().clone()
+        let seen: Option<Vec<str>> = try {
+            for d in ["src", "dist", "node_modules"] { std.sys.Fs.make_dir_all("$dir/$d")? }
+            for (p, s) in [(".gitignore", "dist\nnode_modules\n"), ("src/a.ts", "a"), ("dist/b.js", "b"), ("node_modules/c.js", "c")] { std.sys.Fs.write("$dir/$p", std.bytes.of_str(s))? }
+            let _ = std.sys.Process.run(std.sys.Command { args: ["-s", "$dir/src/a.ts", "$dir/link.ts"], ..std.sys.command("ln") })?
+            let _ = std.sys.Process.run(std.sys.Command { args: ["init", "-q", dir.clone()], ..std.sys.command("git") })?
+            let l = bolt.scout.Lore.load("assets/explorer")
+            [{ let names: Vec<str> = [f.rel.clone() for f in bolt.scout.files(l, dir, every)]; names.sort(); std.text.join(names, " ") } for every in [false, true]]
+        }
+        std.r#test.TempDir.close_quiet(move t)
+        assert (seen ?? []) == [".gitignore link.ts src/a.ts", ".gitignore dist/b.js link.ts src/a.ts"]
+    }
+}
+
+test "the projects: this window's first, then the others, one of which is picked" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let a = bolt.files_tests.app("/x/here")
+        a.projects = ["/x/here", "/x/one", "/x/two"]
+        a.run(.OpenRecent)
+        assert [l.head.clone() for l in a.finder.lines] == ["This Window", "Recent Projects", ""] && a.finder.pick == 1
+        a.effects.clear()
+        bolt.app.update(mut a, .Pressed(.Enter))
+        assert a.effects.view_of().any({ e => if e is .Move(p) { p == "/x/one" } else { false } })
+        a.run(.OpenRecent)
+        bolt.app.update(mut a, .Press(.Apart(2)))
+        assert a.effects.view_of().any({ e => if e is .Folder(p) { p == "/x/two" } else { false } }) && !a.finder.open
+    }
+}
+
+test "looking for the file on screen picks the next one" {
+    provide { std.sys.Host, bolt.syntax.Sitter } {
+        let seen = letters(["page.ts", "page.vue"]) { mut a =>
+            a.take_files([bolt.scout.File { rel: p.clone(), icon: 0 } for p in ["page.ts", "page.vue"]])
+            let out: Vec<str> = []
+            for n in ["page.ts", "page.vue"] { for typed in ["page", "$n:3"] {
+                a.open("${a.root}/$n") catch { std.sys.IoError { .. } => () }
+                a.open_finder(typed)
+                a.refresh_finder()
+                out.push("${a.finder.lines[a.finder.pick].label}")
+                a.close_finder(true)
+            } }
+            out
+        }?
+        assert seen == ["page.vue", "page.ts", "page.ts", "page.vue"]
+    }
+}
+
+test "what git ignores is not opened in the explorer, unless it shows already" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            std.sys.Fs.make_dir_all("$dir/dist")?
+            for p in ["a.ts", "dist/b.js"] { bolt.files_tests.put("$dir/$p", "x")? }
+            let a = bolt.files_tests.app(dir)
+            a.take_git([bolt.scout.Mark { path: "$dir/dist", state: bolt.scout.IGNORED }])
+            a.open("$dir/a.ts")?
+            a.open("$dir/dist/b.js")?
+            let shut = a.tree.opened().len()
+            a.run(.Locate)
+            ["$shut ${a.tree.opened().len()}"]
+        }?
+        assert got == ["0 1"]
+    }
+}
+
+test "the menu of a tab: what would do nothing is off, a file is made read-only and has an address" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            for f in ["a.ts", "b.ts", "c.md"] { bolt.files_tests.put("$dir/$f", "one\n")? }
+            let a = bolt.files_tests.app(dir)
+            a.w = 1200.0
+            a.h = 800.0
+            a.source.state.root = dir.clone()
+            a.source.state.oid = "abc"
+            let out: Vec<str> = []
+            for f in ["a.ts", "b.ts"] { a.effects.push(.Open { path: "$dir/$f", keep: true, line: 0, col: 0 }) }
+            bolt.files_tests.listen(mut a)
+            for _ in 0..2 {
+                right(mut a, 0)
+                if a.context is .Some(c) { out.push(std.text.join([l.label.clone() for l in a.menu_lines(c) if l.off], ",")) }
+                a.context = .None
+                a.panes[0].tabs[1].pinned = true
+            }
+            a.source.state.remotes = [("origin", "git@github.com:o/r.git")]
+            right(mut a, 0)
+            if a.context is .Some(c) { out.push(std.text.join([l.label.clone() for l in a.menu_lines(c) if l.label.contains("Perma") && !l.off || l.label.contains("Read")], ",")) }
+            choose(mut a, .CopyFilePermalink)
+            for e in std.mem.take(mut a.effects) { if e is .Copy(s) { out.push(s.clone()) } }
+            right(mut a, 0)
+            choose(mut a, .ReadOnly)
+            a.show(0)
+            a.typed("x")
+            a.files[a.here()].doc.insert("x", 0)
+            out.push("${a.files[a.here()].name} ${a.files[a.here()].doc.is_dirty()} ${a.tab_w(0, 0) - a.files[a.here()].w}")
+            // Its sign gives it back.
+            let f = a.frame()
+            let x = a.tab_left(f, 1) - bolt.app.TAB_CLOSE - 5.0
+            bolt.files_tests.mouse(mut a, .Move, x, f.tabs.y + 5.0)
+            a.tab_since = 1
+            out.push(if a.tab_tip() is .Some(t) { t.0.clone() } else { "" })
+            bolt.files_tests.mouse(mut a, .Down { button: .Left, clicks: 1 }, x, f.tabs.y + 5.0)
+            bolt.files_tests.mouse(mut a, .Up { button: .Left }, x, f.tabs.y + 5.0)
+            a.typed("x")
+            out.push("${a.files[a.here()].doc.is_dirty()}")
+            out
+        }?
+        assert got == [
+            "Close to the Left,Open File Permalink,Copy File Permalink", "Close Others,Close to the Left,Close to the Right,Open File Permalink,Copy File Permalink", "Make Tab Read-Only,Open File Permalink,Copy File Permalink"
+            "https://github.com/o/r/blob/abc/a.ts", "a.ts false 18.0", "Unlock Tab", "true",
+        ]
+    }
+}
+
+fn right(mut a: bolt.app.App, i: u64) needs { std.sys.Fs, std.sys.Process, std.os.Libc, bolt.syntax.Sitter } {
+    let f = a.frame()
+    let x = a.tab_left(f, i) + 10.0
+    bolt.files_tests.mouse(mut a, .Down { button: .Right, clicks: 1 }, x, f.tabs.y + 5.0)
+}
+
+fn choose(mut a: bolt.app.App, c: bolt.app.Cmd) needs { std.sys.Fs, bolt.syntax.Sitter } {
+    let k = if a.context is .Some(m) { m.items.view_of().find_index({ i => i == .Some(c) }) ?? 99 } else { 99 }
+    bolt.app.update(mut a, .Chosen(k))
+}
+
+test "the projects hang from the name that is clicked, and the quick commands ask for what they say" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let a = bolt.files_tests.app("/x/here")
+        a.projects = ["/x/here", "/x/one"]
+        let k = a.knobs()[a.knobs().view_of().find_index({ k => k.cmd is .OpenRecent }) ?? 0].at
+        bolt.files_tests.mouse(mut a, .Down { button: .Left, clicks: 1 }, k.x + 3.0, k.y + 3.0)
+        let r = a.finder_frame()
+        assert a.finder.open && r.x == k.x && r.y > k.y + k.h && r.w == 300.0 && a.finder.lines[1].detail.is_empty()
+        // Without its button the key is still there.
+        assert a.deed_keys().view_of().any({ d => d.2 is .Second })
+        a.effects.clear()
+        a.run(.Reload)
+        a.run(.ProjectSettings)
+        assert a.effects.view_of().any({ e => e is .Restart }) && a.effects.view_of().any({ e => e is .OfProject(false) })
+    }
+}

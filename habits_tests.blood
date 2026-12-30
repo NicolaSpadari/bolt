@@ -1,0 +1,45 @@
+/// The palette learns which commands are used.
+namespace bolt.habits_tests
+
+fn first(a: bolt.app.App, n: u64) -> str { "${a.finder.field.value}: ${std.text.join([l.label.clone() for l in a.finder.lines.view_of()[0..std.num.min(n, a.finder.lines.len())]], ", ")}" }
+
+fn pick(mut a: bolt.app.App, words: str) needs { std.sys.Fs, bolt.syntax.Sitter } {
+    a.run(.Commands)
+    a.finder.field.set(">$words")
+    a.refresh_finder()
+    bolt.app.update(mut a, .Pressed(.Enter))
+}
+
+test "the commands run from the palette come first, and their words come back" {
+    provide { std.sys.Host, bolt.syntax.Sitter } {
+        let a = bolt.app.App { settings: bolt.settings.Settings { autosave: false }, theme: bolt.theme.Theme {}, engine: bolt.syntax.Engine.new("assets/languages", []) }
+        pick(mut a, "zoom in")
+        pick(mut a, "zoom out")
+        a.run(.Commands)
+        let seen: Vec<str> = [first(a, 3)]
+        a.finder.field.set(">zoom")
+        a.refresh_finder()
+        seen.push(first(a, 3))
+        for k in [ui.KeyIn.Up, .Up, .Up, .Down, .Down] { bolt.app.update(mut a, .Pressed(k)); seen.push(first(a, 1)) }
+        // Past the words that were typed the keys are for the list again.
+        bolt.app.update(mut a, .Pressed(.Down))
+        seen.push("${a.finder.pick} ${first(a, 1)}")
+        // Shift Backspace forgets the picked one.
+        for k in a.deed_keys() { if k.0 is .Backspace { bolt.app.update(mut a, .Press(k.2)) } }
+        seen.push("${a.habits.all.len()} ${first(a, 3)}")
+        let back = try std.json.decode<bolt.app.Habits>(std.json.encode(a.habits))
+        seen.push(if back is .Ok(h) { h.all[0].name.clone() } else { "" })
+        assert seen == [
+            ">: Zoom Out, Zoom In, Go to Symbol in Workspace…"
+            ">zoom: Zoom Out, Zoom In, Reset Zoom"
+            ">zoom out: Zoom Out"
+            ">zoom in: Zoom In"
+            ">zoom in: Zoom In"
+            ">zoom out: Zoom Out"
+            ">zoom: Zoom Out"
+            "1 >zoom: Zoom Out"
+            "1 >zoom: Zoom Out, Zoom In, Reset Zoom"
+            "Zoom Out"
+        ]
+    }
+}

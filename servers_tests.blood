@@ -1,0 +1,157 @@
+/// Talks to the real servers of `servers/node_modules`; run `npm ci` there first.
+namespace bolt.servers_tests
+
+fn wait(mut a: bolt.app.App, mut l: bolt.servers.Links, mail: bolt.mail.Mail<bolt.mail.News>, done: bolt.app.App -> bool) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Threads, std.os.Libc, bolt.syntax.Sitter } { wait_for(mut a, mut l, mail, done, 8000) }
+
+fn wait_for(mut a: bolt.app.App, mut l: bolt.servers.Links, mail: bolt.mail.Mail<bolt.mail.News>, done: bolt.app.App -> bool, ms: u64) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Threads, std.os.Libc, bolt.syntax.Sitter } {
+    let stop = std.perf.now_ns() + ms * 1_000_000
+    let news: Vec<bolt.mail.News> = []
+    while std.perf.now_ns() < stop {
+        bolt.app.update(mut a, .Read)
+        bolt.servers.attach(mut a, mut l, mail, std.path.resolve("servers") ?? "servers")
+        bolt.servers.flush(mut a, l)
+        if done(a) { return true }
+        let polled = std.os.poll_batch(mail.fd(), 1)
+        let _ = try std.os.Libc.poll(mut polled, std.ffi.CNfds.from_u64(1), 50)
+        mail.take(mut news)
+        let batch = std.mem.take(mut news)
+        for n in move batch { bolt.servers.hear(mut a, mut l, move n) }
+    }
+    false
+}
+
+fn offers(a: bolt.app.App, label: str) -> bool { a.menu.open && a.menu.items.view_of().any({ it => it.label == label }) }
+
+test "completions and problems inside a Vue file" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live } {
+        if !std.sys.Fs.exists("servers/node_modules")? { return }
+        let path = std.path.resolve("servers/sample/App.vue")?
+        let theme = bolt.theme.load(std.sys.Fs.read("assets/themes/bolt_dark.json")?)?
+        let engine = bolt.syntax.Engine.new("assets/languages", theme.names)
+        let a = bolt.app.App { theme: move theme, engine: move engine, root: std.path.parent(path)? }
+        a.open(path)?
+        let mail = bolt.mail.Mail.open<bolt.mail.News>()?
+        let l = bolt.servers.Links.new()
+        let found = wait(mut a, mut l, mail, { a => a.files[0].problems.view_of().any({ p => p.text.contains("not assignable") }) })
+        let offered: u64 = 0
+        for place in ["user.value", "user }}"] {
+            let text = std.text.from_utf8_slice(a.files[0].doc.text.bytes.view_of()) ?? ""
+            let at = (text.find(place) ?? 0) + 4
+            a.files[0].doc.put(at, at, if place == "user }}" { "." } else { ".value" })
+            if place != "user }}" { a.files[0].doc.put(at + 6, at + 7, ".") }
+            a.ask(".")
+            let from = std.perf.now_ns()
+            if wait(mut a, mut l, mail, { a => offers(a, "nickname") }) { offered += 1 }
+            dbg((std.perf.now_ns() - from) / 1000)
+            let _ = a.files[0].doc.undo()
+            a.menu.open = false
+            a.menu.items.clear()
+        }
+        l.close()
+        mail.close()
+        assert found
+        assert offered == 2
+    }
+}
+
+test "problems follow a file changed outside" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live } {
+        if !std.sys.Fs.exists("servers/node_modules")? { return }
+        let t = std.r#test.TempDir.with_prefix("bolt")?
+        let link = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.path.resolve(link)?
+        std.sys.write_text("$dir/tsconfig.json", "{\"compilerOptions\":{\"strict\":true}}")?
+        std.sys.write_text("$dir/b.ts", "export const n: number = 1\n")?
+        std.sys.write_text("$dir/a.ts", "import { n } from './b'\nexport const s: string = n\n")?
+        let theme = bolt.theme.load(std.sys.Fs.read("assets/themes/bolt_dark.json")?)?
+        let engine = bolt.syntax.Engine.new("assets/languages", theme.names)
+        let a = bolt.app.App { theme: move theme, engine: move engine, root: dir.clone() }
+        a.open("$dir/a.ts")?
+        let mail = bolt.mail.Mail.open<bolt.mail.News>()?
+        defer bolt.mail.Mail.close(move mail)
+        let l = bolt.servers.Links.new()
+        defer bolt.servers.Links.close(move l)
+        let watcher = bolt.watcher.Watcher.start(dir, mail)?
+        defer bolt.watcher.Watcher.close(move watcher)
+        let wrong = wait(mut a, mut l, mail, { a => !a.files[0].problems.is_empty() })
+        std.sys.write_text("$dir/b.ts", "export const n: string = 'one'\n")?
+        let right = wait(mut a, mut l, mail, { a => a.files[0].problems.is_empty() })
+        dbg(right)
+        assert wrong
+        assert right
+    }
+}
+
+test "ESLint tells problems, fixes on saving and offers quick fixes" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live } {
+        if !std.sys.Fs.exists("servers/node_modules/eslint")? { return }
+        let t = std.r#test.TempDir.with_prefix("bolt")?
+        let link = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.path.resolve(link)?
+        let _ = std.sys.Process.run(std.sys.Command { args: ["-s", std.path.resolve("servers/node_modules")?, "$dir/node_modules"], ..std.sys.command("/bin/ln") })?
+        std.sys.write_text("$dir/eslint.config.mjs", "import vue from 'eslint-plugin-vue'\nexport default [...vue.configs['flat/essential'], { rules: { 'prefer-const': 'error', 'no-empty': 'error', semi: ['error', 'never'] } }]\n")?
+        std.sys.write_text("$dir/a.vue", "<script setup>\nlet a = 1;\nif (a) {}\n</script>\n\n<template><p>{{ a }}</p></template>\n")?
+        let theme = bolt.theme.load(std.sys.Fs.read("assets/themes/bolt_dark.json")?)?
+        let engine = bolt.syntax.Engine.new("assets/languages", theme.names)
+        let a = bolt.app.App { theme: move theme, engine: move engine, root: dir.clone() }
+        a.open("$dir/a.vue")?
+        let mail = bolt.mail.Mail.open<bolt.mail.News>()?
+        defer bolt.mail.Mail.close(move mail)
+        let l = bolt.servers.Links.new()
+        defer bolt.servers.Links.close(move l)
+        let told = wait(mut a, mut l, mail, { a => a.files[0].problems.view_of().any({ p => p.code == "prefer-const" }) })
+        a.files[0].doc.insert("\n", 0)
+        a.save(.Stay)
+        let waiting = a.files[0].doc.is_dirty() && a.saves.len() == 1
+        let done = wait(mut a, mut l, mail, { a => a.effects.view_of().any({ e => e is .Finish(_) }) })
+        for e in std.mem.take(mut a.effects) { if e is .Finish(p) { a.finish(p) } }
+        let saved = std.sys.Fs.read_text("$dir/a.vue")?
+        let clean = wait(mut a, mut l, mail, { a => a.files[0].problems.view_of().any({ p => p.code == "no-empty" }) && !a.files[0].problems.view_of().any({ p => p.code == "prefer-const" }) })
+        // From the panel of the problems, with the caret elsewhere.
+        a.jump(1, 1)
+        bolt.app.update(mut a, .Run(.Problems))
+        a.panel.filter.set("no-empty")
+        a.panel.pick = .Some(a.problem_lines()[1].mark.clone())
+        bolt.app.update(mut a, .Run(.QuickFix))
+        for e in move std.mem.take(mut a.effects) { if move e is .Goto { at, .. } { a.arrive(at) } }
+        let offered = wait(mut a, mut l, mail, { a => a.context.is_some() })
+        let titles: Vec<str> = if a.context is .Some(c) { c.titles.clone() } else { [] }
+        dbg(titles.clone())
+        dbg(saved.clone())
+        let k = titles.view_of().find_index({ t => t.contains("Disable no-empty for this line") }) ?? 0
+        bolt.app.update(mut a, .Chosen(k))
+        let applied = wait(mut a, mut l, mail, { a => (std.text.from_utf8_slice(a.files[0].doc.text.bytes.view_of()) ?? "").contains("eslint-disable-next-line no-empty") })
+        let _ = a.files[0].doc.undo()
+        assert told && waiting && done && clean && offered && applied
+        assert saved.contains("const a = 1\n")
+    }
+}
+
+test "a server that dies comes back and knows the open files" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live } {
+        if !std.sys.Fs.exists("servers/node_modules")? { return }
+        let t = std.r#test.TempDir.with_prefix("bolt")?
+        let link = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.path.resolve(link)?
+        std.sys.write_text("$dir/a.ts", "export const s: string = 1\n")?
+        let theme = bolt.theme.load(std.sys.Fs.read("assets/themes/bolt_dark.json")?)?
+        let engine = bolt.syntax.Engine.new("assets/languages", theme.names)
+        let a = bolt.app.App { theme: move theme, engine: move engine, root: dir.clone() }
+        a.open("$dir/a.ts")?
+        let mail = bolt.mail.Mail.open<bolt.mail.News>()?
+        defer bolt.mail.Mail.close(move mail)
+        let l = bolt.servers.Links.new()
+        defer bolt.servers.Links.close(move l)
+        let before = wait(mut a, mut l, mail, { a => !a.files[0].problems.is_empty() })
+        l.break_all()
+        let gone = wait(mut a, mut l, mail, { a => a.files[0].problems.is_empty() })
+        let after = wait(mut a, mut l, mail, { a => !a.files[0].problems.is_empty() })
+        a.restart = true
+        let again = wait(mut a, mut l, mail, { a => a.files[0].problems.is_empty() }) && wait(mut a, mut l, mail, { a => !a.files[0].problems.is_empty() })
+        assert before && gone && after && again
+        assert a.toasts.is_empty()
+    }
+}

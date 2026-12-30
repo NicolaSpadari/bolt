@@ -1,0 +1,64 @@
+/// Reading tasks and filling them, on texts and real folders.
+namespace bolt.tasks_tests
+
+const ZED: str = r#"
+[
+  // A comment.
+  { "label": "file $ZED_FILENAME", "command": "echo", "args": ["\"$ZED_FILE\"", "$HOME", "${ZED_ROW:1}"], "env": { "A": "$ZED_STEM" }, "cwd": "$ZED_DIRNAME", "use_new_terminal": true, "reveal": "no_focus", "hide": "on_success", "save": "all", "tags": ["ts-test"], "shell": { "with_arguments": { "program": "/bin/bash", "args": ["--norc"] } }, "show_command": false },
+  { "label": "no command" },
+]
+"#
+
+const CODE: str = r#"
+{ "version": "2.0.0", "tasks": [
+  { "type": "npm", "script": "dev", "path": "web" },
+  { "label": "both", "dependsOn": ["a"] },
+  { "label": "lint", "type": "shell", "command": "eslint ${file}", "args": ["-c", { "value": "x", "quoting": "strong" }], "options": { "cwd": "${workspaceFolder}/web", "env": { "B": "1" } } },
+  { "type": "cargo" }
+] }
+"#
+
+test "Zed's tasks, with comments, and VS Code's" {
+    let t = bolt.tasks.read_tasks(ZED)?
+    assert t.len() == 1 && t[0].fresh && t[0].reveal is .NoFocus && t[0].hide is .OnSuccess && t[0].save is .All && t[0].tags == ["ts-test"] && t[0].shell == ["/bin/bash", "--norc"] && t[0].summary && !t[0].shows
+    let vars: Vec<(str, str)> = [("ZED_FILENAME", "a.ts"), ("ZED_FILE", "/p/a.ts"), ("ZED_DIRNAME", "/p"), ("ZED_STEM", "a")]
+    let r = t[0].resolve(vars) ?? bolt.tasks.Task { label: "", command: "" }
+    assert r.label == "file a.ts" && r.line() == "echo \"/p/a.ts\" $$HOME 1" && r.cwd == "/p"
+    assert r.env.view_of().any({ e => e == ("A", "a") }) && r.env.view_of().any({ e => e == ("ZED_FILE", "/p/a.ts") })
+    // One that is about a file has nothing to do without.
+    assert t[0].resolve([]).is_none()
+    let c = bolt.tasks.read_code_tasks(CODE)?
+    assert [x.label.clone() for x in c] == ["npm: dev", "lint"] && c[0].args == ["run", "dev"] && c[0].cwd == "$$ZED_WORKTREE_ROOT/web"
+    assert c[1].line() == "eslint $${ZED_FILE} -c x" && c[1].cwd == "$${ZED_WORKTREE_ROOT}/web" && c[1].env == [("B", "1")]
+}
+
+test "the name of a test as a pattern" {
+    assert bolt.tasks.pattern("adds 1 + 1 (è)") == "adds 1 \\+ 1 \\(è\\)"
+    assert bolt.tasks.pattern("%s of $$a.b is 100%") == "(.+?) of (.+?) is 100%"
+}
+
+test "the scripts, the package manager and the tests of a folder" {
+    provide { std.sys.Host } {
+        let got = bolt.files_tests.seen() { dir =>
+            for sub in ["web", ".vscode", ".zed"] { std.sys.Fs.make_dir_all("$dir/$sub")? }
+            std.sys.write_text("$dir/package.json", r#"{"packageManager":"pnpm@10.1.0","scripts":{"dev":"nuxt","test:unit":"vitest"},"devDependencies":{"vitest":"1"}}"#)?
+            std.sys.write_text("$dir/web/package.json", r#"{"scripts":{"dev":"vite"},"dependencies":{"jest":"1"}}"#)?
+            std.sys.write_text("$dir/.vscode/tasks.json", r#"{"tasks":[{"type":"npm","script":"x"}]}"#)?
+            let k = bolt.tasks.Kit.read(dir, "$dir/web")
+            let out: Vec<str> = ["${k.runner} ${k.vitest == dir} ${k.jest == "$dir/web"} ${std.text.join([t.label.clone() for t in k.tasks], ",")}"]
+            for s in k.scripts { out.push("${k.script(s.0, s.1).label.replace(std.path.file_name(dir) ?? "?", "top")} in ${s.0[dir.len()..s.0.len()]}") }
+            for t in k.tests("/p/[id].test.ts", .Some("it's")) { out.push("${t.label}: ${t.line()}") }
+            std.sys.write_text("$dir/.zed/tasks.json", r#"[{"label":"mine","command":"ls"}]"#)?
+            std.sys.write_text("$dir/package.json", "{")?
+            std.sys.write_text("$dir/yarn.lock", "")?
+            let k = bolt.tasks.Kit.read(dir, dir)
+            out.push("${k.runner} ${std.text.join([t.label.clone() for t in k.tasks], ",")} ${k.scripts.len()}")
+            out
+        }?
+        assert got == [
+            "pnpm true true npm: x", "web/package.json > dev in /web", "top/package.json > dev in ", "package.json > test:unit in "
+            "vitest test it's: pnpm exec -- vitest run --no-file-parallelism --testNamePattern 'it'\\''s' '/p/[id].test.ts'"
+            "jest test it's: pnpm exec -- jest --runInBand --testNamePattern 'it'\\''s' '/p/[id].test.ts'", "yarn mine 0"
+        ]
+    }
+}

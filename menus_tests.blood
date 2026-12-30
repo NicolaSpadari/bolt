@@ -1,0 +1,69 @@
+/// The menus: the mouse, the keys, and what is off while git works.
+namespace bolt.menus_tests
+
+fn said(a: bolt.app.App) -> str {
+    let c = a.context ?? return "closed"
+    "${name(a, c)}${if c.beside.is_empty() { "" } else { " > ${name(a, c.beside[0])}" }}"
+}
+
+fn name(a: bolt.app.App, c: bolt.app.Context) -> str { if c.pick is .Some(i) { a.menu_lines(c)[i].label.clone() } else { "-" } }
+
+fn key(mut a: bolt.app.App, k: ui.KeyIn) needs { std.sys.Fs, std.sys.Process, std.os.Libc, bolt.syntax.Sitter } {
+    bolt.app.update(mut a, .Input(ui.InputEvent { kind: .Key { key: k, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, mods: ui.Mods {}, time_ns: 0 }))
+}
+
+/// The middle of a line of `c`.
+fn spot(a: bolt.app.App, c: bolt.app.Context, name: str) -> (f32, f32) {
+    let y = c.y + bolt.app.MENU_PAD
+    for l in a.menu_lines(c) {
+        if l.label == name { return (c.x + 30.0, y + 12.0) }
+        y += if l.rule { bolt.app.MENU_RULE } else { bolt.app.MENU_ROW }
+    }
+    (0.0, 0.0)
+}
+
+test "a menu follows the mouse and the keys, and opens others at its side" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = bolt.files_tests.app(dir)
+            a.source.state.root = dir.clone()
+            a.show_view(.Git)
+            let out: Vec<str> = []
+            a.run(.GitMore)
+            let c = (a.context ?? return out).clone()
+            let (x, y) = spot(a, c, "Fetch")
+            bolt.files_tests.mouse(mut a, .Move, x, y)
+            out.push(said(a))
+            let (x2, y2) = spot(a, c, "Stash")
+            bolt.files_tests.mouse(mut a, .Move, x2, y2)
+            out.push(said(a))
+            let side = (a.context ?? return out).beside[0].clone()
+            let (x3, y3) = spot(a, side, "Pop Latest Stash")
+            // Up and to the right, over other lines.
+            bolt.files_tests.mouse(mut a, .Move, x2 + 40.0, std.num.max(y2 - 20.0, side.y + 1.0))
+            out.push(said(a))
+            bolt.files_tests.mouse(mut a, .Move, x3, y3)
+            out.push(said(a))
+            bolt.files_tests.mouse(mut a, .Move, x, y)
+            bolt.files_tests.mouse(mut a, .Down { button: .Left, clicks: 1 }, x, y)
+            bolt.files_tests.mouse(mut a, .Up { button: .Left }, x, y)
+            out.push("${said(a)} ${a.source.busy}")
+            a.run(.GitMore)
+            // All that is left is what opens another menu.
+            key(mut a, .Down)
+            out.push(said(a))
+            key(mut a, .Right)
+            out.push(said(a))
+            a.source.busy = ""
+            key(mut a, .Right)
+            out.push(said(a))
+            key(mut a, .Left)
+            key(mut a, .Up)
+            out.push(said(a))
+            key(mut a, .Escape)
+            out.push(said(a))
+            out
+        }?
+        assert got == ["Fetch", "Stash > -", "Stash > -", "Stash > Pop Latest Stash", "closed Fetching…", "Commit", "Commit > -", "Commit > Commit", "Fetch", "closed"]
+    }
+}

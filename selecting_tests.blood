@@ -1,0 +1,131 @@
+/// Selecting with the mouse. Places are lines and columns of the text, `|` and `^` as in `edit_tests`.
+namespace bolt.selecting_tests
+
+fn at(mut a: bolt.app.App, kind: ui.InputKind, line: f32, col: f32, mods: ui.Mods = ui.Mods {}) needs { bolt.syntax.Sitter, std.sys.Fs } {
+    let f = a.frame()
+    let (top, left) = a.scrolled(a.pane)
+    bolt.app.update(mut a, .Input(ui.InputEvent { kind: kind.clone(), x: f.text.x + f.gutter + col * a.cell - left, y: f.text.y + (line + 0.5) * a.settings.line_height - top, rect: ui.Rect { x: 0.0, y: 0.0, w: 1200.0, h: 800.0 }, mods, time_ns: 0 }))
+}
+
+/// Presses at one place and goes to others; the button stays down.
+fn drag(mut a: bolt.app.App, clicks: u32, places: Vec<(f32, f32)>, mods: ui.Mods = ui.Mods {}) needs { bolt.syntax.Sitter, std.sys.Fs } {
+    at(mut a, .Down { button: .Left, clicks }, places[0].0, places[0].1, mods)
+    for i in 1..places.len() { at(mut a, .Move, places[i].0, places[i].1, mods) }
+}
+
+fn up(mut a: bolt.app.App, line: f32, col: f32, mods: ui.Mods = ui.Mods {}) needs { bolt.syntax.Sitter, std.sys.Fs } { at(mut a, .Up { button: .Left }, line, col, mods) }
+
+fn shown(a: bolt.app.App) -> str { bolt.edit_tests.shown(a.files[0].doc) }
+
+/// What is left in each of the texts after `body`.
+fn tried(text: str, body: |mut bolt.app.App| -> Vec<str>) -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, bolt.syntax.Sitter } fails { std.sys.IoError, bolt.theme.Bad } {
+    bolt.files_tests.seen() { dir =>
+        let a = bolt.lines_tests.window(dir, "a.txt", text)?
+        body(mut a)
+    }?
+}
+
+test "a click on a number selects the line, a drag there more of them" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = tried("ab\ncd\nef") { mut a =>
+            drag(mut a, 1, [(1.0, -6.0)])
+            let one = shown(a)
+            at(mut a, .Move, 2.0, -6.0)
+            let down = shown(a)
+            at(mut a, .Move, 0.0, -6.0)
+            [one, down, shown(a)]
+        }?
+        assert got == ["ab\n^cd\n|ef", "ab\n^cd\nef|", "|ab\ncd\n^ef"]
+    }
+}
+
+test "two clicks select by words, three by lines, and a drag goes on so" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = tried("one two(three)\nfour") { mut a =>
+            drag(mut a, 2, [(0.0, 5.0)])
+            let out: Vec<str> = [shown(a)]
+            at(mut a, .Move, 0.0, 10.0)
+            out.push(shown(a))
+            at(mut a, .Move, 0.0, 1.0)
+            out.push(shown(a))
+            up(mut a, 0.0, 1.0)
+            drag(mut a, 3, [(1.0, 2.0), (0.0, 5.0)])
+            out.push(shown(a))
+            out
+        }?
+        assert got == ["one ^two|(three)\nfour", "one ^two(three|)\nfour", "|one two^(three)\nfour", "|one two(three)\nfour^"]
+    }
+}
+
+test "Option adds a caret or takes it away, and its drag leaves the others" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = tried("|abc\ndef") { mut a =>
+            drag(mut a, 1, [(1.0, 1.0), (1.0, 2.0)], ui.Mods { opt: true })
+            let two = shown(a)
+            up(mut a, 1.0, 2.0)
+            drag(mut a, 1, [(0.0, 0.0)], ui.Mods { opt: true })
+            [two, shown(a)]
+        }?
+        assert got == ["|abc\nd^e|f", "abc\nd^e|f"]
+    }
+}
+
+test "Shift and Option select columns from the caret" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = tried("a|bcd\n\nefgh\nij") { mut a =>
+            drag(mut a, 1, [(2.0, 3.0), (3.0, 3.0)], ui.Mods { opt: true, shift: true })
+            let down = shown(a)
+            up(mut a, 3.0, 3.0)
+            [down]
+        }?
+        assert got == ["a^bc|d\n\ne^fg|h\ni^j|"]
+    }
+}
+
+test "past the edge the text goes on scrolling, faster from farther, and stops at its end" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = tried("x\n".repeat(200)) { mut a =>
+            drag(mut a, 1, [(2.0, 0.0), (3.0, 20.0)])
+            let still = a.next_pull().is_none()
+            let f = a.frame()
+            bolt.app.update(mut a, .Input(ui.InputEvent { kind: .Move, x: 700.0, y: f.text.y + f.text.h + 30.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 1200.0, h: 800.0 }, mods: ui.Mods {}, time_ns: 0 }))
+            let waits = a.next_pull().is_some()
+            let line = a.files[0].doc.text.line_of(a.files[0].doc.main().head)
+            for _ in 0..3u64 { a.pulled_at = 1; bolt.app.update(mut a, .Blink) }
+            let (top, _) = a.scrolled(a.pane)
+            let more = a.files[0].doc.text.line_of(a.files[0].doc.main().head) > line
+            for _ in 0..2000u64 { if a.pulled_at > 0 { a.pulled_at = 1 }; bolt.app.update(mut a, .Blink) }
+            ["$still $waits $more ${top > 0.0} ${top < 210.0}", "${a.next_pull().is_none()} ${a.files[0].doc.main().head == a.files[0].doc.text.len()}"]
+        }?
+        assert got == ["true true true true true", "true true"]
+    }
+}
+
+test "what is selected can be carried elsewhere, or copied with Option" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = tried("^ab| cd") { mut a =>
+            drag(mut a, 1, [(0.0, 1.0)])
+            let ready = shown(a)
+            a.lifted_at = 0
+            at(mut a, .Move, 0.0, 4.0)
+            let goal = a.drop ?? 0
+            up(mut a, 0.0, 4.0)
+            let moved = shown(a)
+            let _ = a.files[0].doc.undo()
+            let undone = shown(a)
+            drag(mut a, 1, [(0.0, 1.0)])
+            a.lifted_at = 0
+            at(mut a, .Move, 0.0, 5.0)
+            up(mut a, 0.0, 5.0, ui.Mods { opt: true })
+            let copied = shown(a)
+            // At once it is a new selection, and without moving a caret.
+            drag(mut a, 1, [(0.0, 6.0), (0.0, 3.0)])
+            up(mut a, 0.0, 3.0)
+            let fresh = shown(a)
+            drag(mut a, 1, [(0.0, 4.0)])
+            up(mut a, 0.0, 4.0)
+            [ready, "$goal", moved, undone, copied, fresh, shown(a)]
+        }?
+        assert got == ["^ab| cd", "4", " c^ab|d", "^ab| cd", "ab cd^ab|", "ab |cda^b", "ab c|dab"]
+    }
+}

@@ -1,0 +1,173 @@
+/// Labels and icons in a pane: what a line shows, and the mouse on it.
+namespace bolt.labels_tests
+
+const TEXT: str = "<script>\nconst x = t('main.close') + 1\nt('main.gone') // ph:bed!\nplain\n"
+
+/// Does at once what the thread would do. The time after an edit is not waited for.
+fn listen(mut a: bolt.app.App, mut m: bolt.clerk.Mind) needs { bolt.iconify.Canvas, std.sys.Fs, bolt.syntax.Sitter } {
+    for t in mut a.files { t.tags.due = 0 }
+    a.settle()
+    for ask in move std.mem.take(mut a.labels.asks) { let (swaps, art) = m.read(ask); a.take_labels(ask.path, ask.version, move swaps, move art) }
+}
+
+fn send(mut a: bolt.app.App, kind: ui.InputKind, at: (f32, f32)) needs { std.sys.Fs, bolt.syntax.Sitter } {
+    bolt.app.update(mut a, .Input(ui.InputEvent { kind: kind.clone(), x: at.0, y: at.1, rect: ui.Rect { x: 0.0, y: 0.0, w: 1200.0, h: 800.0 }, mods: ui.Mods {}, time_ns: 0 }))
+}
+
+/// The middle of a cell on screen.
+fn cell(a: bolt.app.App, line: u64, col: u64) -> (f32, f32) {
+    let f = a.frame()
+    (f.text.x + f.gutter + (col.to_f32() + 0.3) * a.cell, f.text.y + a.line_y(a.pane, line) + 3.0)
+}
+
+/// What a line shows: labels in square brackets, icons as `*`, missing keys as `?`, dimmed names as `.`.
+fn row(a: bolt.app.App, line: u64) -> str {
+    let t = a.files[a.here()]
+    let out = ""
+    let next: u64 = 0
+    a.cells(a.pane, line) { at, len, col, w, part =>
+        match part {
+            .Text => out.push(std.text.from_utf8_lossy(t.doc.text.bytes.view_of()[at..at + len]))
+            .Swap(k) => out.push(if t.tags.swaps[k].look is .Icon { "*" } else { "[${t.tags.swaps[k].text}]" })
+            .Missing => out.push("?")
+            .Name => out.push(".")
+        }
+        if col != next { out.push(" GAP ") }
+        next = col + w
+        true
+    }
+    out
+}
+
+/// Runs `body` in a small project with the text open.
+fn with_app(body: |mut bolt.app.App, mut bolt.clerk.Mind| -> Vec<str>) -> Vec<str> needs { bolt.iconify.Canvas, std.sys.Env, std.sys.Fs, bolt.syntax.Sitter } {
+    try {
+        let t = std.r#test.TempDir.with_prefix("bolt")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        bolt.label_tests.put("$dir/package.json", "{}")?
+        bolt.label_tests.put("$dir/locales/en.json", "{\"main\": {\"close\": \"Close it all\"}}")?
+        bolt.label_tests.put("$dir/node_modules/@iconify-json/ph/icons.json", "{\"icons\": {\"bed\": {\"body\": \"<path d='M0 0h9v9H0z'/>\"}}}")?
+        bolt.label_tests.put("$dir/a.vue", TEXT)?
+        let a = bolt.app.App { settings: bolt.settings.Settings { autosave: false }, theme: bolt.theme.Theme {}, engine: bolt.syntax.Engine.new("assets/languages", []) }
+        let m = bolt.clerk.Mind { home: dir.clone() }
+        a.open("$dir/a.vue")?
+        listen(mut a, mut m)
+        let out = body(mut a, mut m)
+        for t in mut a.files { t.tree.close() }
+        out
+    } catch { std.sys.IoError { path, .. } => ["can't use $path"] }
+}
+
+test "labels and icons, but where the caret is" {
+    provide { bolt.iconify.Canvas, std.sys.Host, bolt.syntax.Sitter } {
+        let got = with_app() { mut a, mut m =>
+            let out: Vec<str> = [row(a, 1), row(a, 2)]
+            a.files[0].doc.carets = [bolt.doc.Caret.at(a.files[0].doc.text.line_start(1))]
+            out.push(row(a, 1))
+            a.files[0].doc.carets = [bolt.doc.Caret { anchor: a.files[0].doc.text.line_start(1) + 4, head: a.files[0].doc.text.line_start(2) }]
+            out.push("${row(a, 1)} ${row(a, 2)}")
+            // Typing above moves them; what is typed in one is read again later.
+            a.files[0].doc.carets = [bolt.doc.Caret.at(0)]
+            a.files[0].doc.insert("\n\n", 0)
+            a.settle()
+            out.push("${row(a, 3)} ${a.labels.asks.len()} ${a.next_labels().is_some()}")
+            listen(mut a, mut m)
+            out.push("${row(a, 3)} ${a.next_labels().is_some()}")
+            // Another pane has its own carets.
+            a.run(.SplitRight)
+            a.files[0].doc.carets = [bolt.doc.Caret.at(a.files[0].doc.text.line_start(3))]
+            a.settle()
+            let other = 1 - a.pane
+            out.push("${a.col_of(a.pane, a.files[0].doc.text.line_end(3))} ${a.col_of(other, a.files[0].doc.text.line_end(3))}")
+            a.settings.i18n.enabled = false
+            listen(mut a, mut m)
+            a.files[0].doc.carets = [bolt.doc.Caret.at(0)]
+            out.push("${row(a, 3)} ${row(a, 4)}")
+            a.settings.iconify = false
+            listen(mut a, mut m)
+            out.push(row(a, 4))
+            out
+        }
+        assert got == [
+            "const x = t('[Close it all]') + 1", "t('?????????') // *!",
+            "const x = t('main.close') + 1",
+            "const x = t('main.close') + 1 t('?????????') // *......!",
+            "const x = t('[Close it all]') + 1 0 true",
+            "const x = t('[Close it all]') + 1 false",
+            "29 31",
+            "const x = t('main.close') + 1 t('main.gone') // *!",
+            "t('main.gone') // ph:bed!",
+        ]
+    }
+}
+
+test "the mouse on a line with a label" {
+    provide { bolt.iconify.Canvas, std.sys.Host, bolt.syntax.Sitter } {
+        let got = with_app() { mut a, mut m =>
+            let _ = m
+            let out: Vec<str> = []
+            let start = a.files[0].doc.text.line_start(1)
+            // After the label the text is two columns further than in the file.
+            for col in [4u64, 13, 14, 23, 25, 28] {
+                a.files[0].doc.carets = [bolt.doc.Caret.at(0)]
+                send(mut a, .Down { button: .Left, clicks: 1 }, cell(a, 1, col))
+                let head = a.files[0].doc.main().head - start
+                // Nothing moves while the button is down, even if the pointer shakes.
+                send(mut a, .Move, cell(a, 1, col))
+                let still = a.files[0].doc.main().is_empty() && row(a, 1).contains("[")
+                send(mut a, .Up { button: .Left }, cell(a, 1, col))
+                out.push("$head $still ${row(a, 1).contains("[")}")
+            }
+            // Dragging to a line with a label selects to where the pointer is.
+            a.files[0].doc.carets = [bolt.doc.Caret.at(0)]
+            send(mut a, .Down { button: .Left, clicks: 1 }, cell(a, 0, 2))
+            send(mut a, .Move, cell(a, 1, 28))
+            out.push("${a.files[0].doc.main().head - start}")
+            send(mut a, .Up { button: .Left }, cell(a, 1, 28))
+            // The hover tells the key and all of the text; on what is missing, that.
+            a.files[0].doc.carets = [bolt.doc.Caret.at(0)]
+            for (line, col) in [(1u64, 20u64), (2, 5)] {
+                a.hover = bolt.app.Hover {}
+                send(mut a, .Move, cell(a, line, col))
+                a.hover.due = 1
+                a.tick_hover()
+                out.push("${a.hover.open} ${a.hover.hi - a.hover.lo} ${std.text.join([p.pieces[0].text.clone() for p in a.hover.problems], ": ")}")
+            }
+            // Where a line ends counts for the one that scrolls.
+            let (x, _) = a.point(a.frame(), a.files[0].doc.text.line_end(1))
+            let f = a.frame()
+            out.push("${((x - f.text.x - f.gutter) / a.cell + 0.5).to_u64()}")
+            out
+        }
+        assert got == ["4 true false", "13 true false", "13 true false", "23 true false", "23 true false", "26 true false", "26", "true 10 main.close: Close it all", "true 9 main.gone: No label in \"en\"", "31"]
+    }
+}
+
+test "settings of the labels" {
+    let s = bolt.settings.read("""
+    { "iconify": false, "i18n": { "locale": "it", "max_length": 20, "paths": ["/x/"], "functions": ["tr"], "projects": { "~/a/": { "paths": ["~/b"], "functions": ["$$lang"] } } } }
+    """) ?? bolt.settings.Settings {}
+    assert !s.iconify && s.i18n.enabled && s.i18n.locale == "it" && s.i18n.max_length == 20
+    let own = s.i18n.of("/home/me/a/x.js", "/home/me")
+    assert own.paths == ["/x", "/home/me/b"] && own.functions == ["tr", "$$lang"]
+    assert s.i18n.of("/home/me/ab/x.js", "/home/me").functions == ["tr"]
+}
+
+test "with lines on more rows, a line breaks where what it shows does" {
+    provide { bolt.iconify.Canvas, std.sys.Host, bolt.syntax.Sitter } {
+        let got = with_app() { mut a, mut m =>
+            a.w = 143.0 + 26.5 * a.cell
+            a.run(.WordWrap)
+            let out: Vec<str> = []
+            for line in [0u64, 1, 2] {
+                a.files[0].doc.carets = [bolt.doc.Caret.at(a.files[0].doc.text.line_start(line))]
+                listen(mut a, mut m)
+                for x in a.panes[0].tabs[0].folds.wraps.all { out.push("${x.line}:${x.cuts}") }
+            }
+            out
+        }
+        // On the caret's line the icon stands before its name, elsewhere in place of it.
+        assert got == ["1:[10]", "1:[10]", "1:[10]", "2:[18]"]
+    }
+}

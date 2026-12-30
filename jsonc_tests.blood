@@ -1,0 +1,53 @@
+namespace bolt.jsonc_tests
+
+fn set(text: str, path: str, value: str) -> str { bolt.jsonc.set(text, path, value) ?? "none" }
+fn remove(text: str, path: str) -> str { bolt.jsonc.remove(text, path) ?? "none" }
+
+test "a value is changed where it is" {
+    assert set("{\n\t// \"k\": false\n\t\"k\" : true, // why\n\t\"b\": 1\n}\n", "k", "false") == "{\n\t// \"k\": false\n\t\"k\" : false, // why\n\t\"b\": 1\n}\n"
+    assert set("{ \"k\": \"a // } b\\\"\" /* c */ }", "k", "2") == "{ \"k\": 2 /* c */ }"
+    assert set("{\"k\":[1,\n{\"x\":\"]\"}],\"k2\":3}", "k", "2") == "{\"k\":2,\"k2\":3}"
+    // Of two the last one is read.
+    assert set("{ \"k\": 1, \"k\": 2 }", "k", "3") == "{ \"k\": 1, \"k\": 3 }"
+}
+
+test "a missing one goes after the last, as the others are written" {
+    assert set("{ \"b\": 1 }", "k", "false") == "{ \"b\": 1, \"k\": false }"
+    assert set("{\n  \"b\": 1 // why\n}\n", "k", "2") == "{\n  \"b\": 1, // why\n  \"k\": 2\n}\n"
+    assert set("{\n  \"b\": 1, // why\n  // \"k\": 9\n}\n", "k", "2") == "{\n  \"b\": 1, // why\n  \"k\": 2,\n  // \"k\": 9\n}\n"
+    assert set("{\r\n\t\"b\": 1\r\n}", "k", "2") == "{\r\n\t\"b\": 1,\r\n\t\"k\": 2\r\n}"
+    assert set("{\n\t\"b\": 1 }", "k", "2") == "{\n\t\"b\": 1,\n\t\"k\": 2 }"
+    assert set("{}", "k", "2") == "{\n\t\"k\": 2\n}"
+    assert set("{ // all\n}", "k", "2") == "{ // all\n\t\"k\": 2\n}"
+    assert set("// first {\n{\n\t// none\n}", "k", "2") == "// first {\n{\n\t\"k\": 2\n\t// none\n}"
+}
+
+test "a path goes into objects and makes them" {
+    assert set("{\n\t\"o\": { \"x\": 1 }\n}", "o/k", "2") == "{\n\t\"o\": { \"x\": 1, \"k\": 2 }\n}"
+    assert set("{\n\t\"o\": {}\n}", "o/k", "2") == "{\n\t\"o\": {\n\t\t\"k\": 2\n\t}\n}"
+    assert set("{\n\t\"a\": 1\n}", "o/k", "2") == "{\n\t\"a\": 1,\n\t\"o\": { \"k\": 2 }\n}"
+    assert set("{ \"o\": null }", "o/k", "2") == "{ \"o\": { \"k\": 2 } }"
+    assert bolt.jsonc.has("{ \"o\": { \"k\": 1 } }", "o/k") && !bolt.jsonc.has("{ \"o\": 1, \"k\": 1 }", "o/k") && !bolt.jsonc.has("{ // \"k\": 1\n}", "k")
+}
+
+test "taking one away takes its line and its comma" {
+    assert remove("{\n\t\"a\": 1, // one\n\t\"k\": 2, // two\n\t// three\n\t\"b\": 3\n}", "k") == "{\n\t\"a\": 1, // one\n\t// three\n\t\"b\": 3\n}"
+    assert remove("{\n\t\"a\": 1, // one\n\t\"k\": [\n\t\t2\n\t]\n}", "k") == "{\n\t\"a\": 1 // one\n}"
+    assert remove("{\n\t\"a\": 1,\n\t\"k\": 2,\n}", "k") == "{\n\t\"a\": 1,\n}"
+    assert remove("{ \"a\": 1, \"k\": 2, \"b\": 3 }", "k") == "{ \"a\": 1, \"b\": 3 }"
+    assert remove("{ \"a\": 1, \"k\": 2 }", "k") == "{ \"a\": 1 }"
+    assert remove("{ \"k\": 2 }", "k") == "{ }"
+    assert remove("{\"k\":2}", "k") == "{}"
+    assert remove("{ \"k\": 1, \"a\": 0, \"k\": 2 }", "k") == "{ \"a\": 0 }"
+    assert remove("{ \"a\": 1 }", "k") == "{ \"a\": 1 }"
+    assert remove("{\n\t\"o\": { \"x\": 1, \"k\": 2 }\n}", "o/k") == "{\n\t\"o\": { \"x\": 1 }\n}"
+    // An object left empty goes too, not one with a comment.
+    assert remove("{\n\t\"a\": 1,\n\t\"o\": { \"k\": 2 }\n}", "o/k") == "{\n\t\"a\": 1\n}"
+    assert remove("{\n\t\"o\": {\n\t\t// c\n\t\t\"k\": 2\n\t}\n}", "o/k") == "{\n\t\"o\": {\n\t\t// c\n\t}\n}"
+}
+
+test "a text with a mistake is left alone" {
+    for t in ["", "  ", "// only words", "[1]", "{ \"a\": }", "{ \"a\": 1", "{ \"a\": 1 \"b\": 2 }", "{ a: 1 }"] {
+        assert bolt.jsonc.set(t, "k", "1").is_none() && bolt.jsonc.remove(t, "k").is_none() && !bolt.jsonc.has(t, "a")
+    }
+}

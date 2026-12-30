@@ -1,0 +1,202 @@
+/// Changes in the text, one at a time, and conflicts: against real repositories.
+namespace bolt.match_tests
+
+fn told(h: Vec<bolt.app.Hunk>) -> str { std.text.join(["${x.old}-${x.old_to}>${x.from}-${x.to}" for x in h], " ") }
+
+fn hunks(a: bolt.app.App) -> str { told(a.files[a.here()].match_.hunks) }
+
+fn text(a: bolt.app.App) -> str { std.text.from_utf8_lossy(a.files[a.here()].doc.text.bytes.view_of()).replace("\n", "/") }
+
+fn button(a: bolt.app.App, k: u64, c: bolt.app.Cmd) -> ui.Rect {
+    for b in a.hunk_buttons(a.frame()) { if b.0 == k && b.1 == c { return b.2 } }
+    ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+}
+
+test "a tab with the changes: stage one, take one back, unstage it" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, bolt.syntax.Sitter } {
+        let seen = bolt.repo.with_repo() { top =>
+            let dir = bolt.repo.begin(top)?
+            bolt.repo.put("$dir/a.ts", "ONE\ntwo\nfour\nfive\nsix\nseven\n")?
+            let a = bolt.source_tests.app(dir)
+            bolt.source_tests.listen(mut a)
+            let out: Vec<str> = []
+            a.effects.push(.Open { path: "diff:$dir/a.ts", keep: false, line: 0, col: 0 })
+            bolt.source_tests.listen(mut a)
+            let tab = a.panes[0].tabs[0]
+            out.push("${tab.diff} ${hunks(a)} rows ${tab.folds.rows(a.files[0].doc.text.lines())} ${tab.folds.row(0)} ${tab.folds.line(0)} ${tab.folds.row(2)} ${tab.folds.line(4)}")
+            // The first change goes in the index, the others stay.
+            bolt.source_tests.click(mut a, button(a, 0, .GitStageHunk))
+            out.push("${bolt.repo.git_in(dir, ["show", ":a.ts"])?.replace("\n", "/")} ${hunks(a)}")
+            bolt.source_tests.click(mut a, button(a, 0, .GitRevertHunk))
+            out.push("${text(a)} ${hunks(a)} ${(std.sys.Fs.read_text("$dir/a.ts") ?? "").len()}")
+            // The file itself is another tab, with the same text; what is staged has one of its own, that nobody can write in.
+            a.effects.push(.Open { path: "$dir/a.ts", keep: false, line: 0, col: 0 })
+            bolt.source_tests.listen(mut a)
+            a.effects.push(.Open { path: bolt.app.ghost("HEAD", "index", "$dir/a.ts"), keep: true, line: 0, col: 0 })
+            bolt.source_tests.listen(mut a)
+            let before = text(a)
+            a.files[a.here()].doc.insert("x", 0)
+            out.push("${a.panes[0].tabs.len()} ${a.files.len()} ${a.files[a.here()].name} ${hunks(a)} ${before == text(a)} ${a.files[a.here()].doc.is_dirty()}")
+            bolt.source_tests.click(mut a, button(a, 0, .GitUnstageHunk))
+            out.push("${bolt.repo.git_in(dir, ["show", ":a.ts"])?.replace("\n", "/")} '${hunks(a)}'")
+            bolt.source_tests.done(mut a)
+            out
+        }?
+        assert seen == [
+            "true 0-1>0-1 2-3>2-2 6-6>5-6 rows 9 1 0 4 2",
+            "ONE/two/three/four/five/six/ 2-3>2-2 6-6>5-6",
+            "ONE/two/three/four/five/six/seven/ 6-6>6-7 34",
+            "3 2 a.ts (Index) 0-1>0-1 true false",
+            "one/two/three/four/five/six/ ''",
+        ]
+    }
+}
+
+/// The changed words, old and new.
+fn told_words(old: str, new: str, lang: str) -> str {
+    let (a, b) = bolt.app.changed_words(old, new, lang)
+    "${std.text.join([old[r.0..r.1].clone() for r in a], ",")}>${std.text.join([new[r.0..r.1].clone() for r in b], ",")}".replace("\n", "/")
+}
+
+test "the words that differ" {
+    assert told_words("hello world foo bar\n", "hello WORLD foo BAR\n", "") == "world,bar>WORLD,BAR"
+    assert told_words("hello world\n", "    hello world\n", "") == ">    "
+    assert told_words("aaa bbb\nccc ddd\n", "aaa BBB\nccc DDD\n", "") == "bbb,ddd>BBB,DDD"
+    assert told_words("a\n  b\n", "a\n    b\n", "") == "/  >/    "
+    assert told_words("f((x))\n", "f(x)\n", "") == "((,))>(,)"
+    // Touching pieces are one, letters are those of every language, and CSS has its own.
+    assert told_words("perché no\n", "perchè no\n", "") == "perché>perchè"
+    assert told_words("a = b.c\n", "a = d\n", "") == "b.c>d"
+    assert told_words("border-top: 1px\n", "border-left: 1px\n", "css") == "border-top>border-left"
+    assert told_words("border-top: 1px\n", "border-left: 1px\n", "typescript") == "top>left"
+}
+
+test "words are told in the open changes with as many lines as before, up to five" {
+    provide { std.sys.Host, bolt.syntax.Sitter } {
+        let a = bolt.app.App { theme: bolt.theme.Theme {}, engine: bolt.syntax.Engine.new("assets/languages", []) }
+        a.files.push(bolt.app.File { doc: bolt.doc.Doc.new(std.bytes.of_str("one 1\n=\ntwo 2\nmore\n=\nc1 x\nc2 x\nc3 x\nc4 x\nc5 x\nc6 x\n=\nlast 1")), path: "/x", name: "x", lang: "" })
+        a.panes[0].tabs.push(bolt.app.Tab { file: 0 })
+        a.settle()
+        a.take_sides("/x", .Some(std.bytes.of_str("one 0\n=\ntwo 0\n=\nc1 y\nc2 y\nc3 y\nc4 y\nc5 y\nc6 y\n=\nlast 0")), .None)
+        a.settle()
+        assert hunks(a) == "0-1>0-1 2-3>2-4 4-10>5-11 11-12>12-13"
+        assert a.files[0].match_.words.is_empty()
+        a.panes[0].tabs[0].opened = [11]
+        a.files[0].match_.laid = 0
+        a.settle()
+        assert a.files[0].match_.words.len() == 1
+        a.panes[0].tabs[0].diff = true
+        a.settle()
+        let w = a.files[0].match_.words
+        assert w.len() == 2 && w[0].old == [(53, 54)] && w[0].new == [(58, 59)] && w[1].new == [(4, 5)]
+        // They follow what is typed.
+        a.files[0].doc.insert("0", 0)
+        a.settle()
+        assert a.files[0].match_.words[0].new == [(0, 4), (5, 6)]
+    }
+}
+
+test "where a line of the index is in the text" {
+    let all = bolt.app.hunks(std.bytes.of_str("a\nb\nc\nd\n"), std.bytes.of_str("new\na\nB\nB\nd\n"))
+    assert [bolt.app.new_line_of(all, k) for k in 0..5] == [1, 2, 2, 4, 5]
+}
+
+test "who wrote a line, a file's history, the content of a stash" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, bolt.syntax.Sitter } {
+        let seen = bolt.repo.with_repo() { top =>
+            let dir = bolt.repo.begin(top)?
+            let _ = bolt.repo.git_in(dir, ["mv", "a.ts", "b.ts"])?
+            let _ = bolt.repo.git_in(dir, ["commit", "-q", "-m", "moved"])?
+            bolt.repo.put("$dir/b.ts", "zero\none\ntwo\nthree\nfour\nfive\nsix\n")?
+            let a = bolt.source_tests.app(dir)
+            bolt.source_tests.listen(mut a)
+            let _ = try a.open("$dir/b.ts")
+            a.run(.GitRefresh)
+            bolt.source_tests.listen(mut a)
+            a.wall = a.files[0].match_.commits[0].time + 90
+            let out: Vec<str> = ["${a.blame_of(0) ?? "none"} | ${a.blame_of(1) ?? "none"}"]
+            a.run(.GitHistory)
+            bolt.source_tests.listen(mut a)
+            out.push(std.text.join([l.label.clone() for l in a.finder.lines], ", "))
+            bolt.app.update(mut a, .Pressed(.Down))
+            bolt.app.update(mut a, .Pressed(.Enter))
+            bolt.source_tests.listen(mut a)
+            out.push("${text(a)} ${hunks(a)}")
+            let _ = bolt.repo.act(dir, .Stash { message: "", what: .Tracked })
+            a.run(.GitStashView)
+            bolt.source_tests.listen(mut a)
+            bolt.app.update(mut a, .Pressed(.Enter))
+            bolt.source_tests.listen(mut a)
+            bolt.app.update(mut a, .Pressed(.Enter))
+            bolt.source_tests.listen(mut a)
+            out.push("${a.files[a.here()].name} ${text(a)} ${hunks(a)}")
+            bolt.source_tests.done(mut a)
+            out
+        }?
+        assert seen == ["none | T, 1 minute ago", "moved, first", "one/two/three/four/five/six/ 0-0>0-6", "b.ts (stash@{0}) zero/one/two/three/four/five/six/ 0-0>0-1"]
+    }
+}
+
+test "a file of a package that git follows has its changes and its authors" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, bolt.syntax.Sitter } {
+        let seen = bolt.repo.with_repo() { top =>
+            let dir = bolt.repo.begin(top)?
+            std.sys.Fs.make_dir_all("$dir/node_modules/p")?
+            bolt.repo.put("$dir/node_modules/p/a.js", "one\ntwo\n")?
+            bolt.repo.put("$dir/node_modules/p/b.js", "one\n")?
+            let _ = bolt.repo.git_in(dir, ["add", "-f", "node_modules/p/a.js"])?
+            let _ = bolt.repo.git_in(dir, ["commit", "-q", "-m", "package"])?
+            bolt.repo.put("$dir/node_modules/p/a.js", "ONE\ntwo\n")?
+            let a = bolt.source_tests.app(dir)
+            bolt.source_tests.listen(mut a)
+            let out: Vec<str> = []
+            for name in ["a.js", "b.js"] {
+                let _ = try a.open("$dir/node_modules/p/$name")
+                a.run(.GitRefresh)
+                bolt.source_tests.listen(mut a)
+                out.push("${hunks(a)} ${a.blame_of(1).is_some()}")
+            }
+            bolt.source_tests.done(mut a)
+            out
+        }?
+        assert seen == ["0-1>0-1 true", " false"]
+    }
+}
+
+test "the sides of a conflict, and choosing one" {
+    let t = "a\n<<<<<<< HEAD\nours\n||||||| base\nold\n=======\ntheirs\n>>>>>>> other\nb\n<<<<<<< x\n"
+    assert bolt.app.clashes(bolt.text.Text.new(std.bytes.of_str(t))) == [bolt.app.Clash { from: 1, mid: 3, split: 5, to: 7 }]
+    assert bolt.app.ago(100, 100 + 86_400 * 3) == "3 days ago"
+    provide { std.sys.Host, bolt.syntax.Sitter } {
+        let left: Vec<str> = []
+        for c in [bolt.app.Cmd.TakeCurrent, .TakeIncoming, .TakeBoth] {
+            let a = bolt.app.App { theme: bolt.theme.Theme {}, engine: bolt.syntax.Engine.new("assets/languages", []) }
+            a.files.push(bolt.app.File { doc: bolt.doc.Doc.new(std.bytes.of_str(t)), path: "/x", name: "x", lang: "" })
+            a.panes[0].tabs.push(bolt.app.Tab { file: 0 })
+            a.settle()
+            a.files[0].doc.carets = [bolt.doc.Caret.at(20)]
+            a.run(c)
+            left.push(std.text.from_utf8_lossy(a.files[0].doc.text.bytes.view_of()).replace("\n", "/"))
+        }
+        assert left == ["a/ours/b/<<<<<<< x/", "a/theirs/b/<<<<<<< x/", "a/ours/theirs/b/<<<<<<< x/"]
+    }
+}
+
+test "the changes under a selection are staged together" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, bolt.syntax.Sitter } {
+        let seen = bolt.repo.with_repo() { top =>
+            let dir = bolt.repo.begin(top)?
+            bolt.repo.put("$dir/a.ts", "ONE\ntwo\nfour\nfive\nsix\nseven\n")?
+            let a = bolt.source_tests.app(dir)
+            bolt.source_tests.listen(mut a)
+            a.effects.push(.Open { path: "$dir/a.ts", keep: true, line: 0, col: 0 })
+            bolt.source_tests.listen(mut a)
+            let before = "${a.files[0].match_.hunks.len() > 1}"
+            a.files[0].doc.select_all()
+            a.run(.GitStageHunk)
+            bolt.source_tests.listen(mut a)
+            [before, "${hunks(a)}", bolt.repo.git_in(dir, ["show", ":a.ts"])?.replace("\n", "/"), "${a.is_untracked("$dir/a.ts")}"]
+        }?
+        assert seen == ["true", "", "ONE/two/four/five/six/seven/", "false"]
+    }
+}

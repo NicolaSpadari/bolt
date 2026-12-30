@@ -1,0 +1,188 @@
+/// The bar over a tab with changes, and the commands that go from one change to the next. What they are and their order are Bolt's.
+namespace bolt.app
+
+/// How many lines around a change show when the others don't.
+const CONTEXT: u64 = 2
+const BASES: [str; 3] = ["Uncommitted", "Unstaged", "Staged"]
+/// The room left to the path.
+const PATH_LEAST: f32 = 120.0
+const RULE_GAP: f32 = 11.25
+
+/// The buttons, the lines between their groups, how many lines came and went and where that stands, and where it all begins.
+pub struct DiffBar { pub knobs: Vec<Knob>, pub rules: Vec<f32> = [], pub stat: Option<(str, str, f32)> = .None, pub from: f32 = 0.0 }
+
+/// What the active tab of pane `p` compares the file with: 0 the last commit, 1 the index, 2 the index with the last commit. `None` when it
+/// isn't about the changes of now.
+pub fn App.base_of(a: App, p: u64) -> Option<u64> {
+    if a.files.is_empty() || a.on_page(p) { return .None }
+    let t = a.panes[p].tabs[a.panes[p].active]
+    if t.diff { return .Some(1) }
+    if !a.files[t.file].is_ghost() { return .None }
+    let (old, new, _) = unghost(a.files[t.file].path)
+    if new == "work" { .Some(0) } else if old == "HEAD" { .Some(2) } else if old == "index" { .Some(1) } else { .None }
+}
+
+/// The rows of git about the file of pane `p`.
+fn App.rows_for(a: App, p: u64, g: bolt.repo.Group) -> Vec<bolt.repo.Row> {
+    let (_, _, path) = unghost(a.files[a.panes[p].tabs[a.panes[p].active].file].path)
+    [r.clone() for r in a.source.state.rows if r.group == g && r.path == path]
+}
+
+/// Whether the file has something to compare with `base`.
+fn App.has_base(a: App, base: u64) -> bool { base == 0 || !a.rows_for(a.pane, if base == 1 { .Changes } else { .Staged }).is_empty() }
+
+pub fn App.diff_bar(a: App, p: u64, f: Frame) -> Option<DiffBar> {
+    let base = a.base_of(p)?
+    let tab = a.panes[p].tabs[a.panes[p].active]
+    let t = a.files[tab.file]
+    let hunks = t.match_.hunks
+    let none = hunks.is_empty()
+    let (_, new, _) = unghost(t.path)
+    let waits = a.git_busy()
+    // Of a deleted file, and against the last commit, only the whole can be staged.
+    let part = !none && !waits && new != "none" && base > 0
+    let unstaged = !a.rows_for(p, .Changes).is_empty()
+    let whole = if base == 1 || base == 0 && unstaged { Cmd.GitStageFile } else { Cmd.GitUnstageFile }
+    let can = if whole is .GitStageFile { unstaged } else { !a.rows_for(p, .Staged).is_empty() }
+    let at = ui.Rect { x: 0.0, y: f.crumbs.y + (CRUMBS_H - 1.0 - KNOB) / 2.0, w: KNOB, h: KNOB }
+    let said: Vec<Knob> = [Knob { cmd: .GitStageNext, at, text: "Stage", off: !part || base != 1 }, Knob { cmd: .GitUnstageNext, at, text: "Unstage", off: !part || base != 2 }, Knob { cmd: .GitRevertHunk, at, text: "Restore", off: none || base != 1 || new == "none" }]
+    let groups: Vec<Vec<Knob>> = [
+        [Knob { cmd: .DiffBrief, at, on: tab.brief, off: none }]
+        [Knob { cmd: .DiffBases, at, text: BASES[base].clone() }]
+        [Knob { cmd: .PreviousChange, at, off: none }, Knob { cmd: .NextChange, at, off: none }]
+        move said
+        [Knob { cmd: whole, at, text: if whole is .GitStageFile { "Stage All" } else { "Unstage All" }, off: waits || !can }]
+        [Knob { cmd: .GitCommit, at, text: "Commit", off: waits }]
+    ]
+    let (came, went): (u64, u64) = (0, 0)
+    for h in hunks { came += h.to - h.from; went += h.old_to - h.old }
+    let (plus, minus) = ("+$came", "−$went")
+    let stat = a.small_w(plus) + a.small_w(minus) + KNOB_GAP * 3.0
+    for g in mut groups { for k in mut g { if !k.text.is_empty() { k.at.w = a.small_w(k.text) + KNOB_GAP * 2.0 + (if k.cmd is .DiffBases { 14.0 } else { 0.0 }) } } }
+    // Without room the ones that can be found elsewhere go first.
+    for g in [3u64, 0, 5] { if bar_w(groups) + stat > f.crumbs.w - PATH_LEAST { groups[g].clear() } }
+    let out = DiffBar { knobs: [] }
+    let x = f.crumbs.x + f.crumbs.w - 7.5 - bar_w(groups) - stat
+    out.from = x
+    out.stat = .Some((plus, minus, x))
+    x += stat
+    for g in groups {
+        if g.is_empty() { continue }
+        out.rules.push(x + RULE_GAP / 2.0 - 0.5)
+        x += RULE_GAP
+        for k in g { out.knobs.push(Knob { at: ui.Rect { x, ..k.at }, ..k.clone() }); x += k.at.w + KNOB_GAP }
+        x -= KNOB_GAP
+    }
+    .Some(move out)
+}
+
+fn bar_w(groups: Vec<Vec<Knob>>) -> f32 {
+    let w: f32 = 0.0
+    for g in groups { if !g.is_empty() { w += RULE_GAP - KNOB_GAP; for k in g { w += k.at.w + KNOB_GAP } } }
+    w
+}
+
+/// The lines far from the changes and from the carets. The first one always shows: what is hidden hangs on a line before it.
+fn far_lines(hunks: Vec<Hunk>, carets: Vec<u64>, lines: u64) -> Vec<(u64, u64)> {
+    let near: Vec<(u64, u64)> = [(h.from - std.num.min(h.from, CONTEXT), std.num.max(h.to, h.from + 1) + CONTEXT) for h in hunks]
+    if near.is_empty() { return [] }
+    for c in carets { if !near.view_of().any({ n => c >= n.0 && c < n.1 }) { near.push((c - std.num.min(c, CONTEXT), c + 1 + CONTEXT)) } }
+    near.sort_by { x, y => x.0.cmp(y.0) }
+    let out: Vec<(u64, u64)> = []
+    let done: u64 = 1
+    for n in near { if n.0 > done { out.push((done, n.0 - 1)) }; done = std.num.max(done, n.1) }
+    if done < lines { out.push((done, lines - 1)) }
+    out
+}
+
+/// Hides what didn't change, in a tab that shows the changes only.
+fn App.lay_brief(mut a: App, p: u64) {
+    let i = a.panes[p].active
+    let t = a.panes[p].tabs[i].file
+    let text = a.files[t].doc.text
+    let away: Vec<(u64, u64)> = if a.panes[p].tabs[i].brief { far_lines(a.files[t].match_.hunks, [text.line_of(c.head) for c in a.carets_in(p)], text.lines()) } else { [] }
+    if a.panes[p].tabs[i].folds.away == away { return }
+    a.panes[p].tabs[i].folds.away = move away
+    a.panes[p].tabs[i].folds.lay(a.files[t].doc.text, a.files[t].regions)
+}
+
+/// The commands of the bar, and the ones that act and go on. False when `c` is something else.
+fn App.run_diff(mut a: App, c: Cmd) -> bool {
+    if !(c is .DiffBrief | .DiffBase(_) | .GitStageFile | .GitUnstageFile | .GitStageNext | .GitUnstageNext | .GitToggleHunk | .GitOpenHunk | .GitOpenHunks) { return false }
+    if a.files.is_empty() || a.git_busy() && acts_on_git(c) { return true }
+    let p = a.pane
+    let i = a.panes[p].active
+    let t = a.here()
+    match c {
+        .DiffBrief => if a.base_of(p).is_some() { a.panes[p].tabs[i].brief = !a.panes[p].tabs[i].brief; a.lay_brief(p); a.reveal() }
+        .DiffBase(n) => a.compare_with(n)
+        .GitStageFile => a.stage(a.rows_for(p, .Changes))
+        .GitUnstageFile => { let own: Vec<str> = [r.path.clone() for r in a.rows_for(p, .Staged)]; if !own.is_empty() { a.tell_git(.Unstage(own)) } }
+        .GitStageNext => { a.stage_here(true); a.go_on() }
+        .GitUnstageNext => { a.stage_here(false); a.go_on() }
+        // As in Bolt: what is still to be staged goes first.
+        .GitToggleHunk => a.stage_here(!a.files[t].path.starts_with("git:") && (!a.hunks_touched().is_empty() || a.is_untracked(a.files[t].path)))
+        _ => if !a.panes[p].tabs[i].diff && !a.files[t].is_ghost() {
+            let ks: Vec<u64> = if c is .GitOpenHunks { [k for k in 0..a.files[t].match_.hunks.len()] } else { a.hunks_touched() }
+            let olds: Vec<u64> = [a.files[t].match_.hunks[k].old for k in ks]
+            let open = c is .GitOpenHunks || !a.panes[p].tabs[i].opened.view_of().any({ o => olds.contains(o) })
+            a.panes[p].tabs[i].opened.retain { o => !olds.contains(o) }
+            if open { a.panes[p].tabs[i].opened.append_move(olds) }
+            a.files[t].match_.laid = 0
+        }
+    }
+    true
+}
+
+/// Shows the same file against something else, in the place of this tab.
+fn App.compare_with(mut a: App, base: u64) {
+    if a.base_of(a.pane) == .Some(base) || !a.has_base(base) { return }
+    let p = a.pane
+    let i = a.panes[p].active
+    let (_, _, path) = unghost(a.files[a.here()].path)
+    let key = if base == 0 { ghost("HEAD", "work", path) } else { row_key(a.rows_for(p, if base == 1 { .Changes } else { .Staged })[0]) }
+    if a.tab_in(p, key) is .Some(k) { a.show(k); return }
+    // The one that is only looked at gives its place to the next.
+    let gives = !a.panes[p].tabs[i].pinned && !a.files[a.here()].doc.is_dirty()
+    if gives { for k in 0..a.panes[p].tabs.len() { a.panes[p].tabs[k].preview = k == i } }
+    a.effects.push(.Open { path: key, keep: !gives, line: 0, col: 0 })
+}
+
+/// Stages the changes at the carets, or takes them out of the index.
+fn App.stage_here(mut a: App, on: bool) {
+    let t = a.here()
+    let path = a.files[t].path.clone()
+    let ks = a.hunks_touched()
+    if a.files[t].is_ghost() { if !on && path.starts_with("git:HEAD|index:") && !ks.is_empty() { a.do_hunks(ks, .GitUnstageHunk) }; return }
+    if on { if a.is_untracked(path) { a.stage([r.clone() for r in a.source.state.rows if r.path == path]) } else if !ks.is_empty() { a.do_hunks(ks, .GitStageHunk) }; return }
+    // What is staged of a file is told by lines of the index: the carets are on lines of the text.
+    let m = a.files[t].match_
+    let .Some(head) = m.head else { return }
+    let .Some(old) = m.old else { return }
+    let text = old.text.clone()
+    let any = false
+    let n = m.staged.len()
+    for j in 0..n {
+        let h = m.staged[n - 1 - j]
+        if !a.at_carets(new_line_of(m.hunks, h.from), new_line_of(m.hunks, h.to)) { continue }
+        text = bolt.text.Text.new(swapped(text, h.from, h.to, head, h.old, h.old_to))
+        any = true
+    }
+    if any { a.tell_git(.Hold { path, text: if old.crlf { bolt.doc.with_crlf(text.bytes) } else { text.bytes.clone() } }) }
+}
+
+/// The caret goes to the next change, unless something is selected; past the last one to the first, but not in a tab with the changes.
+fn App.go_on(mut a: App) {
+    let t = a.here()
+    let d = a.files[t].doc
+    if d.carets.view_of().any({ c => !c.is_empty() }) { return }
+    let line = d.text.line_of(d.main().head)
+    let m = a.files[t].match_
+    let starts: Vec<u64> = [h.from for h in m.hunks]
+    if a.base_of(a.pane).is_none() { for h in m.staged { starts.push(new_line_of(m.hunks, h.from)) }; starts.sort() }
+    let next = starts.view_of().find_index({ s => s > line })
+    if next.is_none() && a.base_of(a.pane).is_none() { next = starts.view_of().find_index({ s => s < line }) }
+    let to = std.num.min(starts[next ?? return], d.text.lines() - 1)
+    a.files[t].doc.carets = [bolt.doc.Caret.at(a.files[t].doc.text.line_start(to))]
+    a.after()
+}

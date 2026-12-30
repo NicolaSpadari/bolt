@@ -1,0 +1,106 @@
+/// The caret, the pointer and the hover: what is felt more than seen.
+namespace bolt.feel_tests
+
+fn over(mut a: bolt.app.App, x: f32, y: f32) -> str needs { std.sys.Fs, std.sys.Process, std.os.Libc, bolt.syntax.Sitter } {
+    bolt.files_tests.mouse(mut a, .Move, x, y)
+    match a.cursor() { .Default => "arrow", .Pointer => "hand", .Text => "beam", _ => "edge" }
+}
+
+test "a caret stays for half a second, then fades out and in; calm, it only goes on and off" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = bolt.files_tests.app(dir)
+            a.focused = true
+            a.lit_at = 0
+            let out: Vec<str> = []
+            for ms in [0u64, 499, 500, 600, 700, 999, 1100, 1300] { a.now = ms * 1_000_000; out.push("${(a.glow() * 100.0).to_u64()}") }
+            a.now = 600_000_000
+            out.push("${(a.next_blink() - a.now) / 1_000_000}")
+            a.calm = true
+            out.push("${(a.glow() * 100.0).to_u64()} ${(a.next_blink() - a.now) / 1_000_000}")
+            a.focused = false
+            out.push("${a.glow()}")
+            out
+        }?
+        assert got == ["100", "100", "100", "50", "0", "0", "50", "100", "16", "0 400", "0.0"]
+    }
+}
+
+test "the pointer tells what is under it" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            bolt.files_tests.put("$dir/a.ts", "let x = 1\n")?
+            let a = bolt.files_tests.app(dir)
+            a.open("$dir/a.ts")?
+            a.files[0].w = 100.0
+            a.settle()
+            let f = a.frame()
+            let knob = a.knobs()[1].at
+            let out: Vec<str> = [
+                over(mut a, f.text.x + f.gutter + 20.0, f.text.y + 10.0)
+                over(mut a, f.text.x + 30.0, f.text.y + 10.0)
+                over(mut a, f.tabs.x + 20.0, f.tabs.y + 10.0)
+                over(mut a, f.crumbs.x + 20.0, f.crumbs.y + 20.0)
+                over(mut a, knob.x + 3.0, knob.y + 3.0)
+                over(mut a, 20.0, bolt.app.TITLE_H + 15.0)
+                over(mut a, 100.0, bolt.files_tests.line(a, "a.ts"))
+                over(mut a, 100.0, 600.0)
+            ]
+            a.run(.Files)
+            a.refresh_finder()
+            out.push(over(mut a, 600.0, 90.0))
+            out
+        }?
+        assert got == ["beam", "arrow", "hand", "hand", "hand", "hand", "hand", "arrow", "arrow"]
+    }
+}
+
+test "the version of the About panel is the one of the package" {
+    provide { std.sys.Host } { assert (std.sys.Fs.read_text("package.blood") ?? "").contains("version: \"${bolt.VERSION}\"") }
+}
+
+/// Three points under the first `x` of the text, a hover on it that tells a problem.
+fn wrong(dir: str) -> bolt.app.App needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.os.Libc, bolt.syntax.Sitter } fails { std.sys.IoError } {
+    bolt.files_tests.put("$dir/a.ts", "\n\n\n\n\n\n\n\nlet x = 1\n")?
+    let a = bolt.files_tests.app(dir)
+    a.open("$dir/a.ts")?
+    a.files[0].problems = [bolt.lsp.Problem { at: bolt.lsp.Span { line: 8, col: 4, end_line: 8, end_col: 5 }, level: 1, text: "x is wrong", source: "ts", code: "1" }]
+    a.settle()
+    let (x, y) = a.point(a.frame(), 12)
+    bolt.files_tests.mouse(mut a, .Move, x + 3.0, y + 5.0)
+    std.sys.Clock.sleep(std.time.millis(320))
+    a.tick_hover()
+    let asked = a.read_hover()
+    a.lay_hover([w.0.len().to_f32() * 8.0 for w in asked])
+    a
+}
+
+test "what is wrong is copied from its hover, which closes as soon as the pointer goes elsewhere" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = wrong(dir)?
+            let out: Vec<str> = ["${a.hover.open}"]
+            let b = a.copy_box() ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+            out.push(over(mut a, b.x + 5.0, b.y + 5.0))
+            bolt.app.update(mut a, .Input(ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: b.x + 5.0, y: b.y + 5.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 1200.0, h: 800.0 }, mods: ui.Mods {}, time_ns: 0 }))
+            for e in a.effects { if e is .Copy(s) { out.push(s.clone()) } }
+            // Away from it: at once.
+            let r = a.hover_box()
+            let _ = over(mut a, r.x + 5.0, r.y + 5.0)
+            let _ = over(mut a, r.x + 5.0, r.y + r.h + 200.0)
+            let _ = over(mut a, r.x + 5.0, r.y + r.h + 300.0)
+            out.push("${a.hover.open}")
+            out
+        }?
+        assert got == ["true", "hand", "x is wrong", "false"]
+    }
+}
+
+test "without the window's buttons the project's name takes their place" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let a = bolt.files_tests.app("")
+        let x = a.knobs()[0].at.x
+        a.full = true
+        assert x == 82.0 && a.knobs()[0].at.x == 11.5
+    }
+}

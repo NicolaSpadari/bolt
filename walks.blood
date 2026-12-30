@@ -1,0 +1,60 @@
+/// Bolt's other ways through the text and the window: the node beside, the bracket around, the caret in the middle, the next part.
+namespace bolt.app
+
+/// Selects the syntax node after each selection, or before it.
+fn App.beside_node(mut a: App, next: bool) needs { bolt.syntax.Sitter } {
+    let t = a.here()
+    let was = a.files[t].doc.carets.clone()
+    a.files[t].doc.carets = [if a.engine.beside(a.files[t].tree, c.lo(), c.hi(), next) is .Some((lo, hi)) { bolt.doc.Caret { anchor: lo, head: hi } } else { c } for c in was]
+    a.files[t].doc.merge()
+    a.after()
+}
+
+/// Every caret goes to the end of the brackets around it, or to their start when it is at the end.
+fn App.enclosing(mut a: App) needs { bolt.syntax.Sitter } {
+    let t = a.here()
+    let here = a.place()
+    a.files[t].doc.carets = [bolt.doc.Caret.at(a.across(c.head, here)) for c in a.files[t].doc.carets]
+    a.files[t].doc.merge()
+}
+
+fn App.across(a: App, head: u64, here: bolt.doc.Place) -> u64 needs { bolt.syntax.Sitter } {
+    let (i, j) = a.brackets(head, here) ?? a.brackets_around(head, here) ?? return head
+    let (open, close) = (std.num.min(i, j), std.num.max(i, j))
+    if head == close { open + 1 } else if head == close + 1 { open } else if head > open { close } else { close + 1 }
+}
+
+/// The innermost brackets that hold a place.
+fn App.brackets_around(a: App, at: u64, here: bolt.doc.Place) -> Option<(u64, u64)> needs { bolt.syntax.Sitter } {
+    let bytes = a.files[a.here()].doc.text.bytes
+    let i = at
+    while i > here.from {
+        i -= 1
+        if !std.bytes.of_str("{}()[]").contains(bytes[i]) { continue }
+        let (one, other) = a.brackets(i, here) ?? continue
+        if one != i { continue }
+        // What closes before is jumped over.
+        if other < i { i = other } else if other >= at { return .Some((i, other)) }
+    }
+    .None
+}
+
+/// Scrolls so that the caret is in the middle.
+fn App.center(mut a: App) {
+    let line = a.files[a.here()].doc.text.line_of(a.files[a.here()].doc.main().head)
+    let y = a.line_y(a.pane, line) - (a.frame().text.h - a.settings.line_height) / 2.0
+    a.scroll_to(a.pane, std.num.max(y, 0.0), a.scrolled(a.pane).1)
+}
+
+/// The keyboard goes around the sidebar, the text and the panel, those that are open.
+fn App.step_part(mut a: App, next: bool) {
+    let parts: Vec<u64> = if a.side_open { [0, 1] } else { [1] }
+    if a.panel.open { parts.push(2) }
+    let now: u64 = match a.seat { .Text => 1, .Panel | .Terminal => 2, _ => 0 }
+    let k = parts.view_of().find_index({ p => p == now }) ?? 0
+    let to = parts[(if next { k + 1 } else { k + parts.len() - 1 }) % parts.len()]
+    a.panel.typing = false
+    if !a.files.is_empty() { a.panes[a.pane].find.focus = .None }
+    if to == 0 { let v = a.view; a.show_view(v) } else if to == 1 { a.seat = .Text } else if a.terms.shown { a.show_terminal() } else { a.seat = .Panel }
+    a.lit_at = a.now
+}

@@ -1,0 +1,282 @@
+namespace bolt.preview_tests
+
+/// Does what the window would: lays the pages that wait, every character 8 wide.
+fn lay(mut a: bolt.app.App) needs { bolt.syntax.Sitter, std.sys.Fs } {
+    for p in 0..a.panes.len() { if a.page_waits(p) { let asked = a.read_page(p); a.lay_page(p, asked, [w.0.len().to_f32() * 8.0 for w in asked]) } }
+}
+
+fn page(a: bolt.app.App, p: u64) -> bolt.app.Page { if a.panes[p].tabs[a.panes[p].active].page is .Some(g) { g.clone() } else { bolt.app.Page {} } }
+
+fn wheel(mut a: bolt.app.App, p: u64, dy: f32) needs { std.sys.Fs, std.sys.Process, std.os.Libc, bolt.syntax.Sitter } {
+    let r = a.frame_of(p).text
+    bolt.files_tests.mouse(mut a, .Wheel { dx: 0.0, dy, precise: true }, r.x + 100.0, r.y + 100.0)
+}
+
+/// Presses the middle of the first word that is `text`, and lets go.
+fn click(mut a: bolt.app.App, text: str, clicks: u32 = 1) needs { std.sys.Fs, std.sys.Process, std.os.Libc, bolt.syntax.Sitter } {
+    let g = page(a, a.pane)
+    let f = a.frame()
+    let (x, _) = a.page_room(f)
+    for l in g.sheet.lines { for b in l.bits { if b.piece.text == text {
+        let y = f.text.y + bolt.app.PAGE_TOP - g.top + l.y + 4.0
+        bolt.files_tests.mouse(mut a, .Down { button: .Left, clicks }, x + b.x + 4.0, y)
+        bolt.files_tests.mouse(mut a, .Up { button: .Left }, x + b.x + 4.0, y)
+        return
+    } } }
+}
+
+test "a page beside its text follows it and leads it, and its links open files" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("bolt")?
+        let link = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.path.resolve(link)?
+        std.sys.write_text("$dir/a.md", "# One\n\n[other](sub/b%20c.ts#L3) [down](#last-one)\n\n${"word\n\n".repeat(200)}## Last one\n")?
+        std.sys.Fs.make_dir_all("$dir/sub")?
+        std.sys.write_text("$dir/sub/b c.ts", "1\n2\n3\n4\n")?
+        let a = bolt.files_tests.app(dir)
+        a.open("$dir/a.md")?
+        bolt.app.update(mut a, .Run(.PreviewSide))
+        lay(mut a)
+        assert bolt.files_tests.tabs(a).contains("a.md") && a.panes.len() == 2 && a.pane == 1 && a.on_page(1)
+        // The page follows the text.
+        wheel(mut a, 0, a.line_y(0, 100))
+        let g = page(a, 1)
+        assert std.f32.abs(g.line - 100.0) < 0.01 && std.f32.abs(g.top - bolt.app.PAGE_TOP - g.sheet.y_of(100.0)) < 0.01
+        // And the text the page.
+        wheel(mut a, 1, 500.0)
+        assert std.f32.abs(a.top_line(0) - page(a, 1).line) < 0.1 && page(a, 1).line > 105.0
+        // What came on screen is colored too.
+        assert a.panes[0].tabs[0].paint.from == a.files[0].doc.text.line_start(a.visible(a.frame_of(0)).0)
+        // Keys don't reach the text.
+        let version = a.files[0].doc.version
+        bolt.files_tests.key(mut a, .Backspace)
+        bolt.app.update(mut a, .Run(.DeleteLine))
+        assert a.files[0].doc.version == version
+        // Typing in the text makes the page again, a little later.
+        a.enter(0)
+        a.files[0].doc.carets = [bolt.doc.Caret.at(5)]
+        a.typed("x")
+        bolt.app.update(mut a, .Blink)
+        assert !a.page_waits(1) && a.next_page().is_some()
+        if a.panes[1].tabs[0].page is .Some(g) { let g = g.clone(); g.due = 1; a.panes[1].tabs[0].page = .Some(move g) }
+        assert a.page_waits(1)
+        lay(mut a)
+        assert page(a, 1).sheet.heads[0].0 == "onex"
+        // Links.
+        a.enter(1)
+        bolt.files_tests.key(mut a, .Home)
+        click(mut a, "down")
+        assert page(a, 1).top > 1000.0
+        bolt.files_tests.key(mut a, .Home)
+        click(mut a, "other")
+        assert a.files[a.here()].name == "b c.ts" && a.files[a.here()].doc.text.line_of(a.files[a.here()].doc.main().head) == 2
+        // Searching, in what is shown.
+        a.show(0)
+        bolt.app.update(mut a, .Run(.Find))
+        a.panes[1].find.what.set("last one")
+        a.look()
+        assert a.panes[1].find.hits.len() == 1 && page(a, 1).found.hi() - page(a, 1).found.lo() == 8
+        // It is remembered as a page.
+        let s = a.remember()
+        assert s.panes[1].tabs[0].path == "preview:$dir/a.md"
+        let b = bolt.files_tests.app(dir)
+        b.restore(s)
+        assert b.on_page(1) || b.panes[1].tabs[0].page.is_some()
+        for x in mut a.files { x.tree.close() }
+        for x in mut b.files { x.tree.close() }
+    }
+}
+
+fn picked(a: bolt.app.App) -> str { let g = page(a, a.pane); g.sheet.plain[g.picked.lo()..g.picked.hi()].clone() }
+
+fn command(mut a: bolt.app.App, ch: u32) needs { bolt.syntax.Sitter, std.sys.Fs } { bolt.app.update(mut a, .Input(ui.InputEvent { kind: .Key { key: .Char { ch }, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, mods: ui.Mods { cmd: true }, time_ns: 0 })) }
+
+test "the words of a page are selected with the mouse and copied" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("bolt")?
+        let link = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.path.resolve(link)?
+        std.sys.write_text("$dir/a.md", "One (two) three\n\nand [four](b.ts) five\n")?
+        std.sys.write_text("$dir/b.ts", "1\n")?
+        let a = bolt.files_tests.app(dir)
+        a.open("$dir/a.md")?
+        bolt.app.update(mut a, .Run(.Preview))
+        lay(mut a)
+        click(mut a, "(two) ", 2)
+        assert picked(a) == "two"
+        click(mut a, "three", 2)
+        assert picked(a) == "three"
+        click(mut a, "(two) ", 3)
+        assert picked(a) == "One (two) three"
+        // From the middle of a word to a link: it is not followed.
+        let f = a.frame()
+        let x = a.page_room(f).0
+        let g = page(a, 0)
+        let rows: Vec<f32> = [f.text.y + bolt.app.PAGE_TOP + l.y + 4.0 for l in g.sheet.lines]
+        bolt.files_tests.mouse(mut a, .Down { button: .Left, clicks: 1 }, x + 17.0, rows[0])
+        bolt.files_tests.mouse(mut a, .Move, x + 47.0, rows[1])
+        bolt.files_tests.mouse(mut a, .Up { button: .Left }, x + 47.0, rows[1])
+        assert picked(a) == "e (two) three\nand fo" && a.on_page(0)
+        command(mut a, 'c')
+        assert a.effects.view_of().any({ e => if e is .Copy(s) { s == "e (two) three\nand fo" } else { false } })
+        a.effects.clear()
+        command(mut a, 'a')
+        assert picked(a) == "One (two) three\nand four five"
+        click(mut a, "four")
+        assert a.files[a.here()].name == "b.ts"
+        for x in mut a.files { x.tree.close() }
+    }
+}
+
+test "a GIF moves in a page while it is on screen, and an SVG open as a text stays one" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("bolt")?
+        let link = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.path.resolve(link)?
+        std.sys.write_text("$dir/a.md", "![a](a.gif) ![b](b.svg)\n\n${"word\n\n".repeat(200)}")?
+        std.sys.write_text("$dir/b.svg", "<svg/>")?
+        let a = bolt.files_tests.app(dir)
+        a.focused = true
+        a.open("$dir/b.svg")?
+        a.open("$dir/a.md")?
+        bolt.app.update(mut a, .Run(.Preview))
+        lay(mut a)
+        a.take_picture("$dir/a.gif", 10, 10, Vec.filled(400, 255), 1)
+        a.take_picture("$dir/b.svg", 10, 10, Vec.filled(400, 255))
+        assert a.files[0].picture.is_none()
+        // Its size is new: the page is laid out again, and only once.
+        assert a.page_waits(0)
+        lay(mut a)
+        a.take_picture("$dir/a.gif", 10, 10, Vec.filled(400, 128), 1)
+        assert !a.page_waits(0) && a.next_frame().is_some()
+        a.asks.clear()
+        a.now = std.perf.now_ns() + 2_000_000
+        a.play()
+        a.play()
+        assert a.asks.len() == 1 && a.next_frame().is_none()
+        a.take_picture("$dir/a.gif", 10, 10, Vec.filled(400, 255), 1)
+        a.focused = false
+        assert a.next_frame().is_none()
+        a.focused = true
+        wheel(mut a, 0, 1000.0)
+        assert a.next_frame().is_none()
+        bolt.files_tests.key(mut a, .Home)
+        assert a.next_frame().is_some()
+        a.show(0)
+        assert a.next_frame().is_none()
+        for x in mut a.files { x.tree.close() }
+    }
+}
+
+test "words of an SVG are where their first part says" {
+    assert bolt.scout.placed("<svg><text fill=\"#fff\">\n  <tspan x=\"4\" y='15'>a</tspan></text><text x=\"1\"><tspan x=\"2\">b</tspan></text><text>c</text></svg>") == "<svg><text x=\"4\" y=\"15\" fill=\"#fff\">\n  <tspan x=\"4\" y='15'>a</tspan></text><text x=\"1\"><tspan x=\"2\">b</tspan></text><text>c</text></svg>"
+}
+
+test "images of the web are asked for by the pages that show them, a few at a time" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc, bolt.iconify.Canvas } {
+        let t = std.r#test.TempDir.with_prefix("bolt")?
+        let link = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.path.resolve(link)?
+        std.sys.write_text("$dir/a.md", std.text.join(["![i$k](https://a.b/$k)" for k in 0..6], "\n"))?
+        let a = bolt.files_tests.app(dir)
+        a.open("$dir/a.md")?
+        assert a.next_fetch() == .None
+        bolt.app.update(mut a, .Run(.Preview))
+        lay(mut a)
+        for k in 0..4 { assert a.next_fetch() == .Some("https://a.b/$k") }
+        assert a.next_fetch() == .None
+        let badge = std.bytes.of_str("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"30\" height=\"20\"><clipPath id=\"r\"><path d=\"M0 0h15v20H0z\"/></clipPath><path clip-path=\"url(#r)\" fill=\"#ff0000\" d=\"M0 0h30v20H0z\"/></svg>")
+        a.take_fetched("https://a.b/0", badge)
+        a.take_fetched("https://a.b/1", std.bytes.of_str("<!DOCTYPE html><html><svg/></html>"))
+        assert a.next_fetch() == .Some("https://a.b/4")
+        let films: Vec<bolt.scout.Film> = []
+        for ask in move std.mem.take(mut a.asks) { if move ask is .Shown { path, data } { if bolt.scout.show(path, data, mut films) is .Picture { path, w, h, pixels, rest_ms, scale } {
+            if w > 0 { assert w == 60 && h == 40 && pixels[(20 * 60 + 10) * 4 + 3] == 255 && pixels[(20 * 60 + 50) * 4 + 3] == 0 }
+            a.take_picture(path, w, h, pixels, rest_ms, scale)
+        } } }
+        lay(mut a)
+        let g = page(a, 0)
+        assert g.sheet.shots.len() == 1 && g.sheet.shots[0].at.w == 30.0 && g.sheet.plain.contains("i1 i2")
+        // Nobody waits for the others any more.
+        bolt.app.update(mut a, .Run(.CloseTab))
+        a.asks.clear()
+        a.take_fetched("https://a.b/2", [])
+        assert a.next_fetch() == .None && a.asks.is_empty()
+        for x in mut a.files { x.tree.close() }
+    }
+}
+
+test "a page that follows goes from one Markdown file to the next, and the others stay" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("bolt")?
+        let link = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.path.resolve(link)?
+        for n in ["a", "b", "c"] { std.sys.write_text("$dir/$n.md", "# $n\n")? }
+        std.sys.write_text("$dir/d.ts", "1\n")?
+        let a = bolt.files_tests.app(dir)
+        a.open("$dir/a.md")?
+        bolt.app.update(mut a, .Run(.PreviewSide))
+        bolt.app.update(mut a, .Run(.PreviewFollow))
+        lay(mut a)
+        assert bolt.files_tests.tabs(a) == "a.md* | >a.md a.md*" && page(a, 1).follows
+        // Asked again, the one that is there shows.
+        a.show(0)
+        bolt.app.update(mut a, .Run(.PreviewFollow))
+        assert bolt.files_tests.tabs(a) == "a.md* | >a.md a.md*"
+        a.enter(0)
+        a.open("$dir/b.md")?
+        bolt.app.update(mut a, .Blink)
+        assert bolt.files_tests.tabs(a) == ">a.md b.md* | a.md b.md*" && page(a, 1).follows && a.page_waits(1)
+        lay(mut a)
+        assert page(a, 1).sheet.plain == "b\n"
+        // What isn't Markdown changes nothing.
+        a.open("$dir/d.ts")?
+        bolt.app.update(mut a, .Blink)
+        assert bolt.files_tests.tabs(a) == ">a.md b.md d.ts* | a.md b.md*"
+        // Its file closes: it stays until there is another, and then the file goes.
+        a.close_tab(1)
+        bolt.app.update(mut a, .Blink)
+        assert bolt.files_tests.tabs(a) == ">a.md d.ts* | a.md b.md*"
+        a.open("$dir/c.md")?
+        bolt.app.update(mut a, .Blink)
+        assert bolt.files_tests.tabs(a) == ">a.md d.ts c.md* | a.md c.md*" && a.files.len() == 3
+        assert a.panes[1].active == 1 && a.files[a.here()].name == "c.md"
+        // Changes in it are asked about: this page holds nothing.
+        a.typed("x")
+        bolt.app.update(mut a, .Run(.CloseTab))
+        assert a.ask == .Some(.Unsaved(.Close))
+        bolt.app.update(mut a, .Answer(.Cancel))
+        // It is remembered for what it is.
+        let s = a.remember()
+        assert s.panes[1].tabs[1].path == "follow:$dir/c.md"
+        let b = bolt.files_tests.app(dir)
+        b.restore(s)
+        assert page(b, 1).follows
+        for x in mut a.files { x.tree.close() }
+        for x in mut b.files { x.tree.close() }
+    }
+}
+
+test "the preview takes the place of its text, and gives it back" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc } {
+        let a = bolt.files_tests.app(std.path.resolve(".")?)
+        a.open("${a.root}/README.md")?
+        bolt.app.update(mut a, .Run(.Preview))
+        lay(mut a)
+        assert a.panes[0].tabs.len() == 2 && a.on_page(0) && page(a, 0).sheet.lines.len() > 50
+        let (_, w) = a.page_room(a.frame())
+        assert w == 800.0
+        bolt.app.update(mut a, .Run(.PageWidth))
+        assert a.page_room(a.frame()).1 > 800.0 && a.page_waits(0)
+        a.effects.clear()
+        bolt.app.update(mut a, .Run(.Preview))
+        bolt.files_tests.listen(mut a)
+        assert !a.on_page(0) && a.panes[0].tabs.len() == 2
+        for x in mut a.files { x.tree.close() }
+    }
+}

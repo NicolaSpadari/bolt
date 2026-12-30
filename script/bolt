@@ -1,0 +1,32 @@
+#!/bin/sh
+# Opens files and folders in Bolt, starting it when it isn't running: bolt PATH[:LINE[:COL]]...
+# The app is the one this file is in, else the one in `dist`; BOLT_APP says another.
+set -eu
+self=$(realpath "$0")
+here=$(dirname "$self")
+app=${BOLT_APP:-}
+if [ -z "$app" ]; then
+  case "$here" in
+    */Contents/Resources/bin) app=${here%/Contents/Resources/bin} ;;
+    *) app="$here/../dist/Bolt.app" ;;
+  esac
+fi
+[ -d "$app" ] || { echo "bolt: there is no app at $app: run script/bundle" >&2; exit 1; }
+[ $# -gt 0 ] || exec open -a "$app"
+
+for what in "$@"; do
+  path=$what
+  place=
+  # A name that ends like a place is a file first.
+  while [ ! -e "$path" ]; do
+    number=${path##*:}
+    case "$path" in *:*) ;; *) number= ;; esac
+    case "$number" in ''|*[!0-9]*) echo "bolt: $what is not there" >&2; exit 1 ;; esac
+    place=":$number$place"
+    path=${path%:*}
+  done
+  # Every byte as %XX, so that nothing in the name can be taken for something else.
+  path=$(realpath "$path")
+  path=$(printf %s "${path#/}" | od -An -v -tx1 | tr -d ' \n' | sed 's/../%&/g')
+  open -a "$app" "bolt://file/$path$place"
+done

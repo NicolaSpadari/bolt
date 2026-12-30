@@ -1,0 +1,401 @@
+/// Opening, showing, ordering and closing tabs. The rules are VS Code's.
+namespace bolt.app
+
+/// What a tab holds besides its name: the slots of the dot and of the close button, the gaps, the line at its side.
+pub const TAB_EXTRA: f32 = 42.0
+pub const TAB_CLOSE: f32 = 21.0
+const LONGEST: u64 = 24
+const PULL: f32 = 5.0
+
+/// Shown as images, by their extension.
+fn is_picture(path: str) -> bool { match (std.path.extension(path) ?? "").lower() { "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tif" | "tiff" => true, _ => false } }
+
+/// Opens a file in the pane with the keyboard, or shows its tab there. Without `keep` it is a preview, which the next preview replaces.
+/// `diff:` before the path is its changes, `preview:` its page, `follow:` the page that follows the active file, `git:` a text that only git has.
+pub fn App.open(mut a: App, key: str, keep: bool = true) needs { std.sys.Fs, bolt.syntax.Sitter } fails { std.sys.IoError } {
+    let p = a.pane
+    let diff = key.starts_with("diff:")
+    let follows = key.starts_with("follow:")
+    let page = follows || key.starts_with("preview:")
+    let path = if diff || page { key[(key.find(":") ?? 0) + 1..key.len()].clone() } else { key.clone() }
+    if a.tab_in(p, key) is .Some(i) {
+        if keep { a.panes[p].tabs[i].preview = false }
+        a.show(i)
+        if path == PREFS { a.search_prefs() }
+        return
+    }
+    if path.starts_with("git:") { a.conjure(path) }
+    // A picture that never comes: what is for texts leaves it alone.
+    if path == PREFS && !a.files.view_of().any({ t => t.path == path }) { a.files.push(File { doc: bolt.doc.Doc.new([], 4, false), path: path.clone(), name: "Settings", lang: "", picture: .Some(Picture {}) }) }
+    if path.starts_with(UNTITLED) && !a.files.view_of().any({ t => t.path == path }) { a.files.push(File { doc: bolt.doc.Doc.new([], a.settings.tab, a.settings.spaces), path: path.clone(), name: path[UNTITLED.len()..path.len()].clone(), lang: "", guess: true }) }
+    if !a.files.view_of().any({ t => t.path == path }) {
+        let real = std.path.resolve(path) ?? path.clone()
+        let disk = std.sys.Fs.stat(real)?
+        let picture = is_picture(path)
+        let bytes: Vec<u8> = if picture { [] } else { std.sys.Fs.read(path)? }
+        if picture { a.asks.push(.Picture(path.clone())) }
+        // VS Code's rule for a file that isn't text.
+        if bytes.view_of()[0..std.num.min(bytes.len(), 512)].any({ b => b == 0 }) { a.warn("${std.path.file_name(path) ?? path} is binary"); return }
+        a.files.push(File { doc: bolt.doc.Doc.new(move bytes, a.settings.tab, a.settings.spaces), path: path.clone(), real: if real == path { "" } else { real.clone() }, name: std.path.file_name(path) ?? path.clone(), lang: bolt.syntax.language_of(path), disk_ns: disk.modified.ns.to_u64(), disk_len: disk.len, picture: if picture { .Some(Picture {}) } else { .None } })
+        a.recall(a.files.len() - 1)
+        a.guide(a.files.len() - 1)
+    }
+    let at = if a.panes[p].tabs.is_empty() { 0 } else { std.num.max(a.panes[p].active + 1, a.pinned(p)) }
+    if !keep { if a.panes[p].tabs.view_of().find_index({ t => t.preview }) is .Some(old) {
+        a.discard(p, old)
+        if old < at { at -= 1 }
+    } }
+    let file = a.files.view_of().find_index({ t => t.path == path }) ?? return
+    a.park()
+    let _ = try a.panes[p].tabs.insert(at, Tab { file, preview: !keep, diff, page: if page { .Some(Page { follows }) } else { .None }, fresh: diff || path.starts_with("git:") })
+    // The one parked again by `show` is still the old one.
+    if a.panes[p].active >= at { a.panes[p].active += 1 }
+    a.note = ""
+    a.name_tabs()
+    a.show(at)
+    if path == PREFS { a.search_prefs(); return }
+    if !diff && !page { if a.lefts.view_of().find_index({ l => l.path == path }) is .Some(k) { if a.lefts.try_remove(k) is .Some(l) { a.put_back(p, at, l.carets, l.top, l.left, l.folds) } } }
+    let (old, new, to) = unghost(path)
+    if path.starts_with("git:") && new == "disk" { a.take_sides(path, .Some(std.sys.Fs.read(old[1..old.len()]) ?? []), .Some(std.sys.Fs.read(to) ?? [])) } else { a.want_sides([file]) }
+}
+
+fn App.find_in_tree(mut a: App) {
+    a.find_in_source()
+    // As in VS Code, a file of a package doesn't open the whole of `node_modules`.
+    if a.unrevealed || a.files[a.here()].path.contains("/node_modules/") || a.files[a.here()].is_ghost() || a.files[a.here()].is_new() { return }
+    let h = a.frame().side.h
+    // As in Bolt, what git ignores is shown only when its folder is open already.
+    let path = a.files[a.here()].path.clone()
+    if a.tree.ignores(path) && a.tree.index(path).is_none() { return }
+    if a.tree.edit.is_none() { a.tree.reveal(a.files[a.here()].path.clone(), h) }
+}
+
+/// The tab of pane `p` used `back` tabs before the last one.
+fn App.last_used(a: App, p: u64, back: u64) -> Option<u64> {
+    let left = back
+    for k in 0..a.recent.len() {
+        let i = a.tab_in(p, a.recent[a.recent.len() - 1 - k]) ?? continue
+        if left == 0 { return .Some(i) }
+        left -= 1
+    }
+    .None
+}
+
+/// Closes a tab, asking first when changes would be lost: not while another tab holds the file. One that follows doesn't: it moves on.
+fn App.close_tab(mut a: App, i: u64) needs { bolt.syntax.Sitter } {
+    let f = a.panes[a.pane].tabs[i].file
+    let shown: u64 = 0
+    for p in a.panes { for t in p.tabs { if t.file == f && !t.follows() { shown += 1 } } }
+    if a.files[f].doc.is_dirty() && shown == 1 && !a.panes[a.pane].tabs[i].follows() { a.show(i); a.leave(.Close) } else { a.drop_tab(a.pane, i) }
+}
+
+/// The tabs of the pane with the keyboard that a command about tab `i` closes: never the pinned ones.
+fn App.closed_by(a: App, c: Cmd, i: u64) -> Vec<str> {
+    let tabs = a.panes[a.pane].tabs
+    [a.path_of(a.pane, k) for k in 0..tabs.len() if !tabs[k].pinned && match c { .CloseOthers => k != i, .CloseRight => k > i, .CloseLeft => k < i, .CloseSaved => !a.files[tabs[k].file].doc.is_dirty(), _ => true }]
+}
+
+fn App.close_these(mut a: App, paths: Vec<str>) needs { bolt.syntax.Sitter } {
+    a.closing = paths.clone()
+    a.close_next()
+}
+
+/// Closes all but the active tab, in every pane. What was not saved elsewhere stays, and so do the pinned ones.
+fn App.close_rest(mut a: App) needs { bolt.syntax.Sitter } {
+    if a.files.is_empty() { return }
+    let p = a.panes.len()
+    while p > 0 {
+        p -= 1
+        if p == a.pane { continue }
+        let n = a.panes.len()
+        let i = a.panes[p].tabs.len()
+        while i > 0 && a.panes.len() == n {
+            i -= 1
+            if !a.panes[p].tabs[i].pinned && !a.files[a.panes[p].tabs[i].file].doc.is_dirty() { a.drop_tab(p, i) }
+        }
+    }
+    a.run(.CloseOthers)
+}
+
+/// How many tabs of pane `p` are pinned: the first ones.
+pub fn App.pinned(a: App, p: u64) -> u64 { let n: u64 = 0; for t in a.panes[p].tabs { if t.pinned { n += 1 } }; n }
+
+/// Pins a tab of the pane with the keyboard after the pinned ones, or lets it go to be the first of the others.
+fn App.pin(mut a: App, i: u64) {
+    let p = a.pane
+    let n = a.pinned(p)
+    let was = a.panes[p].tabs[i].pinned
+    let shown = a.path_of(p, a.panes[p].active)
+    if a.panes[p].tabs.try_remove(i) is .Some(t) {
+        let _ = try a.panes[p].tabs.insert(if was { n - 1 } else { n }, Tab { pinned: !was, preview: false, ..move t })
+    }
+    a.panes[p].active = a.tab_in(p, shown) ?? 0
+    a.panes[p].show = true
+    a.tab_hover = .None
+}
+
+/// A pinned tab doesn't close with the keys: the first of the others shows instead, also of another pane.
+fn App.close_active(mut a: App, i: u64) needs { bolt.syntax.Sitter } {
+    if !a.about.is_empty() || !a.panes[a.pane].tabs[i].pinned { a.close_tab(i); return }
+    if a.panes[a.pane].tabs.view_of().find_index({ t => !t.pinned }) is .Some(k) { a.show(k); return }
+    for p in 0..a.panes.len() { if a.panes[p].tabs.view_of().find_index({ t => !t.pinned }) is .Some(k) { a.show_in(p, k); return } }
+}
+
+/// Goes on closing until a tab has something to ask.
+fn App.close_next(mut a: App) needs { bolt.syntax.Sitter } {
+    while a.closing.try_pop() is .Some(p) {
+        let i = a.tab_in(a.pane, p) ?? continue
+        a.close_tab(i)
+        // It is being asked about or saved, and goes on from there.
+        if a.ask.is_some() || a.effects.view_of().any({ e => e is .Save(_) }) { return }
+    }
+}
+
+fn App.drop_tab(mut a: App, p: u64, i: u64) needs { bolt.syntax.Sitter } {
+    let path = a.path_of(p, i)
+    let was = a.panes[p].active
+    a.closed.retain { c => c != path }
+    if !path.starts_with(UNTITLED) { a.closed.push(path) }
+    a.discard(p, i)
+    a.note = ""
+    a.name_tabs()
+    if a.panes[p].tabs.is_empty() {
+        a.menu.open = false
+        a.close_pane(p)
+    } else if p == a.pane && i == was { a.show(a.panes[p].active) }
+}
+
+/// Takes the tab out, whatever is in it. The file goes with its last tab.
+fn App.discard(mut a: App, p: u64, i: u64) needs { bolt.syntax.Sitter } {
+    a.park()
+    let f = a.panes[p].tabs[i].file
+    a.note_left(p, i)
+    let _ = a.panes[p].tabs.try_remove(i)
+    let was = a.panes[p].active
+    a.panes[p].active = if i == was { a.last_used(p, 0) ?? 0 } else if i < was { was - 1 } else { was }
+    a.load()
+    a.composing = ""
+    a.tab_hover = .None
+    a.release(f)
+}
+
+/// Lets go of a file that no tab shows any more.
+fn App.release(mut a: App, f: u64) needs { bolt.syntax.Sitter } {
+    if a.panes.view_of().any({ p => p.tabs.view_of().any({ t => t.file == f }) }) { return }
+    for s in mut a.servers { if s.open.contains(a.files[f].path) { s.did_close(a.files[f].path) } }
+    a.files[f].tree.close()
+    if a.files[f].picture is .Some(p) { if p.image is .Some(id) { a.unused.push(id) }; a.asks.push(.Still(a.files[f].path.clone())) }
+    let _ = a.files.try_remove(f)
+    for p in mut a.panes { for t in mut p.tabs { if t.file > f { t.file -= 1 } } }
+}
+
+/// Names of at most 24 characters; files with the same name add their folder.
+fn App.name_tabs(mut a: App) {
+    for i in 0..a.files.len() {
+        let name = a.files[i].name.clone()
+        let twins: u64 = 0
+        for t in a.files { if t.name == name { twins += 1 } }
+        let hint = if twins > 1 && !a.files[i].is_ghost() { std.path.file_name(std.path.parent(a.files[i].path) ?? "") ?? "" } else { "" }
+        let label = if name.len() > LONGEST && !a.files[i].is_ghost() { "${name[0..name.floor_char_boundary(LONGEST)]}…" } else { move name }
+        if label != a.files[i].label || hint != a.files[i].hint {
+            a.files[i].label = move label
+            a.files[i].hint = move hint
+            a.files[i].w = 0.0
+        }
+    }
+}
+
+/// The room of `(Working Tree)` after the name.
+pub const DIFF_W: f32 = 84.0
+/// The room of `Preview` before the name.
+pub const PAGE_W: f32 = 54.0
+
+/// The room of the sign that a tab is read-only, before the close button.
+pub const LOCK_W: f32 = 18.0
+
+pub fn App.tab_w(a: App, p: u64, i: u64) -> f32 { let t = a.panes[p].tabs[i]; a.files[t.file].w + (if t.diff { DIFF_W } else if t.page.is_some() { PAGE_W } else if a.is_locked(t) { LOCK_W } else { 0.0 }) }
+
+/// Whether the user can make a file read-only.
+fn App.can_lock(a: App, f: u64) -> bool { !a.files[f].is_ghost() && a.files[f].picture.is_none() }
+
+/// A tab made read-only by the user.
+pub fn App.is_locked(a: App, t: Tab) -> bool { a.files[t.file].doc.locked && a.can_lock(t.file) && t.page.is_none() && !t.diff }
+
+/// The pointer is on the sign of a read-only tab, where a click makes it editable again.
+pub fn App.on_lock(a: App, p: u64, i: u64) -> bool {
+    if !a.is_locked(a.panes[p].tabs[i]) { return false }
+    let end = a.tab_left(a.frame_of(p), i) + a.tab_w(p, i) - TAB_CLOSE
+    a.px >= end - LOCK_W && a.px < end
+}
+
+/// Where tab `i` starts in the pane of `f`.
+pub fn App.tab_left(a: App, f: Frame, i: u64) -> f32 {
+    let x = f.tabs.x - a.panes[f.pane].scroll
+    for k in 0..i { x += a.tab_w(f.pane, k) }
+    x
+}
+
+/// Scrolls the bars; with `show` as far as the active tab needs. Wants the widths.
+pub fn App.fit_tabs(mut a: App) {
+    for p in 0..a.panes.len() {
+        let f = a.frame_of(p)
+        let n = a.panes[p].tabs.len()
+        let scroll = a.panes[p].scroll
+        let whole = a.tab_left(f, n) - f.tabs.x + scroll
+        if a.panes[p].show && n > 0 {
+            let left = a.tab_left(f, a.panes[p].active) - f.tabs.x + scroll
+            let right = left + a.tab_w(p, a.panes[p].active)
+            if left < scroll { scroll = left } else if right > scroll + f.tabs.w { scroll = right - f.tabs.w }
+            a.panes[p].show = false
+        }
+        a.panes[p].scroll = std.num.clamp(scroll, 0.0, std.num.max(whole - f.tabs.w, 0.0))
+    }
+}
+
+/// The tab at `x` in the pane of `f`, and whether that is its close button.
+fn App.tab_at(a: App, f: Frame, x: f32) -> Option<(u64, bool)> {
+    let left = a.tab_left(f, 0)
+    for i in 0..a.panes[f.pane].tabs.len() {
+        let w = a.tab_w(f.pane, i)
+        if x >= left && x < left + w { return .Some((i, x >= left + w - TAB_CLOSE)) }
+        left += w
+    }
+    .None
+}
+
+/// How long the pointer rests on a tab before its path shows.
+const TIP_NS: u64 = 500_000_000
+
+/// The path of the tab under the pointer, or what its button does; and the tab's place.
+pub fn App.tab_tip(a: App) -> Option<(str, ui.Rect)> {
+    let (p, i, on_close) = a.tab_hover?
+    if a.tab_since == 0 || std.perf.now_ns() < a.tab_since + TIP_NS || a.context.is_some() || a.finder.open || !(a.drag is .Idle) || p >= a.panes.len() || i >= a.panes[p].tabs.len() { return .None }
+    let f = a.frame_of(p)
+    let t = a.panes[p].tabs[i]
+    let at = ui.Rect { x: std.num.max(a.tab_left(f, i), f.tabs.x), y: f.tabs.y, w: a.tab_w(p, i), h: f.tabs.h }
+    if on_close { return .Some((if t.pinned { "Unpin Tab" } else { "Close Tab${if i == a.panes[p].active && p == a.pane { "  ${a.signs(.CloseTab)}" } else { "" }}" }, ui.Rect { x: at.x + at.w - TAB_CLOSE, w: TAB_CLOSE, ..at })) }
+    if a.on_lock(p, i) { return .Some(("Unlock Tab", ui.Rect { x: at.x + at.w - TAB_CLOSE - LOCK_W, w: LOCK_W, ..at })) }
+    let (_, _, path) = unghost(a.files[t.file].path)
+    .Some((if a.files[t.file].is_new() || a.files[t.file].is_prefs() { a.files[t.file].name.clone() } else { a.homely(path) }, at))
+}
+
+/// When it shows.
+pub fn App.next_tab_tip(a: App) -> Option<u64> {
+    let since = if a.tab_hover.is_some() { a.tab_since } else if a.terms.hover.is_some() { a.terms.since } else { 0 }
+    if since > 0 && a.now < since + TIP_NS { .Some(since + TIP_NS) } else { .None }
+}
+
+/// A path with `~` for the home folder, `/Users/name`.
+fn App.homely(a: App, path: str) -> str {
+    let _ = a
+    if !path.starts_with("/Users/") { return path.clone() }
+    let end = path.find_from("/", 7) catch { NotFound { .. } => return path.clone() }
+    "~${path[end..path.len()]}"
+}
+
+/// The events of the tab bars. False when the event is for something else.
+fn App.on_tabs(mut a: App, ev: ui.InputEvent) -> bool needs { bolt.syntax.Sitter } {
+    let f = a.frame_of(a.pane_at(ev.x, ev.y) ?? a.pane)
+    let here = inside(f.tabs, ev.x, ev.y)
+    match ev.kind {
+        .Move => {
+            if a.drag is .Tab { from, .. } {
+                let live = a.drag is .Tab { live: true, .. } || std.f32.abs(ev.x - from.0) + std.f32.abs(ev.y - from.1) > PULL
+                a.drag = .Tab { from, live }
+                a.tab_goal = if live { a.goal_at(ev.x, ev.y, ev.mods.opt) } else { .None }
+                return true
+            }
+            if !(a.drag is .Idle) { return false }
+            let was = a.tab_hover
+            a.tab_hover = if here { if a.tab_at(f, ev.x) is .Some((i, on_close)) { .Some((f.pane, i, on_close)) } else { .None } } else { .None }
+            if a.tab_hover != was { a.tab_since = std.perf.now_ns() }
+            false
+        }
+        .Leave => { a.tab_hover = .None; false }
+        .Down { button, clicks } => {
+            if inside(f.tools, ev.x, ev.y) || inside(f.nav, ev.x, ev.y) { return true }
+            if !here { return false }
+            a.seat = .Text
+            a.menu.open = false
+            let .Some((i, on_close)) = a.tab_at(f, ev.x) else {
+                if button is .Left && clicks == 2 { a.run(.NewText) }
+                return true
+            }
+            a.tab_since = 0
+            match button {
+                .Middle => if !a.panes[f.pane].tabs[i].pinned { a.close_tab(i) }
+                .Right => {
+                    let path = a.path_of(f.pane, i)
+                    let items: Vec<Option<Cmd>> = [.Some(.CloseTab), .Some(.CloseOthers), .None, .Some(.CloseLeft), .Some(.CloseRight), .None, .Some(.CloseSaved), .Some(.CloseAll), .None, .Some(.PinTab), .None]
+                    if a.can_lock(a.panes[f.pane].tabs[i].file) { items.push(.Some(.ReadOnly)); items.push(.None) }
+                    for c in [Cmd.CopyPath, .CopyRelative] { items.push(.Some(c)) }
+                    items.push(.None)
+                    if a.in_repo(unghost(path).2) { for c in [Option.Some(Cmd.OpenFilePermalink), .Some(.CopyFilePermalink), .None] { items.push(c) } }
+                    for c in [Option.Some(Cmd.Locate), .Some(.Reveal), .Some(.OpenTerminal), .None, .Some(.Keep), .None, .Some(.SplitRight), .Some(.SplitDown)] { items.push(c) }
+                    a.open_context(ev.x, ev.y, items, path)
+                }
+                _ => if a.on_lock(f.pane, i) { let t = a.panes[f.pane].tabs[i].file; a.files[t].doc.locked = false } else if on_close && a.panes[f.pane].tabs[i].pinned { a.pin(i) } else if on_close { a.close_tab(i) } else {
+                    if clicks > 1 { a.panes[f.pane].tabs[i].preview = false }
+                    a.show(i)
+                    a.drag = .Tab { from: (ev.x, ev.y), live: false }
+                }
+            }
+            true
+        }
+        .Up { .. } | .Cancel => {
+            if !(a.drag is .Tab { .. }) { return false }
+            let goal = std.mem.take(mut a.tab_goal)
+            a.drag = .Idle
+            if ev.kind is .Up { .. } { if goal is .Some(to) { a.carry(to, ev.mods.opt) } }
+            true
+        }
+        .Key { key, .. } => {
+            if !(key is .Escape) || !(a.drag is .Tab { .. }) { return false }
+            a.drag = .Idle
+            a.tab_goal = .None
+            true
+        }
+        .Wheel { dx, dy, .. } => {
+            if !here { return false }
+            a.panes[f.pane].scroll += if dx != 0.0 { dx } else { dy }
+            true
+        }
+        _ => false
+    }
+}
+
+fn App.move_tab(mut a: App, to: u64) {
+    let p = a.pane
+    let from = a.panes[p].active
+    let at = if to > from { to - 1 } else { to }
+    let n = a.pinned(p)
+    // Among the pinned ones it is pinned, past them it isn't any more.
+    let pinned = at < n
+    if at == from && pinned == a.panes[p].tabs[from].pinned { return }
+    if a.panes[p].tabs.try_remove(from) is .Some(t) { let _ = try a.panes[p].tabs.insert(at, Tab { pinned, preview: t.preview && !pinned, ..move t }) }
+    a.panes[p].active = at
+    a.panes[p].show = true
+}
+
+/// The files that were at or under `from` are now at `to`: their tabs go with them, unsaved changes included.
+fn App.retarget(mut a: App, from: str, to: str) needs { bolt.syntax.Sitter } {
+    for i in 0..a.files.len() {
+        let old = a.files[i].path.clone()
+        if !under(old, from) { continue }
+        for s in mut a.servers { if s.open.contains(old) { s.did_close(old) } }
+        let path = "$to${old[from.len()..old.len()]}"
+        let lang = bolt.syntax.language_of(path)
+        a.relearn(i, lang)
+        a.files[i].guess = false
+        a.files[i].name = std.path.file_name(path) ?? path.clone()
+        a.files[i].path = move path
+        a.files[i].problems.clear()
+        a.files[i].gone = false
+    }
+    a.recent = [if under(p, from) { "$to${p[from.len()..p.len()]}" } else { p.clone() } for p in a.recent]
+    a.closed = [if under(p, from) { "$to${p[from.len()..p.len()]}" } else { p.clone() } for p in a.closed]
+    a.name_tabs()
+}
+
+/// `path` is `top` or inside it.
+pub fn under(path: str, top: str) -> bool { path == top || path.starts_with("$top/") }

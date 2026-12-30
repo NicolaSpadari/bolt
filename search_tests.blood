@@ -1,0 +1,157 @@
+/// The engine on real folders: what it finds, what it leaves out, how it stops.
+namespace bolt.search_tests
+
+fn write(dir: str, files: Vec<(str, str)>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for f in files {
+        let path = "$dir/${f.0}"
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? dir)?
+        std.sys.write_text(path, f.1)?
+    }
+}
+
+fn seek(dir: str, q: bolt.search.Query, open: Vec<bolt.search.Open> = [], unfolded: Vec<str> = []) -> (Vec<bolt.search.Found>, bolt.search.End) needs { std.sys.Fs, std.tasks.Tasks } {
+    let out: Vec<bolt.search.Found> = []
+    let latest = std.sync.Shared.new_atomic<u64>(1)
+    let end = bolt.search.search(bolt.search.Job { id: 1, root: dir.clone(), query: q.clone(), open: open.clone(), unfolded: unfolded.clone() }, bolt.scout.Lore {}, latest, { move found => for f in move found { out.push(f) } })
+    std.sync.Shared.release_atomic(move latest)
+    (out, end)
+}
+
+/// `path:line:col [before|match|after]`.
+fn said(found: Vec<bolt.search.Found>) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in found { for h in f.hits { out.push("${f.rel}:${h.at.line + 1}:${h.at.col + 1} [${h.before}|${h.was}|${h.after}]") } }
+    out
+}
+
+fn names(dir: str, include: str, exclude: str, ignores: bool = true) -> str needs { std.sys.Fs, std.tasks.Tasks } {
+    let (found, end) = seek(dir, bolt.search.Query { what: "x", include: include.clone(), exclude: exclude.clone(), ignores })
+    if end.wrong.is_empty() { std.text.join([f.rel.clone() for f in found], " ") } else { end.wrong }
+}
+
+test "matches with their places, in order, without binary and ignored files" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let got = bolt.files_tests.seen() { dir =>
+            write(dir, [
+                ("b/two.ts", "const a = 1\n\tlet Foo = foo + 'è' + foo\n"),
+                ("b10.ts", "foo"), ("b9.ts", "foo"), ("a/z.ts", "// a line that is much longer than that, foo and the rest"),
+                ("img.bin", "foo\0foo"), (".gitignore", "dist\n"), ("dist/out.js", "foo"), ("node_modules/x/i.js", "foo"), (".env", "foo=1"), (".git/config", "foo"),
+            ])?
+            said(seek(dir, bolt.search.Query { what: "foo" }).0)
+        }?
+        assert got == [
+            ".env:1:1 [|foo|=1]", "b9.ts:1:1 [|foo|]", "b10.ts:1:1 [|foo|]", "a/z.ts:1:42 […much longer than that, |foo| and the rest]",
+            "b/two.ts:2:6 [let |Foo| = foo + 'è' + foo]", "b/two.ts:2:12 [let Foo = |foo| + 'è' + foo]", "b/two.ts:2:24 [let Foo = foo + 'è' + |foo|]",
+        ]
+    }
+}
+
+test "files to include and to exclude" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let got = bolt.files_tests.seen() { dir =>
+            write(dir, [("a.ts", "x"), ("a.vue", "x"), ("src/a.ts", "x"), ("src/deep/b.js", "x"), ("lib/src/c.ts", "x"), ("lib/d,e.ts", "x"), (".gitignore", "lib/d*"), ("node_modules/p/i.js", "x"), (".git/HEAD", "x")])?
+            [
+                names(dir, "*.ts", ""), names(dir, "*.{ts,vue}", ""), names(dir, "src", ""), names(dir, "./src", ""), names(dir, "src/**/*.js, .vue", ""), names(dir, "$dir/lib/", ""),
+                names(dir, "", "src, *.vue"), names(dir, "SRC", "deep"), names(dir, "", "./src"), names(dir, "", "", false), names(dir, "lib/d\\,e.ts", "", false), names(dir, "../x", ""), names(dir, "*.{ts", ""), names(dir, "", "[a"),
+            ]
+        }?
+        assert got == [
+            "a.ts lib/src/c.ts src/a.ts", "a.ts a.vue lib/src/c.ts src/a.ts", "lib/src/c.ts src/a.ts src/deep/b.js", "src/a.ts src/deep/b.js", "a.vue src/deep/b.js", "lib/src/c.ts",
+            "a.ts", "lib/src/c.ts src/a.ts", "a.ts a.vue lib/src/c.ts", "a.ts a.vue lib/d,e.ts lib/src/c.ts node_modules/p/i.js src/a.ts src/deep/b.js", "lib/d,e.ts", "",
+            "Error parsing glob '*.{ts': unclosed alternate group; missing '}'", "Error parsing glob '[a': unclosed character class; missing ']'",
+        ]
+    }
+}
+
+fn link(to: str, at: str) needs { std.sys.Process } { let _: Option<std.sys.Output> = try std.sys.Process.run(std.sys.Command { args: ["-s", to.clone(), at.clone()], ..std.sys.command("/bin/ln") }) }
+
+fn found(got: (Vec<bolt.search.Found>, bolt.search.End)) -> str { std.text.join([f.rel.clone() for f in got.0], " ") }
+
+test "links are followed to files and to folders of the project, elsewhere only where the explorer went" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let got = bolt.files_tests.seen() { dir =>
+            let p = "$dir/p"
+            write(dir, [("p/a.ts", "x"), ("p/src/b.ts", "x"), ("p/src/dist/c.ts", "x"), ("p/src/deep/d.ts", "x"), ("p/.gitignore", "dist\nhidden\n"), ("p/.git/HEAD", "x"), ("out/e.ts", "x"), ("out/sub/f.ts", "x"), ("out/sub/more/g.ts", "x"), ("out/.gitignore", "no.ts"), ("out/no.ts", "x"), ("lone.ts", "x")])?
+            for l in [("a.ts", "file.ts"), ("$dir/lone.ts", "lone.ts"), ("src", "same"), ("$dir/out", "out"), ("$dir/none", "broken"), (".", "round"), ("../..", "src/deep/up"), ("a.ts", "hidden"), (".git", "git")] { link(l.0, "$p/${l.1}") }
+            let q = bolt.search.Query { what: "x" }
+            let all = seek(p, q)
+            [
+                found(all), "${std.text.join([f.real.replace(dir, "") for f in all.0], " ")}",
+                found(seek(p, q, [], ["$p/out"])), found(seek(p, q, [], ["$p/out", "$p/out/sub"])),
+                names(p, "same", ""), names(p, "", "./same, file.ts"), names(p, "", "deep"), names(p, "./src/deep", ""),
+            ]
+        }?
+        assert got == [
+            "a.ts file.ts lone.ts same/b.ts same/deep/d.ts src/b.ts src/deep/d.ts", " /p/a.ts /lone.ts /p/src/b.ts /p/src/deep/d.ts  ",
+            "a.ts file.ts lone.ts out/e.ts same/b.ts same/deep/d.ts src/b.ts src/deep/d.ts", "a.ts file.ts lone.ts out/e.ts out/sub/f.ts same/b.ts same/deep/d.ts src/b.ts src/deep/d.ts",
+            "same/b.ts same/deep/d.ts", "a.ts lone.ts src/b.ts src/deep/d.ts", "a.ts file.ts lone.ts same/b.ts src/b.ts", "src/deep/d.ts",
+        ]
+    }
+}
+
+test "patterns stay on their line unless they say so, and have their groups" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let got = bolt.files_tests.seen() { dir =>
+            write(dir, [("a.txt", "one  \n\ntwo(a,\nb) end\r\nx end\n")])?
+            let out: Vec<str> = []
+            for q in ["e\\s+", "\\([^)]*", "\\(a,\\n(b)", "end$", "(?<=x )end", "(o)(n)?", "("] {
+                let (found, end) = seek(dir, bolt.search.Query { what: q.clone(), regex: true })
+                out.push("${std.text.join(said(found), " ").replace("\n", "/")}${end.wrong[0..std.num.min(end.wrong.len(), 26)]}")
+            }
+            let (found, _) = seek(dir, bolt.search.Query { what: "(o)(n)?", regex: true })
+            out.push(std.text.join([std.text.join([(g ?? "-").clone() for g in h.groups], ",") for h in found[0].hits], " "))
+            out
+        }?
+        assert got == [
+            "a.txt:1:3 [on|e  |]", "a.txt:3:4 [two|(a,|]", "a.txt:3:4 [two|(a,/b|]", "a.txt:4:4 [b) |end|] a.txt:5:3 [x |end|]", "a.txt:5:3 [x |end|]", "a.txt:1:1 [|on|e] a.txt:3:3 [tw|o|(a,]", "Invalid regular expression",
+            "on,o,n o,o,-",
+        ]
+    }
+}
+
+test "unsaved texts are searched in memory, and there is a limit" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let got = bolt.files_tests.seen() { dir =>
+            write(dir, [("in/a.ts", "old"), ("in/b.ts", "new"), ("out.ts", "new")])?
+            let open: Vec<bolt.search.Open> = [bolt.search.Open { path: "$dir/in/a.ts", bytes: std.bytes.of_str("a new one") }, bolt.search.Open { path: "$dir/out.ts", bytes: std.bytes.of_str("new") }]
+            let (found, end) = seek("$dir/in", bolt.search.Query { what: "new" }, open)
+            let many = std.bytes.Bytes.new()
+            for _ in 0..30_000 { many.push_str("a\n") }
+            write(dir, [("many/a.txt", many.to_str() ?? ""), ("many/b.txt", "a")])?
+            let (all, cut) = seek("$dir/many", bolt.search.Query { what: "a" })
+            ["${said(found).len()} ${found[0].rel} ${found[2].rel == "$dir/out.ts"} ${end.limit}", "${all.len()} ${all[0].hits.len()} ${cut.limit}"]
+        }?
+        assert got == ["3 a.ts true false", "1 20000 true"]
+    }
+}
+
+/// Asks for twenty searches at once. What the last one found, and how many came to their end.
+fn hurry(dir: str) -> (u64, u64) needs { std.sys.Fs, std.os.Libc, std.sys.ProcSys, std.sys.Threads, std.tasks.Tasks } fails { std.os.Errno } {
+    let mail = bolt.mail.Mail.open<bolt.mail.News>()?
+    let s = bolt.search.Searcher.start("assets/explorer", mail) catch { std.os.Errno { code } => { mail.close(); fail std.os.Errno { code } } }
+    for i in 1..=20 { s.ask(bolt.search.Job { id: i, root: dir.clone(), query: bolt.search.Query { what: if i == 20 { "two" } else { "one" } } }) }
+    let hits: u64 = 0
+    let ends: Vec<u64> = []
+    let stop = std.perf.now_ns() + 10_000_000_000
+    while !ends.contains(20) && std.perf.now_ns() < stop {
+        let polled = std.os.poll_batch(mail.fd(), 1)
+        let _ = try std.os.Libc.poll(mut polled, std.ffi.CNfds.from_u64(1), 50)
+        let news: Vec<bolt.mail.News> = []
+        mail.take(mut news)
+        for n in move news { if move n is .Hits { id, found, end } { if id == 20 { for f in found { hits += f.hits.len() } }; if end.is_some() { ends.push(id) } } }
+    }
+    s.close()
+    mail.close()
+    (hits, ends.len())
+}
+
+test "a search on its thread stops when another one is asked for" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live, std.tasks.PoolTasks } {
+        let got = bolt.files_tests.seen() { dir =>
+            for i in 0..400 { std.sys.write_text("$dir/$i.txt", "one two\n")? }
+            let (hits, ends) = hurry(dir) catch { std.os.Errno { .. } => (0u64, 0u64) }
+            ["$hits ${ends < 20}"]
+        }?
+        assert got == ["400 true"]
+    }
+}

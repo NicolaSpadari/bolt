@@ -1,0 +1,26 @@
+namespace icons
+
+/// `icons DIR OUT SIZE`: renders every SVG in DIR to OUT/<name>.png and reports the time.
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let a = std.os.args()
+        if a.is_empty() { return shot() }
+        let size = std.num.parse_u64(a[2]) ?? 32
+        let (done, bad, ns): (u64, u64, u64) = (0, 0, 0)
+        try {
+            std.sys.Fs.make_dir_all(a[1])?
+            for e in std.sys.Fs.list(a[0])? {
+                if !e.name.ends_with(".svg") { continue }
+                let doc = std.sys.Fs.read(std.path.join(a[0], e.name))?
+                let t = std.perf.now_ns()
+                let s = svg.render(doc, size, size) catch { _ => { bad += 1; continue } }
+                ns += std.perf.now_ns() - t
+                let png = image.png_encode(image.Image { w: s.width.to_u32(), h: s.height.to_u32(), pixels: move s.pixels }) catch { _ => { bad += 1; continue } }
+                std.sys.Fs.write("${a[1]}/${e.name[0..e.name.len() - 4]}.png", png)?
+                done += 1
+            }
+        } catch { std.sys.IoError { path, .. } => std.sys.Stdio.eprintln("io $path") }
+        std.sys.Stdio.eprintln("$done ok, $bad bad, ${ns / 1000} us")
+        0
+    }
+}

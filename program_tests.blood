@@ -1,0 +1,17 @@
+namespace bolt.program_tests
+
+test "a program's answer wakes the mail" {
+    provide { std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live } {
+        let m = bolt.mail.Mail.open<bolt.mail.News>()?
+        defer bolt.mail.Mail.close(move m)
+        let p = bolt.program.Program.start(3, m, "/bin/cat", [], ["PATH=/bin"], "/")?
+        p.send(std.bytes.of_str("Content-Length: 8\r\n\r\n{\"id\":3}"))
+        let batch = std.os.poll_batch(m.fd(), 1)
+        let _ = try std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), 5000)
+        let got: Vec<bolt.mail.News> = []
+        m.take(mut got)
+        bolt.program.Program.stop(move p)
+        assert got.len() == 1
+        assert got[0] is .Said { from: 3, .. }
+    }
+}

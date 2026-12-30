@@ -1,0 +1,147 @@
+/// Long lines on more rows. All is counted in columns of the line as it would be on one row: a break is the column that starts the next one,
+/// so whoever knows a column finds its row here and nowhere else.
+namespace bolt.wrap
+
+/// A line that takes more rows. `cuts` are the columns that start each row after the first, which stand `indent` columns in.
+/// `n` is how many rows it adds, none while it is hidden, and `before` how many the lines above it do.
+pub struct Wrapped { pub line: u64, pub cuts: Vec<u64>, pub indent: u64 = 0, n: u64 = 0, before: u64 = 0 }
+
+/// Of a text as a pane shows it: `cols` is the room, zero when lines aren't broken. The rest says what it was all made for.
+pub struct Wraps {
+    pub all: Vec<Wrapped> = []
+    pub cols: u64 = 0
+    lines: u64 = 0
+    tab: u64 = 0
+    stamp: u64 = 0
+    version: u64 = 0
+    carets: Vec<bolt.doc.Caret> = []
+    /// The first and last line that have changed since.
+    stale: Option<(u64, u64)> = .None
+    /// The line to keep at the top once it is all made again, and how many rows of it have gone.
+    pin: Option<(u64, f32)> = .None
+    /// The caret is to be shown then.
+    reveal: bool = false
+}
+
+/// The least room a row has, whatever the width of the pane.
+pub const LEAST: u64 = 10
+const MOST_INDENT: u64 = 256
+
+/// Finds where a line breaks, from its cells in order. The rows after the first stand under the first character that isn't blank.
+pub struct Cutter { cols: u64, cuts: Vec<u64> = [], start: u64 = 0, indent: u64 = 0, ink: Option<u64> = .None, good: u64 = 0, last: u8 = 0, wide: bool = false }
+
+pub fn Cutter.take(mut c: Cutter, b: u8, col: u64, w: u64) {
+    let blank = b == ' ' || b == '\t'
+    if c.ink.is_some() && breaks(c.last, c.wide, b, w > 1 && b >= 0x80) { c.good = col }
+    if !blank && c.ink.is_none() { c.ink = .Some(col) }
+    if c.indent + col + w - c.start > c.cols && col > c.start {
+        let at = if c.good > c.start && col + w - c.good <= c.cols { c.good } else { col }
+        // As in VS Code, where the indentation leaves no room there is none.
+        let deep = std.num.min(c.ink ?? 0, MOST_INDENT)
+        if c.cuts.is_empty() && deep + 2 <= c.cols { c.indent = deep }
+        // What goes on the next row may not fit there with the indentation.
+        if c.indent + col + w - at > c.cols { at = col }
+        c.cuts.push(at)
+        c.start = at
+        c.good = 0
+    }
+    c.last = b
+    c.wide = w > 1 && b >= 0x80
+}
+
+pub fn Cutter.done(move c: Cutter, line: u64) -> Option<Wrapped> {
+    let Cutter { cuts, indent, .. } = move c
+    if cuts.is_empty() { .None } else { .Some(Wrapped { line, cuts: move cuts, indent }) }
+}
+
+/// Whether a line can break between two characters, told by their first bytes: the common part of Unicode's rules (UAX 14).
+fn breaks(a: u8, a_wide: bool, b: u8, b_wide: bool) -> bool {
+    if b == ' ' || b == '\t' { return false }
+    if a == ' ' || a == '\t' { return true }
+    let word = b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= 0x80 || b == '_'
+    if a == '-' { return word }
+    if a == '/' || a == '|' || a == '}' || a == '?' || a == '!' { return word || b >= '0' && b <= '9' && a != '/' }
+    if a_wide { return b_wide || word || b == '(' || b == '[' }
+    b_wide && (word_byte(a) || a >= 0x80)
+}
+
+fn word_byte(b: u8) -> bool { b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' }
+
+/// The number of a line in `all`.
+pub fn Wraps.find(w: Wraps, line: u64) -> Option<u64> {
+    let k = std.slice.partition_point(w.all) { x => x.line < line }
+    if k < w.all.len() && w.all[k].line == line { .Some(k) } else { .None }
+}
+
+/// How many rows the lines before `line` add.
+pub fn Wraps.before(w: Wraps, line: u64) -> u64 {
+    let k = std.slice.partition_point(w.all) { x => x.line < line }
+    if k == 0 { 0 } else { w.all[k - 1].before + w.all[k - 1].n }
+}
+
+/// How many rows a line adds.
+pub fn Wraps.more(w: Wraps, line: u64) -> u64 { if w.find(line) is .Some(k) { w.all[k].cuts.len() } else { 0 } }
+
+/// The row of a column among those of its line, and the column there.
+pub fn Wraps.spot(w: Wraps, line: u64, col: u64) -> (u64, u64) { if w.find(line) is .Some(k) { w.spot_in(k, col) } else { (0, col) } }
+
+/// The same for the line that is number `k` in `all`.
+pub fn Wraps.spot_in(w: Wraps, k: u64, col: u64) -> (u64, u64) {
+    let row = std.slice.partition_point(w.all[k].cuts) { c => c <= col }
+    (row, if row == 0 { col } else { col - w.all[k].cuts[row - 1] + w.all[k].indent })
+}
+
+/// The column of the line that is nearest to column `x` of its row `row`.
+pub fn Wraps.col(w: Wraps, line: u64, row: u64, x: u64) -> u64 {
+    let k = w.find(line) ?? return x
+    let cuts = w.all[k].cuts
+    let row = std.num.min(row, cuts.len())
+    let col = if row == 0 { x } else { cuts[row - 1] + x - std.num.min(x, w.all[k].indent) }
+    if row < cuts.len() { std.num.min(col, cuts[row] - 1) } else { col }
+}
+
+/// Visits the rows that the columns `lo` to `hi` of a line are on: the row, its columns, and whether more follow.
+pub fn Wraps.pieces(w: Wraps, line: u64, lo: u64, hi: u64, f: (u64, u64, u64, bool) -> () from {}) {
+    let k = w.find(line) ?? { f(0, lo, hi, false); return }
+    let cuts = w.all[k].cuts
+    let (row, x) = w.spot_in(k, lo)
+    let at = lo
+    while row < cuts.len() && cuts[row] < hi {
+        f(row, x, x + cuts[row] - at, true)
+        at = cuts[row]
+        x = w.all[k].indent
+        row += 1
+    }
+    f(row, x, x + hi - at, false)
+}
+
+/// Follows an edit: lines `from` to `to` became `from` to `end`.
+pub fn Wraps.follow(mut w: Wraps, from: u64, to: u64, end: u64) {
+    if w.cols == 0 { return }
+    w.all.retain { x => x.line < from || x.line > to }
+    if to != end { for x in mut w.all { if x.line > to { x.line = x.line - to + end } } }
+    w.lines = w.lines - std.num.min(to, w.lines) + end
+    w.count([])
+    w.stale = if w.stale is .Some((a, b)) { .Some((std.num.min(a, from), std.num.max(if b > to { b - to + end } else { b }, end))) } else { .Some((from, end)) }
+    if w.pin is .Some((line, rows)) { if line > to { w.pin = .Some((line - to + end, rows)) } else if line > end { w.pin = .Some((end, 0.0)) } }
+}
+
+/// Counts the rows again, but not those of hidden lines.
+pub fn Wraps.count(mut w: Wraps, hidden: Vec<(u64, u64)>) {
+    let sum: u64 = 0
+    let h: u64 = 0
+    for x in mut w.all {
+        while h < hidden.len() && hidden[h].1 < x.line { h += 1 }
+        x.before = sum
+        x.n = if h < hidden.len() && hidden[h].0 <= x.line { 0 } else { x.cuts.len() }
+        sum += x.n
+    }
+}
+
+/// Takes what lines `from` to `to` are now, in order.
+pub fn Wraps.put(mut w: Wraps, from: u64, to: u64, move new: Vec<Wrapped>) {
+    if w.all.is_empty() { w.all = move new; return }
+    let k = std.slice.partition_point(w.all) { x => x.line < from }
+    while k < w.all.len() && w.all[k].line <= to { let _ = w.all.try_remove(k) }
+    for x in move new { let _ = try w.all.insert(k, move x); k += 1 }
+}

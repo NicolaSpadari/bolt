@@ -1,0 +1,160 @@
+/// The shells of a window: starting them, what they write and what they are sent. Nothing here waits.
+namespace bolt.shells
+
+/// `native/cwd.c`.
+pub extern service Whereabouts {
+    fn cwd(terminal: i32, mut out: [u8]) -> u64 = "bolt_cwd"
+    fn job(terminal: i32, mut out: [u8]) -> u64 = "bolt_job"
+    fn shell(terminal: i32) -> i32 = "bolt_shell"
+}
+
+/// How long one shell is read in one turn: the window draws in between.
+const TURN_NS: u64 = 8_000_000
+const WAIT_NS: u64 = 1_000_000_000
+
+/// `ending` are closed at the next turn, when the loop no longer waits on them; `closers` are the threads that do it.
+/// `late` are the tasks whose shell is silent, but has not said yet how it ended, and since when.
+pub linear struct Shells { priv late: Vec<(u64, u64)>, priv open: Vec<ui.terminal.LocalSession>, priv ids: Vec<u64>, priv ending: Vec<ui.terminal.LocalSession>, priv closers: Vec<std.sys.Thread<()>> }
+
+pub fn Shells.new() -> Shells { Shells { late: [], open: Vec.new_linear(), ids: [], ending: Vec.new_linear(), closers: Vec.new_linear() } }
+
+/// The app is closing: the shells are killed.
+pub fn Shells.close(move s: Shells) needs { pty.PtySys, std.os.Libc } {
+    let Shells { late: _, open, ids: _, ending, closers } = move s
+    Vec.drain_with(move open) { move x => { let _ = ui.terminal.LocalSession.kill_and_close(move x) } }
+    Vec.drain_with(move ending) { move x => { let _ = ui.terminal.LocalSession.kill_and_close(move x) } }
+    Vec.drain_with(move closers) { move t => std.sys.Thread.join(move t) }
+}
+
+/// Reads, sends, starts and closes. True when there is something new to draw.
+pub fn Shells.tend(mut s: Shells, mut a: bolt.app.App) -> bool needs { Whereabouts, pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Threads } {
+    s.end_closed()
+    // One that has ended makes room for the next in its place.
+    let i: u64 = 0
+    while i < s.ids.len() {
+        let id = s.ids[i]
+        if s.read(i, mut a) || s.waits(i, mut a) { i += 1 } else { a.shell_ended(id); s.retire(id) }
+    }
+    let fresh = a.tick_shells()
+    for ask in move std.mem.take(mut a.terms.asks) {
+        match move ask {
+            .Start { id, size, cwd, like, run } => {
+                let from = if !cwd.is_empty() { cwd } else if s.at(like) is .Some(k) { s.where_is(k) } else { "" }
+                s.start(mut a, id, size, from, run)
+            }
+            .Send { id, bytes } => if s.at(id) is .Some(k) { if !s.write(k, bytes.view_of()) { a.warn("The terminal can't take that much text at once") } }
+            .Resize { id, size, pixels } => if s.at(id) is .Some(k) { let _ = try s.open.view_linear()[k].resize(size, pixels) }
+        }
+    }
+    a.terms.stuck = false
+    for k in 0..s.ids.len() { if s.open.view_linear()[k].has_pending_tx() { let _ = s.write(k, []); a.terms.stuck = a.terms.stuck || s.open.view_linear()[k].has_pending_tx() } }
+    for t in a.terms.gone { s.retire(t.id) }
+    a.terms.fds.clear()
+    for x in s.open.view_linear() { if x.wait_handle().as_raw_fd() is .Some(fd) { a.terms.fds.push(fd) } }
+    fresh
+}
+
+priv fn Shells.at(s: Shells, id: u64) -> Option<u64> { s.ids.view_of().find_index({ n => n == id }) }
+
+/// A login shell, as Bolt and VS Code start it on the Mac.
+priv fn Shells.start(mut s: Shells, mut a: bolt.app.App, id: u64, size: vt.GridSize, cwd: str, run: Option<bolt.app.Run>) needs { pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Env } {
+    // Closed before it was started.
+    if a.term_at(id).is_none() { return }
+    let shell = std.sys.Env.var("SHELL") ?? "/bin/zsh"
+    let there = if cwd.is_empty() { false } else if (try std.sys.Fs.stat(cwd)) is .Ok(x) { x.kind is .Dir } else { false }
+    let dir = if there { cwd.clone() } else if a.root.is_empty() { std.sys.Env.var("HOME") ?? "/" } else { a.root.clone() }
+    let env: Vec<(str, str)> = [("TERM_PROGRAM", "bolt")]
+    // The Finder gives no language, and without one the shell takes accents for bytes.
+    if std.sys.Env.var("LANG").is_none() { env.push(("LANG", "en_US.UTF-8")) }
+    if run is .Some(r) { for e in r.task.env { env.push(e.clone()) } }
+    for line in bolt.servers.environment() {
+        let cut = line.find("=") ?? continue
+        let key = line[0..cut].clone()
+        if !env.view_of().any({ e => e.0 == key }) && key != "TERM" && key != "COLORTERM" && key != "TERM_PROGRAM" { env.push((key, line[cut + 1..line.len()].clone())) }
+    }
+    try {
+        let program = shell.clone()
+        let args: Vec<str> = ["-l"]
+        if run is .Some(r) { let (own, all) = r.launch(shell); program = own; args = all }
+        let x = ui.terminal.LocalSession.spawn_with_env(program, args, dir, size, env)?
+        s.open.push_linear(move x)
+        s.ids.push(id)
+        a.name_shell(id, std.path.file_name(shell) ?? shell)
+    } catch { std.sys.IoError { .. } => { a.warn("Can't start $shell"); a.shell_ended(id) } }
+}
+
+/// Where shell `i` is now; nothing when its program doesn't let us know.
+priv fn Shells.where_is(s: Shells, i: u64) -> str needs { Whereabouts } {
+    let room: Vec<u8> = Vec.filled(1024, 0)
+    let fd = s.open.view_linear()[i].wait_handle().as_raw_fd() ?? return ""
+    let n = Whereabouts.cwd(fd, mut room)
+    std.text.from_utf8_slice(room.view_of()[0..n]) ?? ""
+}
+
+/// Notes where each shell is now. One whose program doesn't let us know keeps the folder it had.
+pub fn Shells.note_cwds(s: Shells, mut a: bolt.app.App) needs { Whereabouts } {
+    for i in 0..s.ids.len() {
+        let dir = s.where_is(i)
+        if !dir.is_empty() { if a.term_at(s.ids[i]) is .Some((k, j)) { a.terms.panes[k].terms[j].cwd = dir } }
+    }
+}
+
+/// Its tab says the folder and the program, as in Bolt.
+priv fn Shells.entitle(s: Shells, i: u64, mut a: bolt.app.App) needs { Whereabouts } {
+    let room: [u8; 64] = [0; 64]
+    let fd = s.open.view_linear()[i].wait_handle().as_raw_fd() ?? return
+    let n = Whereabouts.job(fd, mut room)
+    let job = std.text.from_utf8_slice(room[0..n]) ?? ""
+    if a.term_at(s.ids[i]) is .Some((k, j)) { if a.terms.panes[k].terms[j].pid <= 0 { a.terms.panes[k].terms[j].pid = Whereabouts.shell(fd) } }
+    if !job.is_empty() { a.name_shell(s.ids[i], "${std.path.file_name(s.where_is(i)) ?? "/"} — $job") }
+}
+
+/// False when the shell has ended.
+priv fn Shells.read(mut s: Shells, i: u64, mut a: bolt.app.App) -> bool needs { Whereabouts, pty.PtySys, std.os.Libc } {
+    let from = std.perf.now_ns()
+    let room = std.bytes.Bytes.new()
+    let heard = false
+    defer if heard { s.entitle(i, mut a) }
+    while std.perf.now_ns() - from < TURN_NS {
+        room.clear()
+        let got = s.open.items[i].poll_read(mut room) catch { std.sys.IoError { .. } => .Eof }
+        if !room.is_empty() { heard = true; a.hear_shell(s.ids[i], room.view_of()) }
+        match got { .Ready(_) => (), .Pending => return true, .Eof => return false }
+    }
+    true
+}
+
+/// A task whose shell is silent has to say how it ended: for a second it is asked every turn. False when there is nothing more to wait for.
+priv fn Shells.waits(mut s: Shells, i: u64, mut a: bolt.app.App) -> bool needs { pty.PtySys } {
+    let id = s.ids[i]
+    let now = std.perf.now_ns()
+    let since = if s.late.view_of().find_index({ l => l.0 == id }) is .Some(k) { s.late[k].1 } else { s.late.push((id, now)); now }
+    let end = s.open.items[i].try_wait()
+    if end.is_none() && a.is_task(id) && now - since < WAIT_NS { return true }
+    s.late.retain { l => l.0 != id }
+    a.task_ended(id, if end is .Some(e) { e.code() } else { .None })
+    false
+}
+
+/// Sends `bytes` after what still waits. False when there is no room for them.
+priv fn Shells.write(mut s: Shells, i: u64, bytes: [u8]) -> bool needs { pty.PtySys, std.os.Libc } {
+    try { let _ = s.open.items[i].send(bytes)?; true } catch { std.sys.IoError { kind, .. } => !(kind is .WouldBlock) }
+}
+
+priv fn Shells.retire(mut s: Shells, id: u64) {
+    let i = s.at(id) ?? return
+    let _ = s.ids.try_remove(i)
+    if s.open.try_remove(i) is .Some(x) { s.ending.push_linear(move x) }
+}
+
+/// Closing hangs up and gives the shell two seconds: on a thread.
+priv fn Shells.end_closed(mut s: Shells) needs { pty.PtySys, std.os.Libc, std.sys.Threads } {
+    while s.ending.try_remove(0) is .Some(x) {
+        if bolt.program.thread(move x, { move x => { let _ = ui.terminal.LocalSession.close(move x) } }, { move x => { let _ = ui.terminal.LocalSession.kill_and_close(move x) } }) is .Some(t) { s.closers.push_linear(move t) }
+    }
+    let i: u64 = 0
+    while i < s.closers.len_linear() {
+        if !s.closers.view_linear()[i].is_finished() { i += 1; continue }
+        if s.closers.try_remove(i) is .Some(t) { std.sys.Thread.join(move t) }
+    }
+}

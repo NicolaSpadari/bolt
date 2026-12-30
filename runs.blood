@@ -1,0 +1,269 @@
+/// Running tasks: the list, the buttons beside the lines, the tabs of the terminals they run in. Nothing starts by itself. The rules are Bolt's.
+namespace bolt.app
+
+/// A task in a terminal: how it ended, and the line it was started from, as a file and a name.
+pub struct Run { pub task: bolt.tasks.Task, pub ended: Option<bool> = .None, spot: Option<(str, str)> = .None }
+
+pub struct Runs {
+    pub kits: Vec<bolt.tasks.Kit> = []
+    /// Folders asked about, and whether what is known of them has to be read again.
+    asked: Vec<str> = []
+    old: bool = false
+    /// What was run, the last at the end, each once.
+    past: Vec<Run> = []
+    /// What the list or the menu offers now.
+    offered: Vec<bolt.tasks.Task> = []
+    spot: Option<(str, str)> = .None
+    /// How what was started from a line went; nothing while it goes on.
+    pub marks: Vec<((str, str), Option<bool>)> = []
+}
+
+const PASTS: u64 = 50
+/// The button beside a line, and how far it is from the edge.
+const SPOT: f32 = 16.0
+const SPOT_X: f32 = 7.0
+
+/// The folder whose tasks a file has: its own, or the project when it is out of it.
+fn App.folder_with(a: App, path: str) -> str {
+    let dir = std.path.parent(path) ?? a.root.clone()
+    if under(dir, a.root) { dir } else { a.root.clone() }
+}
+
+fn App.kit(a: App, dir: str) -> Option<u64> { a.runs.kits.view_of().find_index({ k => k.dir == dir }) }
+
+fn App.want_kit(mut a: App, dir: str) {
+    if a.root.is_empty() || a.runs.asked.contains(dir) { return }
+    a.runs.asked.push(dir.clone())
+    a.asks.push(.Tasks { root: a.root.clone(), dir: dir.clone() })
+}
+
+pub fn App.take_kit(mut a: App, move k: bolt.tasks.Kit) {
+    a.runs.kits.retain { x => x.dir != k.dir }
+    a.runs.kits.push(move k)
+    for i in 0..a.files.len() { if a.has_spots(i) { a.repaint(i) } }
+    if a.finder.open && a.finder.kind() is .Tasks { a.renew_finder() }
+}
+
+/// Files that say what can be run have changed: what is known stays until the news.
+fn App.note_tasks(mut a: App, path: str) {
+    let name = std.path.file_name(path) ?? ""
+    if name == "package.json" || name == "pnpm-lock.yaml" || name == "yarn.lock" || path.ends_with("/.zed/tasks.json") || path.ends_with("/.vscode/tasks.json") { a.runs.old = true }
+}
+
+/// File `i` can have buttons beside its lines.
+fn App.has_spots(a: App, i: u64) -> bool {
+    let t = a.files[i]
+    !t.is_ghost() && !t.is_new() && (t.name == "package.json" || t.lang == "typescript" || t.lang == "tsx" || t.lang == "vue")
+}
+
+/// Asks what can be run around the files on screen. Every turn.
+fn App.watch_runs(mut a: App) {
+    if std.mem.replace(mut a.runs.old, false) { for dir in std.mem.take(mut a.runs.asked) { a.want_kit(dir) } }
+    for p in 0..a.panes.len() { let t = a.panes[p].tabs[a.panes[p].active].file; if a.has_spots(t) { a.want_kit(a.folder_with(a.files[t].path)) } }
+}
+
+/// What can be run from the lines on screen of pane `p`, when something can.
+fn App.find_spots(mut a: App, p: u64, from: u64, to: u64) -> Vec<bolt.syntax.Spot> needs { bolt.syntax.Sitter } {
+    let i = a.panes[p].tabs[a.panes[p].active].file
+    if !a.has_spots(i) || a.panes[p].tabs[a.panes[p].active].diff { return [] }
+    let k = a.kit(a.folder_with(a.files[i].path)) ?? return []
+    let tagged = a.runs.kits[k].tasks.view_of().any({ t => !t.tags.is_empty() })
+    if a.files[i].name != "package.json" && a.runs.kits[k].vitest.is_empty() && a.runs.kits[k].jest.is_empty() && !tagged { return [] }
+    a.engine.spots(a.files[i].tree, a.files[i].doc.text.bytes, from, to)
+}
+
+/// The buttons beside the lines of pane `p`, one for a line.
+fn App.spot_knobs(a: App, p: u64, mut out: Vec<Knob>) {
+    let tab = a.panes[p].tabs[a.panes[p].active]
+    if tab.runs.is_empty() || tab.diff { return }
+    let f = a.frame_of(p)
+    let d = a.files[tab.file].doc
+    let last: Option<u64> = .None
+    for s in tab.runs {
+        if s.at >= d.text.len() { break }
+        let line = d.text.line_of(s.at)
+        if last == .Some(line) || bolt.fold.covers(tab.folds.hidden, line) { continue }
+        last = .Some(line)
+        let y = f.text.y + a.line_y(p, line) - tab.top + (a.settings.line_height - SPOT) / 2.0
+        if y >= f.text.y && y + SPOT <= f.text.y + f.text.h { out.push(Knob { cmd: .RunLine(line), at: ui.Rect { x: f.text.x + SPOT_X, y, w: SPOT, h: SPOT } }) }
+    }
+}
+
+/// How what was started from a line of the pane went.
+pub fn App.spot_mark(a: App, p: u64, line: u64) -> Option<Option<bool>> {
+    let tab = a.panes[p].tabs[a.panes[p].active]
+    let d = a.files[tab.file].doc
+    for s in tab.runs { if s.at < d.text.len() { if d.text.line_of(s.at) == line {
+        for m in a.runs.marks { if m.0.0 == a.files[tab.file].path && m.0.1 == s.name { return .Some(m.1) } }
+        return .None
+    } } }
+    .None
+}
+
+pub fn App.run_of(a: App, id: u64) -> Option<bool> { if a.term_at(id) is .Some((p, i)) { if a.terms.panes[p].terms[i].run is .Some(r) { r.ended } else { .None } } else { .None } }
+
+pub fn App.pane_of(a: App, r: ui.Rect) -> u64 { a.pane_at(r.x, r.y) ?? a.pane }
+
+/// A name without its extension.
+fn stem(name: str) -> str { let ext = std.path.extension(name) ?? ""; if ext.is_empty() { name.clone() } else { name[0..name.len() - ext.len() - 1].clone() } }
+
+/// What the variables of a task are now. `name` is the one of the line it is started from.
+fn App.task_vars(a: App, name: Option<str>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = [("ZED_WORKTREE_ROOT", a.root.clone())]
+    if a.files.is_empty() { return out }
+    let t = a.files[a.here()]
+    if t.is_ghost() || t.is_new() { return out }
+    let c = t.doc.main()
+    let file = std.path.file_name(t.path) ?? ""
+    let dir = std.path.parent(t.path) ?? "/"
+    for x in [("ZED_FILE", t.path.clone()), ("ZED_FILENAME", file.clone()), ("ZED_STEM", stem(file)), ("ZED_DIRNAME", dir.clone()), ("ZED_ROW", "${t.doc.text.line_of(c.head) + 1}"), ("ZED_COLUMN", "${t.doc.col_of(c.head) + 1}"), ("ZED_LANGUAGE", a.language_name(a.here()))] { out.push(x.clone()) }
+    if under(t.path, a.root) {
+        out.push(("ZED_RELATIVE_FILE", a.short(t.path)))
+        out.push(("ZED_RELATIVE_DIR", if dir == a.root { "." } else { a.short(dir) }))
+    }
+    let picked = std.text.from_utf8_slice(t.doc.text.bytes.view_of()[c.lo()..c.hi()]) ?? ""
+    if !picked.trim().is_empty() { out.push(("ZED_SELECTED_TEXT", picked)) }
+    let around = a.crumbs(a.pane)
+    if name is .Some(n) { for key in ["ZED_SYMBOL", "ZED_CUSTOM_script"] { out.push((key.clone(), n.clone())) } } else if !around.is_empty() { out.push(("ZED_SYMBOL", around[around.len() - 1].0.clone())) }
+    out
+}
+
+/// What can be run from a line of the active file: what the project says for its kind first.
+fn App.line_tasks(a: App, line: u64) -> Vec<bolt.tasks.Task> {
+    let tab = a.panes[a.pane].tabs[a.panes[a.pane].active]
+    let t = a.files[tab.file]
+    let k = a.kit(a.folder_with(t.path)) ?? return []
+    let s = tab.runs.view_of().find_index({ s => s.at < t.doc.text.len() && t.doc.text.line_of(s.at) == line }) ?? return []
+    let name = tab.runs[s].name.clone()
+    let script = t.name == "package.json"
+    let vars = a.task_vars(.Some(name.clone()))
+    let out: Vec<bolt.tasks.Task> = []
+    for x in a.runs.kits[k].tasks { if x.tags.view_of().any({ g => if script { g == bolt.tasks.SCRIPT } else { bolt.tasks.is_test(g) } }) { if x.resolve(vars) is .Some(r) { out.push(r.clone()) } } }
+    if script { out.push(a.runs.kits[k].script(std.path.parent(t.path) ?? "", name)) } else { for x in a.runs.kits[k].tests(t.path, .Some(name)) { out.push(x.clone()) } }
+    out
+}
+
+/// The button of a line: what there is to run, or a menu when it is more than one thing.
+fn App.run_line(mut a: App, line: u64) {
+    let tasks = a.line_tasks(line)
+    if tasks.is_empty() { return }
+    let tab = a.panes[a.pane].tabs[a.panes[a.pane].active]
+    let t = a.files[tab.file]
+    let s = tab.runs.view_of().find_index({ s => s.at < t.doc.text.len() && t.doc.text.line_of(s.at) == line }) ?? return
+    let spot: Option<(str, str)> = .Some((t.path.clone(), tab.runs[s].name.clone()))
+    if tasks.len() == 1 { a.start_task(tasks[0], spot); return }
+    let (_, y) = a.point(a.frame(), t.doc.text.line_start(line))
+    a.actions.clear()
+    a.runs.spot = spot
+    a.open_context(a.frame().text.x + SPOT_X, y + a.settings.line_height, [.None for _ in tasks], "", [x.label.clone() for x in tasks])
+    a.runs.offered = tasks
+}
+
+pub fn App.line_tip(a: App, line: u64) -> str {
+    let tasks = a.line_tasks(line)
+    if tasks.len() == 1 { "Run ${tasks[0].label}" } else { "Run…" }
+}
+
+/// The list: what was run, the last first, then what the project has.
+fn App.open_tasks(mut a: App) {
+    if a.root.is_empty() { return }
+    a.open_finder("")
+    a.finder.fixed = .Some(.Tasks)
+    a.finder.hint = "Find a task to run"
+    a.runs.old = true
+    a.want_kit(a.tasks_folder())
+    a.refresh_finder()
+}
+
+fn App.tasks_folder(a: App) -> str { if a.files.is_empty() { a.root.clone() } else if a.files[a.here()].is_ghost() || a.files[a.here()].is_new() { a.root.clone() } else { a.folder_with(a.files[a.here()].path) } }
+
+fn App.task_lines(mut a: App) -> Vec<bolt.finder.Command> {
+    let all: Vec<bolt.tasks.Task> = [a.runs.past[a.runs.past.len() - 1 - i].task.clone() for i in 0..a.runs.past.len()]
+    if a.kit(a.tasks_folder()) is .Some(i) {
+        let k = a.runs.kits[i]
+        let vars = a.task_vars(.None)
+        let more: Vec<bolt.tasks.Task> = []
+        for t in k.tasks { if t.tags.is_empty() { if t.resolve(vars) is .Some(r) { more.push(r.clone()) } } }
+        for s in k.scripts { more.push(k.script(s.0, s.1)) }
+        if !a.files.is_empty() { let i = a.here(); if a.has_spots(i) && a.files[i].name != "package.json" { for t in k.tests(a.files[i].path, .None) { more.push(t.clone()) } } }
+        for t in more { if !all.view_of().any({ x => x.label == t.label }) { all.push(t.clone()) } }
+    }
+    let out: Vec<bolt.finder.Command> = [bolt.finder.Command { label: t.label.clone(), keys: "", detail: t.line(), from_start: true } for t in all]
+    a.runs.offered = move all
+    out
+}
+
+/// Line `n` of the list or of the menu.
+fn App.start_offered(mut a: App, n: u64) {
+    let spot = std.mem.take(mut a.runs.spot)
+    let all = std.mem.take(mut a.runs.offered)
+    if n < all.len() { a.start_task(all[n], spot) }
+}
+
+/// Runs a task in a terminal of its own, in the place of the last one with its name.
+fn App.start_task(mut a: App, task: bolt.tasks.Task, spot: Option<(str, str)> = .None) {
+    match task.save {
+        .All => a.effects.push(.Save(.All))
+        .Current => if !a.files.is_empty() { a.effects.push(.Save(.Stay)) }
+        .Nothing => ()
+    }
+    let (seat, open, shown) = (a.seat, a.panel.open, a.terms.shown)
+    a.bring_back()
+    let was: Option<(u64, u64)> = .None
+    if !task.fresh { for p in 0..a.terms.panes.len() { for i in 0..a.terms.panes[p].terms.len() { if a.terms.panes[p].terms[i].run is .Some(r) { if r.task.label == task.label { was = .Some((p, i)) } } } } }
+    if was is .Some((p, i)) { a.terms.at = p; a.terms.panes[p].at = i }
+    let run = Run { task: task.clone(), spot: spot.clone() }
+    a.runs.past.retain { r => r.task.label != task.label }
+    a.runs.past.push(run.clone())
+    if a.runs.past.len() > PASTS { let _ = a.runs.past.try_remove(0) }
+    a.new_terminal(if task.cwd.is_empty() { a.root } else { task.cwd }, .Some(run))
+    // The new one stands after the old one, which goes.
+    if was is .Some((p, i)) { a.end_shell(p, i) }
+    if spot is .Some(s) { a.mark_spot(s, .None) }
+    if !(task.reveal is .Always) { a.seat = seat }
+    if task.reveal is .Never { a.panel.open = open; a.terms.shown = shown }
+}
+
+fn App.mark_spot(mut a: App, spot: (str, str), ended: Option<bool>) {
+    a.runs.marks.retain { m => m.0 != spot }
+    a.runs.marks.push((spot.clone(), ended))
+}
+
+/// The task of the shell with the keyboard, else the last one; without any the list.
+fn App.rerun(mut a: App) {
+    if a.has_shell() { let p = a.terms.panes[a.terms.at]; let id = p.terms[p.at].id; if a.is_task(id) { a.rerun_tab(id); return } }
+    if a.runs.past.is_empty() { a.open_tasks(); return }
+    let r = a.runs.past[a.runs.past.len() - 1].clone()
+    a.start_task(r.task, r.spot)
+}
+
+fn App.rerun_tab(mut a: App, id: u64) {
+    let (p, i) = a.term_at(id) ?? return
+    let r = a.terms.panes[p].terms[i].run.clone() ?? return
+    a.start_task(r.task, r.spot)
+}
+
+/// The program of shell `id` has ended, with this code: the tab of a task stays and says how it went.
+pub fn App.task_ended(mut a: App, id: u64, code: Option<u32>) {
+    let (p, i) = a.term_at(id) ?? return
+    let r = a.terms.panes[p].terms[i].run.clone() ?? return
+    let fine = code == .Some(0)
+    let how = if fine { "finished successfully" } else if code is .Some(n) { "finished with exit code: $n" } else { "was interrupted" }
+    let said = if r.task.summary { "\r\n⏵ Task `${r.task.label}` $how" } else { "" }
+    if r.task.shows { said.push("\r\n⏵ Command: ${r.task.line()}") }
+    // Nobody reads the keys any more.
+    a.hear_shell(id, std.bytes.of_str("$said\x1b[?25l"))
+    r.ended = .Some(fine)
+    if r.spot is .Some(s) { a.mark_spot(s, .Some(fine)) }
+    let hides = r.task.hide is .Always || r.task.hide is .OnSuccess && fine
+    a.terms.panes[p].terms[i].run = .Some(r)
+    if hides { a.end_shell(p, i) }
+}
+
+/// What starts the task: a shell with the user's settings, and the line for it.
+pub fn Run.launch(r: Run, shell: str) -> (str, Vec<str>) {
+    let program = if r.task.shell.is_empty() { shell.clone() } else { r.task.shell[0].clone() }
+    let args: Vec<str> = [r.task.shell[i].clone() for i in 1..std.num.max(r.task.shell.len(), 1)]
+    for x in ["-i", "-c", r.task.line()] { args.push(x.clone()) }
+    (program, args)
+}

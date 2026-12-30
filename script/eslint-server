@@ -1,0 +1,17 @@
+#!/bin/sh
+# Builds servers/eslint/server.js, the server inside Microsoft's ESLint extension: it is not on npm. The result is in the repository;
+# run this only to move to another release.
+set -eu
+cd "$(dirname "$0")/.."
+tag=release/3.0.24
+commit=395c7bd36f2a81f3271bf2e303949d4358c231a1
+out="$PWD/servers/eslint"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+git clone -q --depth 1 --branch "$tag" https://github.com/microsoft/vscode-eslint.git "$work/src"
+[ "$(git -C "$work/src" rev-parse HEAD)" = "$commit" ] || { echo "$tag is not $commit any more" >&2; exit 1; }
+cd "$work/src/server"
+npm ci --silent --ignore-scripts --no-audit --no-fund
+mkdir -p "$out"
+NODE_PATH="$PWD/node_modules" npx --yes esbuild@0.25.12 src/eslintServer.ts --bundle --platform=node --format=cjs --target=node20 --minify-syntax --legal-comments=eof --outfile="$out/server.js"
+{ echo "server.js is built from github.com/microsoft/vscode-eslint, $tag, by script/eslint-server."; echo; cat ../License.txt; } > "$out/LICENSE"

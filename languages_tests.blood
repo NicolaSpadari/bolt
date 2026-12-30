@@ -1,0 +1,35 @@
+/// The languages that have colors and no server.
+namespace bolt.languages_tests
+
+/// The words of `text` with a style, as `word:style`.
+fn seen(name: str, text: str) -> str needs { std.sys.Fs, std.sys.Env, bolt.syntax.Sitter } {
+    let theme = bolt.theme.load(std.sys.Fs.read("assets/themes/bolt_dark.json") ?? []) catch { bolt.theme.Bad { .. } => return "no theme" }
+    let e = bolt.syntax.Engine.new("assets/languages", theme.names)
+    let t = bolt.syntax.Tree {}
+    let b = std.bytes.of_str(text)
+    e.parse(mut t, name, b)
+    let p = bolt.syntax.Paint {}
+    e.paint(t, b, 0, b.len(), mut p)
+    t.close()
+    if !e.faults.is_empty() { return std.text.join(e.faults, ", ") }
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < b.len() {
+        if p.styles[i] == 0 || b[i] <= ' ' { i += 1; continue }
+        let from = i
+        while i < b.len() && p.styles[i] == p.styles[from] && b[i] > ' ' { i += 1 }
+        out.push("${text[from..i]}:${theme.names[p.styles[from].to_u64() - 1]}")
+    }
+    std.text.join(out, " ")
+}
+
+test "Markdown with code, a shell script, TOML, a Dockerfile, an env file" {
+    provide { std.sys.Host, bolt.syntax.Sitter } {
+        assert seen("markdown", "# Title\n\nSome **bold** and `code`.\n\n```ts\nconst a = 1\n```\n") == "#:title Title:title **bold**:emphasis.strong `code`:text.literal ```:punctuation.markup ts:label const:keyword a:variable =:operator 1:number ```:punctuation.markup"
+        assert seen("markdown", "---\na: 1\n---\n- [ ] x\n").starts_with("---:")
+        assert seen("bash", "# why\nexport A=1\ncd \"$$HOME\" && ls -la\n") == "#:comment why:comment export:keyword A:variable =:operator 1:number cd:function.builtin \":string $$:operator HOME:variable \":string &&:operator ls:function -la:attribute"
+        assert seen("toml", "[a.b]\nc = \"d\" # e\n") == "[:punctuation.bracket a:type .:punctuation.delimiter b:type ]:punctuation.bracket c:property =:operator \"d\":string #:comment e:comment"
+        assert seen("dockerfile", "FROM node:20 AS build\nRUN echo hi\n") == "FROM:keyword node:type :20:string.special AS:keyword build:label RUN:keyword echo:function.builtin"
+        for (path, name) in [("/a/.env.local", "bash"), ("/a/Dockerfile", "dockerfile"), ("/a/README.md", "markdown"), ("/a/icon.svg", "html"), ("/a/x.toml", "toml"), ("/a/x.sql", "")] { assert bolt.syntax.language_of(path) == name }
+    }
+}

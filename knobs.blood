@@ -1,0 +1,213 @@
+/// The buttons around the text: title bar, tabs, path, and the right end of the status bar. One list says what each does and where it is;
+/// drawing, clicks and tooltips follow it. What they are and their order are Bolt's.
+namespace bolt.app
+
+/// Without a `text` it shows its icon. `on`: what it stands for is open. `off`: there is nothing to do.
+pub struct Knob { pub cmd: Cmd, pub at: ui.Rect, pub text: str = "", pub on: bool = false, pub off: bool = false }
+
+const KNOB: f32 = 20.63
+/// Between two of them, and at the sides of a text.
+const KNOB_GAP: f32 = 3.75
+const KNOB_EDGE: f32 = 5.63
+pub const NAV_W: f32 = 57.0
+pub const TOOLS_W: f32 = 81.0
+/// Narrower panes keep the room for their tabs.
+pub const KNOBS_LEAST: f32 = 260.0
+const NAME_MOST: u64 = 40
+
+/// How wide a small label is. Before the font has been measured, and out of ASCII, a guess.
+fn App.small_w(a: App, s: str) -> f32 {
+    let w: f32 = 0.0
+    for c in s.chars() { w += if c >= 32 && (c - 32).to_u64() < a.small.len() { a.small[(c - 32).to_u64()] } else { 6.2 } }
+    w
+}
+
+pub fn App.knobs(a: App) -> Vec<Knob> {
+    let out: Vec<Knob> = []
+    let name = std.path.file_name(a.root) ?? "Open Recent Project"
+    if name.len() > NAME_MOST { name = "${name[0..name.floor_char_boundary(NAME_MOST)]}…" }
+    out.push(Knob { cmd: .OpenRecent, at: ui.Rect { x: if a.full { 11.5 } else { 82.0 }, y: (TITLE_H - KNOB) / 2.0, w: a.small_w(name) + KNOB_GAP * 2.0, h: KNOB }, text: name })
+    out.push(Knob { cmd: .AppMenu, at: ui.Rect { x: a.w - KNOB - KNOB_GAP, y: (TITLE_H - KNOB) / 2.0, w: KNOB, h: KNOB } })
+    out.push(Knob { cmd: .ToggleTerminal, at: ui.Rect { x: a.w - TOGGLE_W + 8.0, y: a.h - STATUS_H + (STATUS_H + 1.0 - KNOB) / 2.0, w: KNOB, h: KNOB }, on: a.panel.open && a.terms.shown })
+    if a.panel.open && a.terms.shown && !a.zoomed { for p in 0..a.terms.panes.len() {
+        let b = a.term_bar(p)
+        row(mut out, [.NewTerminal, .TermSplits], b.x + b.w + KNOB_EDGE, b.y + (PANEL_TOP - KNOB) / 2.0)
+        // The sign of a task runs it again.
+        for i in 0..a.terms.panes[p].terms.len() {
+            let x = a.term_tab_left(p, i) + 6.5
+            if a.terms.panes[p].terms[i].run.is_some() && x >= b.x && x + KNOB <= b.x + b.w { out.push(Knob { cmd: .RerunTab(a.terms.panes[p].terms[i].id), at: ui.Rect { x, y: b.y + (PANEL_TOP - KNOB) / 2.0, w: KNOB, h: KNOB } }) }
+        }
+    } }
+    if a.files.is_empty() { return out }
+    for p in 0..a.panes.len() {
+        let f = a.frame_of(p)
+        if f.nav.w > 0.0 {
+            let y = f.nav.y + (TABS_H - 1.0 - KNOB) / 2.0
+            row(mut out, [.Back, .Forward], f.nav.x + KNOB_EDGE, y)
+        }
+        if f.tools.w > 0.0 { row(mut out, [.NewMenu, .SplitMenu, .ZoomPane], f.tools.x + KNOB_EDGE + 1.0, f.tools.y + (TABS_H - 1.0 - KNOB) / 2.0) }
+        if a.diff_bar(p, f) is .Some(b) { out.append_move(b.knobs.clone()); continue }
+        if !a.on_page(p) { a.spot_knobs(p, mut out) }
+        // A picture has no text to act on, a page has buttons of its own.
+        if f.whole.w < KNOBS_LEAST || a.on_page(p) || a.files[a.panes[p].tabs[a.panes[p].active].file].picture.is_some() { continue }
+        let cmds: Vec<Cmd> = if is_markdown(a.files[a.panes[p].tabs[a.panes[p].active].file].path) || is_svg(a.files[a.panes[p].tabs[a.panes[p].active].file].path) { [.Preview, .Find, .SelectionMenu, .ViewMenu] } else { [.Find, .SelectionMenu, .ViewMenu] }
+        if !a.settings.selections { cmds.retain { c => !(c is .SelectionMenu) } }
+        let n = cmds.len().to_f32()
+        row(mut out, cmds, f.crumbs.x + f.crumbs.w - 7.5 - KNOB * n - KNOB_GAP * (n - 1.0), f.crumbs.y + (CRUMBS_H - 1.0 - KNOB) / 2.0)
+    }
+    for k in mut out {
+        k.off = k.off || k.cmd is .Back && a.trail_at == 0 || k.cmd is .Forward && a.trail_at + 1 >= a.trail.len()
+        k.on = k.on || k.cmd is .ZoomPane && a.zoomed
+    }
+    let t = a.files[a.here()]
+    if t.picture.is_some() || a.on_page(a.pane) { return out }
+    if a.sign_box() is .Some(at) { out.push(Knob { cmd: .QuickFix, at }) }
+    let x = a.w - TOGGLE_W - KNOB_GAP
+    for (cmd, text) in [(Cmd.Language, a.language_name(a.here())), (Cmd.Line, a.caret_place())] {
+        let w = a.small_w(text) + KNOB_GAP * 2.0
+        x -= w
+        out.push(Knob { cmd, at: ui.Rect { x, y: a.h - STATUS_H + (STATUS_H + 1.0 - KNOB) / 2.0, w, h: KNOB }, text: text.clone() })
+        x -= KNOB_GAP
+    }
+    out
+}
+
+priv fn row(mut out: Vec<Knob>, cmds: Vec<Cmd>, x: f32, y: f32) { for i in 0..cmds.len() { out.push(Knob { cmd: cmds[i], at: ui.Rect { x: x + i.to_f32() * (KNOB + KNOB_GAP), y, w: KNOB, h: KNOB } }) } }
+
+/// `12:5 (2 selections, 3 lines, 40 characters)`, as in Bolt.
+pub fn App.caret_place(a: App) -> str {
+    let d = a.files[a.here()].doc
+    let at = d.main().head
+    let out = "${d.text.line_of(at) + 1}:${d.col_of(at) + 1}"
+    let lines: u64 = 0
+    let signs: u64 = 0
+    for c in d.carets {
+        if c.is_empty() { continue }
+        for b in d.text.bytes.view_of()[c.lo()..c.hi()] { if b & 0xC0 != 0x80 { signs += 1 } }
+        let last = d.text.line_of(c.hi())
+        lines += last - d.text.line_of(c.lo()) + (if c.hi() > d.text.line_start(last) { 1 } else { 0 })
+    }
+    let said: Vec<str> = []
+    if d.carets.len() > 1 { said.push("${d.carets.len()} selections") }
+    if lines > 1 { said.push("$lines lines") }
+    if signs > 0 { said.push("$signs character${if signs > 1 { "s" } else { "" }}") }
+    if said.is_empty() { out } else { "$out (${std.text.join(said, ", ")})" }
+}
+
+/// The languages by the names people know. The grammar of TSX reads JavaScript too: the extension tells them apart.
+const LANGUAGES: [(str, str); 14] = [("", "Plain Text"), ("css", "CSS"), ("dockerfile", "Dockerfile"), ("html", "HTML"), ("tsx", "JavaScript"), ("json", "JSON"), ("markdown", "Markdown"), ("scss", "SCSS"), ("bash", "Shell Script"), ("toml", "TOML"), ("tsx", "TSX"), ("typescript", "TypeScript"), ("vue", "Vue.js"), ("yaml", "YAML")]
+
+pub fn App.language_name(a: App, i: u64) -> str {
+    let t = a.files[i]
+    if t.lang == "tsx" { return if t.path.ends_with(".tsx") { "TSX" } else { "JavaScript" } }
+    for l in LANGUAGES { if l.0 == t.lang { return l.1.clone() } }
+    "Plain Text"
+}
+
+fn App.open_languages(mut a: App) {
+    if a.files.is_empty() { return }
+    a.open_finder("")
+    a.finder.fixed = .Some(.Languages)
+    a.finder.hint = "Select a language"
+    a.refresh_finder()
+    a.finder.pick = a.finder.lines.view_of().find_index({ l => l.label.ends_with(" (current)") }) ?? 0
+    a.finder.show_pick()
+}
+
+fn App.language_lines(a: App) -> Vec<bolt.finder.Command> { let now = a.language_name(a.here()); [bolt.finder.Command { label: if l.1 == now { "${l.1} (current)" } else { l.1.clone() }, keys: "" } for l in LANGUAGES] }
+
+/// Reads file `i` in another language, until it is closed.
+fn App.speak(mut a: App, i: u64, lang: str) needs { bolt.syntax.Sitter } {
+    a.files[i].guess = false
+    if a.files[i].lang == lang { return }
+    let path = a.files[i].path.clone()
+    for s in mut a.servers { if s.open.contains(path) { s.did_close(path) } }
+    a.files[i].problems.clear()
+    a.files[i].symbols.clear()
+    a.files[i].outlined = .None
+    a.relearn(i, lang)
+}
+
+/// Forgets what was read of the text in the language it had.
+fn App.relearn(mut a: App, i: u64, lang: str) needs { bolt.syntax.Sitter } {
+    if a.files[i].lang == lang { return }
+    a.files[i].tree.close()
+    a.files[i].tree = bolt.syntax.Tree {}
+    a.files[i].unparsed.clear()
+    a.files[i].parsed = 0
+    for p in mut a.panes { for t in mut p.tabs { if t.file == i { t.painted = 0 } } }
+    a.files[i].lang = lang.clone()
+}
+
+/// What each button opens under itself. `None` for the ones that act.
+fn App.knob_menu(a: App, c: Cmd) -> Option<Vec<Option<Cmd>>> {
+    match c {
+        .AppMenu => .Some([.Some(.Settings), .Some(.SettingsFile), .Some(.Keymap), .None, .Some(.About)])
+        .NewMenu => .Some([.Some(.NewText), .Some(.Files), .None, .Some(.Search(.Show)), .Some(.Globals), .None, .Some(.NewTerminal)])
+        .DiffBases => .Some([.Some(.DiffBase(n)) for n in 0..3u64])
+        .SplitMenu => .Some([.Some(.SplitRight), .Some(.SplitLeft), .Some(.SplitUp), .Some(.SplitDown)])
+        .TermSplits => .Some([.Some(.TermSplit(s)) for s in TERM_SPLITS])
+        .SelectionMenu => .Some([.Some(.SelectAll), .Some(.SelectNext), .Some(.Grow), .Some(.Shrink), .Some(.CaretAbove), .Some(.CaretBelow), .None, .Some(.Symbols), .Some(.Line), .None, .Some(.NextProblem), .Some(.PreviousProblem), .None, .Some(.NextChange), .Some(.PreviousChange), .None, .Some(.MoveUp), .Some(.MoveDown), .Some(.CopyDown)])
+        .ViewMenu => .Some([.Some(.SemanticColors), .Some(.InlayHints), .None, .Some(.Diagnostics), .None, .Some(.LineNumbers), .Some(.SelectionButton), .Some(.AutoHint), .None, .Some(.GitBlame), .Some(.BlameColumn)])
+        _ => .None
+    }
+}
+
+/// Whether a command turns something on and off, and how it is now.
+pub fn App.is_on(a: App, c: Cmd) -> Option<bool> { match c { .SemanticColors => .Some(a.settings.semantic), .LineNumbers => .Some(a.settings.numbers), .InlayHints => .Some(a.hints_on()), .GitBlame => .Some(a.settings.blame), .Diagnostics => .Some(a.settings.problems), .SelectionButton => .Some(a.settings.selections), .AutoHint => .Some(a.settings.auto_hint), .BlameColumn => .Some(a.blame_column), .DiffBase(n) => .Some(a.base_of(a.pane) == .Some(n)), _ => .None } }
+
+fn App.on_knob(mut a: App, ev: ui.InputEvent) -> bool needs { bolt.syntax.Sitter } {
+    if ev.kind is .Leave || ev.kind is .Move && !(a.drag is .Idle) { a.knob_hot = .None; return false }
+    if !(ev.kind is .Move) && !(ev.kind is .Down { button: .Left, .. }) { return false }
+    let knobs = a.knobs()
+    let over = knobs.view_of().find_index({ k => inside(k.at, ev.x, ev.y) })
+    if ev.kind is .Move { a.knob_hot = if over is .Some(i) { .Some((knobs[i].cmd, knobs[i].at.x, knobs[i].at.y)) } else { .None }; return false }
+    let k = knobs[over ?? return false].clone()
+    a.knob_hot = .None
+    a.menu.open = false
+    if k.off { return true }
+    if a.term_pane_at(ev.x, ev.y) is .Some(p) { a.show_term(p, a.terms.panes[p].at) }
+    if a.knob_menu(k.cmd) is .Some(items) { a.open_under(k.at, items); a.knob_hot = .Some((k.cmd, k.at.x, k.at.y)); return true }
+    if k.cmd is .Preview { a.run(if ev.mods.opt { .PreviewSide } else { .Preview }); return true }
+    if k.cmd is .OpenRecent { a.open_projects(.Some(k.at)); return true }
+    if k.cmd is .ToggleTerminal { if k.on { a.close_panel() } else { a.toggle_terminal() }; return true }
+    if !(k.cmd is .Find) { a.run(k.cmd) } else if a.panes[a.pane].find.open { a.close_find() } else { a.seat = .Text; a.run(.Find) }
+    true
+}
+
+pub fn App.knob_tip(a: App) -> Option<(str, ui.Rect)> {
+    let (cmd, x, y) = a.knob_hot?
+    if a.context.is_some() || a.finder.open { return .None }
+    let knobs = a.knobs()
+    let k = knobs[knobs.view_of().find_index({ k => k.cmd == cmd && k.at.x == x && k.at.y == y })?].clone()
+    let (said, _) = words(cmd)
+    let name = match cmd { .OpenRecent => "Recent Projects", .Find => "Buffer Search", .RunLine(line) => if a.pane_of(k.at) == a.pane { a.line_tip(line) } else { "Run…" }, .QuickFix => "Toggle Code Actions", .DiffBrief => if k.on { "Show Full File" } else { "Show Changes Only" }, .Preview => "Preview ${if is_svg(a.files[a.here()].path) { "SVG" } else { "Markdown" }}, ⌥ click to open it at the side", .ZoomPane => if a.zoomed { "Zoom Out" } else { "Zoom In" }, _ => said }
+    let keys = a.signs(cmd)
+    .Some((if keys.is_empty() { name } else { "$name  $keys" }, k.at))
+}
+
+/// The pane with the keyboard takes the whole window, or gives the room back.
+fn App.zoom_pane(mut a: App) { a.zoomed = !a.zoomed && !a.files.is_empty(); a.seat = .Text }
+
+/// The selections grow to what is around them in the syntax tree; `shrink` goes back.
+fn App.grow(mut a: App) needs { bolt.syntax.Sitter } {
+    let t = a.here()
+    let was = a.files[t].doc.carets.clone()
+    let now: Vec<bolt.doc.Caret> = [{ let (lo, hi) = a.engine.around(a.files[t].tree, c.lo(), c.hi()) ?? (0, a.files[t].doc.text.len()); bolt.doc.Caret { anchor: lo, head: hi } } for c in was]
+    if now == was { return }
+    if a.grown_to != was { a.grown.clear() }
+    a.grown.push(was)
+    a.files[t].doc.carets = now
+    a.files[t].doc.merge()
+    a.grown_to = a.files[t].doc.carets.clone()
+    a.after()
+}
+
+fn App.shrink(mut a: App) {
+    let t = a.here()
+    if a.grown_to != a.files[t].doc.carets { return }
+    let last = a.grown.try_pop() ?? return
+    a.files[t].doc.carets = last.clone()
+    a.grown_to = last
+    a.after()
+}

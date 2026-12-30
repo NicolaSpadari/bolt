@@ -1,0 +1,104 @@
+namespace bolt.text
+
+/// The bytes are contiguous, so the parser, search and language servers read them without a copy.
+pub struct Text { pub bytes: Vec<u8>, pub starts: Vec<u32> }
+
+@derive(Copy, Eq)
+pub struct Place { pub line: u64, pub col: u64 }
+
+pub fn Text.new(move bytes: Vec<u8>) -> Text {
+    let starts: Vec<u32> = [0]
+    let at: u64 = 0
+    while at < bytes.len() {
+        let hit = std.bytes.find_byte(bytes, at, bytes.len(), '\n')
+        if hit == bytes.len() { break }
+        at = hit + 1
+        starts.push(at.to_u32())
+    }
+    Text { bytes: move bytes, starts: move starts }
+}
+
+pub fn Text.len(t: Text) -> u64 { t.bytes.len() }
+
+pub fn Text.lines(t: Text) -> u64 { t.starts.len() }
+
+pub fn Text.line_start(t: Text, line: u64) -> u64 { t.starts[line].to_u64() }
+
+/// Without the line break.
+pub fn Text.line_end(t: Text, line: u64) -> u64 { if line + 1 < t.starts.len() { t.starts[line + 1].to_u64() - 1 } else { t.bytes.len() } }
+
+pub fn Text.line_of(t: Text, at: u64) -> u64 { std.slice.partition_point(t.starts.view_of()) { s => s.to_u64() <= at } - 1 }
+
+pub fn Text.place(t: Text, at: u64) -> Place {
+    let line = t.line_of(at)
+    Place { line, col: at - t.line_start(line) }
+}
+
+/// A language server counts columns in UTF-16 units.
+pub fn Text.col16(t: Text, at: u64) -> u64 {
+    let n: u64 = 0
+    for i in t.line_start(t.line_of(at))..at { n += units(t.bytes[i]) }
+    n
+}
+
+pub fn Text.at16(t: Text, line: u64, col: u64) -> u64 {
+    if line >= t.lines() { return t.len() }
+    let at = t.line_start(line)
+    let end = t.line_end(line)
+    let n: u64 = 0
+    while at < end && n < col {
+        n += units(t.bytes[at])
+        at = t.next(at)
+    }
+    at
+}
+
+priv fn units(b: u8) -> u64 { if b & 0xC0 == 0x80 { 0 } else if b >= 0xF0 { 2 } else { 1 } }
+
+priv fn splice<T: std.Copy + std.Clone>(mut v: Vec<T>, from: u64, to: u64, with: [T]) {
+    let old = v.len()
+    let tail = from + with.len()
+    if tail > to { for _ in to..tail { v.push(with[0].clone()) } }
+    v.copy_within(tail, to, old - to)
+    v.truncate(old + with.len() - (to - from))
+    for i in 0..with.len() { v[from + i] = with[i].clone() }
+}
+
+pub fn Text.edit(mut t: Text, from: u64, to: u64, with: [u8]) {
+    splice(mut t.bytes, from, to, with)
+    let first = std.slice.partition_point(t.starts.view_of()) { s => s.to_u64() <= from }
+    let last = std.slice.partition_point(t.starts.view_of()) { s => s.to_u64() <= to }
+    let fresh: Vec<u32> = []
+    for i in 0..with.len() { if with[i] == '\n' { fresh.push((from + i + 1).to_u32()) } }
+    splice(mut t.starts, first, last, fresh.view_of())
+    shift(mut t.starts, first + fresh.len(), with.len().to_u32(), (to - from).to_u32())
+}
+
+@overflow(wrap)
+priv fn shift(mut starts: Vec<u32>, from: u64, more: u32, less: u32) {
+    let by = more - less
+    for i in from..starts.len() { starts[i] = starts[i] + by }
+}
+
+/// The end of the character at `at` as it is seen: a joined emoji or a letter with its accents is one.
+pub fn Text.after(t: Text, at: u64) -> u64 {
+    if at + 1 < t.len() && t.bytes[at] < 0x80 && t.bytes[at + 1] < 0x80 { at + 1 } else { std.text.next_grapheme_bytes(t.bytes, at) }
+}
+
+pub fn Text.before(t: Text, at: u64) -> u64 {
+    if at > 1 && t.bytes[at - 1] < 0x80 { at - 1 } else { std.text.prev_grapheme_bytes(t.bytes, at) }
+}
+
+pub fn Text.next(t: Text, at: u64) -> u64 {
+    if at >= t.len() { return t.len() }
+    let i = at + 1
+    while i < t.len() && t.bytes[i] & 0xC0 == 0x80 { i += 1 }
+    i
+}
+
+pub fn Text.prev(t: Text, at: u64) -> u64 {
+    if at == 0 { return 0 }
+    let i = at - 1
+    while i > 0 && t.bytes[i] & 0xC0 == 0x80 { i -= 1 }
+    i
+}

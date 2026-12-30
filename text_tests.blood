@@ -1,0 +1,18 @@
+namespace bolt.text_tests
+
+test "an edit moves the line index like a fresh one" {
+    let t = bolt.text.Text.new(std.bytes.of_str("one\ntwo\nthree\n"))
+    let edits: Vec<(u64, u64, str)> = [(3, 4, " "), (0, 0, "a\nb\n"), (5, 9, ""), (2, 6, "x\ny\nz"), (0, 3, "\n")]
+    for e in edits {
+        t.edit(e.0, e.1, std.bytes.of_str(e.2))
+        let fresh = bolt.text.Text.new(t.bytes.clone())
+        assert t.starts == fresh.starts
+    }
+}
+
+test "UTF-16 columns" {
+    let t = bolt.text.Text.new(std.bytes.of_str("a\nè😀b"))
+    assert t.col16(t.len()) == 4
+    assert t.at16(1, 3) == 8
+    assert t.at16(9, 0) == t.len()
+}

@@ -1,0 +1,102 @@
+/// The servers of styles, markup and data, for real; run `npm ci` in `servers` first.
+namespace bolt.styles_tests
+
+fn event(move kind: ui.InputKind) -> ui.InputEvent { ui.InputEvent { kind: move kind, x: 0.0, y: 0.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, mods: ui.Mods {}, time_ns: 0 } }
+
+/// Opens a file with `text`, the caret where `|` is, and types `more`. Answers the first words offered, once `want` is among them.
+fn offered(name: str, text: str, more: str, want: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Threads, std.os.Libc, bolt.syntax.Sitter } fails { std.sys.IoError, std.sys.Nonzero, bolt.theme.Bad, std.os.Errno, NotFound } {
+    let t = std.r#test.TempDir.with_prefix("bolt")?
+    let link = t.path().clone()
+    defer std.r#test.TempDir.close_quiet(move t)
+    let dir = std.path.resolve(link)?
+    let _ = std.sys.Process.run(std.sys.Command { args: ["-s", std.path.resolve("servers/node_modules")?, "$dir/node_modules"], ..std.sys.command("/bin/ln") })?
+    if name.ends_with(".vue") { std.sys.write_text("$dir/main.css", "@import \"tailwindcss\";\n")? }
+    let at = text.find("|")?
+    std.sys.write_text("$dir/$name", text.replace("|", ""))?
+    let theme = bolt.theme.load(std.sys.Fs.read("assets/themes/bolt_dark.json")?)?
+    let engine = bolt.syntax.Engine.new("assets/languages", theme.names)
+    let a = bolt.app.App { theme: move theme, engine: move engine, root: dir.clone() }
+    a.open("$dir/$name")?
+    let mail = bolt.mail.Mail.open<bolt.mail.News>()?
+    defer bolt.mail.Mail.close(move mail)
+    let l = bolt.servers.Links.new()
+    defer bolt.servers.Links.close(move l)
+    a.files[0].doc.carets = [bolt.doc.Caret.at(at)]
+    let ok = false
+    // A server that is still reading the project has nothing to offer: the letters are typed again.
+    for k in 0..16 {
+        for i in 0..more.len() { bolt.app.update(mut a, .Input(event(.Text { text: more[i..i + 1].clone() }))) }
+        if bolt.servers_tests.wait_for(mut a, mut l, mail, { a => a.menu.open && a.menu.shown.view_of().any({ k => a.menu.items[k].label == want }) }, 700 + k * 200) { ok = true; break }
+        for _ in 0..more.len() { bolt.app.update(mut a, .Input(event(.Key { key: .Backspace, repeat: false }))) }
+    }
+    if !ok { return ["nothing: ${std.text.join(["${s.name} ${s.phase is .Ready}" for s in a.servers], ", ")}, ${a.menu.items.len()} ${a.menu.open} ${std.text.join([a.menu.items[k].label.clone() for k in a.menu.shown.view_of()[0..std.num.min(a.menu.shown.len(), 5)]], ",")} ${std.text.from_utf8_slice(a.files[0].doc.text.bytes.view_of()) ?? ""}"] }
+    let first = a.menu.items[a.menu.shown[0]]
+    let out: Vec<str> = [first.label.clone(), first.color.clone()]
+    bolt.app.update(mut a, .Input(event(.Key { key: .Enter, repeat: false })))
+    out.push(std.text.from_utf8_slice(a.files[0].doc.text.bytes.view_of()) ?? "")
+    out
+}
+
+/// The problems of a file, once there are `n`, or after a while.
+fn wrong(files: Vec<(str, str)>, n: u64) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Threads, std.os.Libc, bolt.syntax.Sitter } fails { std.sys.IoError, std.sys.Nonzero, bolt.theme.Bad, std.os.Errno } {
+    let t = std.r#test.TempDir.with_prefix("bolt")?
+    let link = t.path().clone()
+    defer std.r#test.TempDir.close_quiet(move t)
+    let dir = std.path.resolve(link)?
+    let _ = std.sys.Process.run(std.sys.Command { args: ["-s", std.path.resolve("servers/node_modules")?, "$dir/node_modules"], ..std.sys.command("/bin/ln") })?
+    for f in files { std.sys.write_text("$dir/${f.0}", f.1)? }
+    let theme = bolt.theme.load(std.sys.Fs.read("assets/themes/bolt_dark.json")?)?
+    let engine = bolt.syntax.Engine.new("assets/languages", theme.names)
+    let a = bolt.app.App { theme: move theme, engine: move engine, root: dir.clone() }
+    a.open("$dir/${files[0].0}")?
+    let mail = bolt.mail.Mail.open<bolt.mail.News>()?
+    defer bolt.mail.Mail.close(move mail)
+    let l = bolt.servers.Links.new()
+    defer bolt.servers.Links.close(move l)
+    let _ = bolt.servers_tests.wait_for(mut a, mut l, mail, { a => a.files[0].problems.len() >= n && n > 0 }, if n > 0 { 15000 } else { 5000 })
+    let _ = bolt.servers_tests.wait_for(mut a, mut l, mail, { _ => false }, 500)
+    let said: Vec<str> = ["${p.source}: ${p.text}" for p in a.files[0].problems]
+    said.sort()
+    std.text.join(said, "\n")
+}
+
+test "Tailwind's classes complete across dashes, in attributes and in `ui`" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live } {
+        if !std.sys.Fs.exists("servers/node_modules")? { return }
+        let plain = offered("a.vue", "<template>\n  <p class=\"flex |\" />\n</template>\n", "bg-red-50", "bg-red-500")?
+        assert plain.len() == 3
+        assert plain[0] == "bg-red-50"
+        assert plain[1].starts_with("#")
+        assert plain[2].contains("class=\"flex bg-red-50\"")
+        let ui = offered("a.vue", "<template>\n  <p :ui=\"{ base: '|' }\" />\n</template>\n", "items-ce", "items-center")?
+        assert ui.len() == 3
+        assert ui[2].contains("base: 'items-center'")
+    }
+}
+
+test "CSS, HTML and SCSS complete" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live } {
+        if !std.sys.Fs.exists("servers/node_modules")? { return }
+        for x in [("a.css", ".a { | }", "font-si", "font-size"), ("a.scss", ".a { .b { | } }", "font-si", "font-size"), ("a.html", "<body>\n|\n</body>", "<sect", "section")] {
+            let got = offered(x.0, x.1, x.2, x.3)?
+            assert got[0] == x.3
+        }
+    }
+}
+
+test "problems in CSS, SCSS, JSON and YAML, and from Stylelint" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live } {
+        if !std.sys.Fs.exists("servers/node_modules")? { return }
+        // The rules of Tailwind are no mistake, a wrong name still is.
+        assert wrong([("a.css", "@import \"tailwindcss\";\n@theme { --color-brand: red; }\n.a { @apply flex; colr: red }\n")], 1)? == "css: Unknown property: 'colr'"
+        assert wrong([("a.scss", ".a { .b { colr: red } }\n")], 1)?.contains("Unknown property: 'colr'")
+        assert wrong([("a.json", "{ \"a\": 1, }")], 1)?.contains("Trailing comma")
+        assert wrong([("tsconfig.json", "{\n  // why\n  \"files\": []\n}")], 0)? == ""
+        assert wrong([("a.yaml", "a: 1\na: 2\n")], 1)?.contains("unique")
+        assert wrong([("b.css", ".a { color: #ggg }\n"), (".stylelintrc.json", "{\"rules\":{\"color-no-invalid-hex\":true}}")], 2)?.contains("color-no-invalid-hex")
+    }
+}
+
+test "the settings of the servers are valid" {
+    for s in [bolt.servers.CSS, bolt.servers.HTML, bolt.servers.YAML, bolt.servers.JSON, bolt.servers.TAILWIND] { assert std.json.Value.parse(s)?.is_object() }
+}

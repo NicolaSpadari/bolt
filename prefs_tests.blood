@@ -1,0 +1,244 @@
+/// The settings by their table, and the page that shows them.
+namespace bolt.prefs_tests
+
+test "what the page writes is what is read" {
+    for p in bolt.prefs.TABLE {
+        let start = bolt.settings.Settings {}
+        let old = bolt.prefs.value(start, p.key)
+        let words: Vec<str> = match p.kind { .Switch | .Choice => p.words.split("|"), .Number { .. } => ["17"], .Text => ["Some \"name\""], .File { .. } => [] }
+        if !(p.kind is .File { .. } | .Text) { assert !old.is_empty() }
+        for w in words {
+            let new = p.take(w) ?? ""
+            let w = if p.key == "editor.tabSize" { "16" } else { w.clone() }
+            assert new == w
+            let text = bolt.jsonc.set(bolt.settings.EMPTY_SETTINGS, p.key, p.json(new)) ?? ""
+            assert bolt.prefs.value(bolt.settings.read(text)?, p.key) == w
+            assert bolt.jsonc.has(text, p.key)
+            assert bolt.jsonc.remove(text, p.key) == .Some(bolt.settings.EMPTY_SETTINGS)
+        }
+    }
+}
+
+test "every setting has its line" {
+    let keys: Vec<str> = [p.key.clone() for p in bolt.prefs.TABLE]
+    for l in bolt.settings.EMPTY_SETTINGS.lines() {
+        let l = l.trim()
+        if !l.starts_with("// \"") || !l.contains("\": ") { continue }
+        let key = l[4..l.find("\": ")?].clone()
+        assert keys.view_of().any({ k => k == key || k.starts_with("$key/") })
+    }
+}
+
+test "numbers stay in their limits" {
+    let size = bolt.prefs.TABLE[1]
+    assert size.take(" 13,5 ") == .Some("13.5") && size.take("400") == .Some("60") && size.take("x").is_none() && size.take("").is_none() && size.take("nan").is_none()
+    assert bolt.prefs.TABLE[3].take("2.6") == .Some("3")
+}
+
+test "the file is made, kept or refused" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("bolt")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert bolt.prefs.store("$dir/new/bolt", "editor.fontSize", "20") is .Done
+        let made = std.sys.Fs.read_text("$dir/new/bolt/settings.json")?
+        assert bolt.settings.read(made)?.font_size == 20.0 && made.contains("// \"editor.tabSize\"")
+        assert bolt.prefs.store("$dir/new/bolt", "editor.fontSize", "") is .Done
+        assert std.sys.Fs.read_text("$dir/new/bolt/settings.json")? == bolt.settings.EMPTY_SETTINGS
+        let odd: Vec<u8> = [0xff, '{', '}']
+        for bad in [std.bytes.of_str("{ \"a\": 1"), odd] {
+            std.sys.Fs.write("$dir/settings.json", bad.clone())?
+            assert bolt.prefs.store(dir, "editor.fontSize", "20") is .Broken
+            assert std.sys.Fs.read("$dir/settings.json")? == bad
+        }
+        std.sys.Fs.write("$dir/settings.json", [])?
+        assert bolt.prefs.store(dir, "iconify", "false") is .Done
+    }
+}
+
+/// Does what the window's loop would, and says what was asked for the settings.
+fn work(mut a: bolt.app.App) -> str needs { std.sys.Fs, std.os.Libc, bolt.syntax.Sitter } {
+    let out = ""
+    while !a.effects.is_empty() { for e in move std.mem.take(mut a.effects) { match move e {
+        .Open { path, keep, .. } => a.open(path, keep) catch { std.sys.IoError { .. } => out.push("no ") }
+        .Set(key, value) => {
+            out.push("$key=$value ")
+            if bolt.prefs.store(a.config, key, value) is .Broken { out.push("broken ") }
+            a.note_prefs(std.sys.Fs.read_text("${a.config}/settings.json") ?? "")
+        }
+        .Config(keys) => out.push(if keys { "keys " } else { "file " })
+        _ => ()
+    } } }
+    out.trim().clone()
+}
+
+fn send(mut a: bolt.app.App, kind: ui.InputKind, x: f32 = 0.0, y: f32 = 0.0, mods: ui.Mods = ui.Mods {}) needs { std.sys.Fs, bolt.syntax.Sitter } {
+    bolt.app.update(mut a, .Input(ui.InputEvent { kind: kind.clone(), x, y, rect: ui.Rect { x: 0.0, y: 0.0, w: 1200.0, h: 800.0 }, mods, time_ns: 0 }))
+}
+
+fn key(mut a: bolt.app.App, k: ui.KeyIn, mods: ui.Mods = ui.Mods {}) -> str needs { std.sys.Fs, std.os.Libc, bolt.syntax.Sitter } { send(mut a, .Key { key: k, repeat: false }, 0.0, 0.0, mods); work(mut a) }
+
+fn index(name: str) -> u64 { bolt.prefs.TABLE[0..].find_index({ p => p.key == name }) ?? 99 }
+
+fn click(mut a: bolt.app.App, s: bolt.app.Stop) -> str needs { std.sys.Fs, std.os.Libc, bolt.syntax.Sitter } {
+    for x in a.pref_plan(a.frame()).spots { if x.0 == s {
+        let (cx, cy) = (x.1.x + x.1.w / 2.0, x.1.y + x.1.h / 2.0)
+        send(mut a, .Move, cx, cy)
+        assert a.pref_hot() is .Some(_) && !(a.cursor() is .Default)
+        send(mut a, .Down { button: .Left, clicks: 1 }, cx, cy)
+        send(mut a, .Up { button: .Left }, cx, cy)
+        return work(mut a)
+    } }
+    "not there"
+}
+
+/// Over what is in the field.
+fn typed(mut a: bolt.app.App, text: str) needs { std.sys.Fs, bolt.syntax.Sitter } {
+    let f = if a.focus() == .Pref(0) { a.prefs.query.clone() } else { a.prefs.own.clone() }
+    f.select_all()
+    bolt.app.update(mut a, .Preferred(ui.FieldChange { operation: .Type, selection: f.selection, text: text.clone(), time_ns: 0, basis: .None }))
+}
+
+fn shown(a: bolt.app.App) -> str { std.text.join([bolt.prefs.TABLE[l.pref].title.clone() for l in a.pref_plan(a.frame()).lines], ", ") }
+
+fn page(start: str, body: |mut bolt.app.App, str| -> ()) needs { std.sys.Env, std.sys.Fs, std.os.Libc, bolt.syntax.Sitter } fails { std.sys.IoError } {
+    let t = std.r#test.TempDir.with_prefix("bolt")?
+    let dir = t.path().clone()
+    defer std.r#test.TempDir.close_quiet(move t)
+    std.sys.Fs.write("$dir/a.txt", std.bytes.of_str("words"))?
+    std.sys.Fs.write("$dir/settings.json", std.bytes.of_str(start))?
+    let a = bolt.app.App { theme: bolt.theme.Theme {}, engine: bolt.syntax.Engine.new("assets/languages", []), config: dir.clone(), focused: true }
+    a.start(dir)
+    a.note_prefs(start)
+    a.open("$dir/a.txt")?
+    let _ = key(mut a, .Char { ch: ',' }, ui.Mods { cmd: true })
+    body(mut a, "$dir/settings.json")
+    for f in mut a.files { f.tree.close() }
+}
+
+test "the page is a tab that disk, servers and texts leave alone" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        page("") { mut a, _ =>
+            assert a.files[a.here()].name == "Settings" && a.panes[0].tabs.len() == 2 && a.focus() == .Pref(0)
+            // The same keys go on to the file, the other ones always do.
+            assert key(mut a, .Char { ch: ',' }, ui.Mods { cmd: true }) == "file"
+            assert key(mut a, .Char { ch: ',' }, ui.Mods { cmd: true, opt: true }) == "file"
+            a.recheck()
+            assert !a.files[a.here()].gone && a.followed().files.is_empty()
+            send(mut a, .Text { text: "x" })
+            assert !a.files[a.here()].doc.is_dirty()
+            a.run(.Find)
+            assert a.focus() == .Pref(0) && !a.panes[0].find.open
+            let s = a.remember()
+            assert s.panes[0].tabs[1].path == bolt.app.PREFS
+            a.run(.CloseTab)
+            assert a.files.len() == 1 && a.focus() is .Main
+            a.run(.Reopen)
+            let _ = work(mut a)
+            assert a.on_prefs(0)
+        }?
+    }
+}
+
+test "the mouse changes settings, and the file keeps the rest" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        page("{\n\t// mine\n\t\"editor.fontSize\": 15, // large\n}\n") { mut a, path =>
+            assert click(mut a, .More(index("editor.fontSize"))) == "editor.fontSize=16"
+            assert (std.sys.Fs.read_text(path) ?? "") == "{\n\t// mine\n\t\"editor.fontSize\": 16, // large\n}\n"
+            assert click(mut a, .Control(index("editor.insertSpaces"))) == "editor.insertSpaces=true"
+            assert click(mut a, .Control(index("editor.insertSpaces"))) == "editor.insertSpaces="
+            assert click(mut a, .Control(index("editor.insertSpaces"))) == "editor.insertSpaces=true"
+            assert click(mut a, .Reset(index("editor.insertSpaces"))) == "editor.insertSpaces="
+            assert click(mut a, .Reset(index("editor.insertSpaces"))) == "not there"
+            // Typed, and left with a click elsewhere.
+            assert click(mut a, .Control(index("editor.fontSize"))) == "" && a.focus() == .Pref(index("editor.fontSize") + 1)
+            typed(mut a, "20")
+            assert click(mut a, .Section(2)) == "editor.fontSize=20"
+            let plan = a.pref_plan(a.frame())
+            assert plan.section == 2 && std.f32.abs(plan.starts[2].1 - plan.room.y) < 0.01 && a.panes[0].tabs[1].top > 0.0
+            assert click(mut a, .Part(index("editor.codeActionsOnSave/source.fixAll"), 2)) == "editor.codeActionsOnSave/source.fixAll=\"never\""
+            assert a.prefs.mine.fix is .Never
+            assert click(mut a, .Json) == "file"
+            // What is above the settings covers them; the bar can be dragged to the end.
+            let plan = a.pref_plan(a.frame())
+            send(mut a, .Down { button: .Left, clicks: 1 }, plan.thumb.x + 5.0, plan.thumb.y + 5.0)
+            send(mut a, .Move, plan.thumb.x + 5.0, 2000.0)
+            send(mut a, .Up { button: .Left }, plan.thumb.x + 5.0, 2000.0)
+            let plan = a.pref_plan(a.frame())
+            assert plan.top == plan.most && a.drag is .Idle
+            send(mut a, .Wheel { dx: 0.0, dy: -5000.0, precise: true }, plan.room.x + 5.0, plan.room.y + 5.0)
+            assert a.pref_plan(a.frame()).top == 0.0
+        }?
+    }
+}
+
+test "the keyboard goes everywhere" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        page("{}") { mut a, _ =>
+            typed(mut a, "SAVE fix")
+            assert shown(a) == "Fix on Save, Format on Save"
+            typed(mut a, "zzz")
+            assert shown(a) == ""
+            typed(mut a, "size tab")
+            assert shown(a) == "Tab Size"
+            // From the search to the settings, and up and down in a number.
+            bolt.app.update(mut a, .Pressed(.Down))
+            assert a.focus() == .Pref(index("editor.tabSize") + 1) && a.prefs.own.value == "4"
+            bolt.app.update(mut a, .Pressed(.Up))
+            assert work(mut a) == "editor.tabSize=5" && a.prefs.own.value == "5"
+            typed(mut a, "99")
+            bolt.app.update(mut a, .Pressed(.Escape))
+            assert work(mut a) == "" && a.focus() is .Main && a.prefs.at == .Some(.Control(index("editor.tabSize")))
+            assert key(mut a, .Tab) == "" && a.prefs.at == .Some(.Reset(index("editor.tabSize")))
+            assert key(mut a, .Space) == "editor.tabSize="
+            // Out of the last one and around: search, sections, button.
+            bolt.app.update(mut a, .Stroll(true))
+            assert a.focus() == .Pref(0)
+            bolt.app.update(mut a, .Pressed(.Escape))
+            assert a.prefs.query.value.is_empty() && a.focus() == .Pref(0)
+            bolt.app.update(mut a, .Stroll(true))
+            assert a.prefs.at == .Some(.Section(0)) && a.focus() is .Main
+            let _ = key(mut a, .Down)
+            let _ = key(mut a, .Right)
+            assert a.focus() == .Pref(index("editor.tabSize") + 1)
+            typed(mut a, "abc")
+            bolt.app.update(mut a, .Stroll(true))
+            assert work(mut a) == "" && a.prefs.at == .Some(.Control(index("editor.insertSpaces")))
+            assert key(mut a, .Space) == "editor.insertSpaces=true"
+            assert key(mut a, .Down) == "" && key(mut a, .Left) == "editor.lineNumbers=\"off\""
+            for _ in 0..40 { if a.prefs.at == .Some(.Control(index("editor.codeActionsOnSave/source.fixAll"))) { break }; let _ = key(mut a, .Down) }
+            assert key(mut a, .Right) == "editor.codeActionsOnSave/source.fixAll=\"explicit\"" && key(mut a, .Left) == "editor.codeActionsOnSave/source.fixAll="
+            // The one with the keyboard is on screen.
+            let plan = a.pref_plan(a.frame())
+            for l in plan.lines { if l.pref == index("editor.codeActionsOnSave/source.fixAll") { assert l.at.y >= plan.room.y && l.at.y + l.at.h <= plan.room.y + plan.room.h } }
+            assert key(mut a, .Escape) == "" && a.prefs.at.is_none()
+            let _ = key(mut a, .End)
+            let plan = a.pref_plan(a.frame())
+            assert plan.top == plan.most
+        }?
+    }
+}
+
+test "a file with a mistake is said and left alone" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        page("{ \"iconify\": ") { mut a, path =>
+            assert a.prefs.broken
+            assert click(mut a, .Control(index("editor.insertSpaces"))) == "editor.insertSpaces=true broken"
+            assert (std.sys.Fs.read_text(path) ?? "") == "{ \"iconify\": "
+            assert click(mut a, .Json) == "file"
+        }?
+    }
+}
+
+test "a setting back at its usual value leaves the file, and one that says it has nothing to reset" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        page("{\n\t\"editor.fontSize\": 14\n}\n") { mut a, path =>
+            let size = index("editor.fontSize")
+            assert click(mut a, .Reset(size)) == "not there"
+            let _ = click(mut a, .More(size))
+            assert (std.sys.Fs.read_text(path) ?? "").contains("15")
+            let _ = click(mut a, .Less(size))
+            assert !(std.sys.Fs.read_text(path) ?? "").contains("fontSize") && click(mut a, .Reset(size)) == "not there"
+        }?
+    }
+}

@@ -1,0 +1,65 @@
+/// What saving does to the text by itself, before the linters and the formatter: no spaces at the end of lines, one line break at the end of
+/// the file. The rules are Zed's; as in VS Code when it saves by itself, nothing goes before a caret.
+namespace bolt.doc
+
+/// The edits that tidy the text up. `last` also takes away the empty lines at the end.
+pub fn Doc.tidied(d: Doc, trim: bool, last: bool) -> Vec<Patch> {
+    let b = d.text.bytes.view_of()
+    let out: Vec<Patch> = []
+    // From here on there is only what the end of the text is made of.
+    let tail = b.len
+    if last && b.len > 0 {
+        while tail > 0 && class(b[tail - 1]) == 0 { tail -= 1 }
+        for c in d.carets { tail = std.num.max(tail, c.hi()) }
+    }
+    if trim { for line in 0..d.text.lines() {
+        let end = d.text.line_end(line)
+        if end > tail { break }
+        let from = end
+        while from > 0 && (b[from - 1] == ' ' || b[from - 1] == '\t') { from -= 1 }
+        if from == end { continue }
+        for c in d.carets { for at in [c.anchor, c.head] { if at > from && at <= end { from = at } } }
+        if from < end { out.push(Patch { from, to: end, text: [] }) }
+    } }
+    if !last || b.len == 0 { return out }
+    // A caret may stand on an empty line at the end: then there is a line break already.
+    let want: Vec<u8> = if tail > 0 && b[tail - 1] == '\n' { [] } else { ['\n'] }
+    if b[tail..b.len] != want.view_of() { out.push(Patch { from: tail, to: b.len, text: move want }) }
+    out
+}
+
+namespace bolt.app
+
+/// How the project wants the text of file `i` indented: before what the text shows.
+fn App.guide(mut a: App, i: u64) needs { std.sys.Fs } {
+    if a.files[i].is_ghost() || a.files[i].is_new() || a.files[i].picture.is_some() { return }
+    let r = bolt.editorconfig.rules(a.files[i].path)
+    let own = a.rules(i)
+    let tabs = if r.tabs is .None { own.tabs } else { r.tabs }
+    // A project that says only how wide a tab is doesn't change the step of a text indented with spaces.
+    let wide = own.tab is .Some(_) && (own.tabs is .Some(_) || !a.files[i].doc.soft_tabs)
+    let tab = if r.tab is .None && wide { own.tab } else { r.tab }
+    if tab is .Some(n) { a.files[i].doc.tab = n }
+    if tabs is .Some(on) { a.files[i].doc.soft_tabs = !on }
+}
+
+/// Tidies file `i` up, about to be saved as `path`: what it does is a step of its own.
+fn App.tidy(mut a: App, i: u64, path: str) needs { std.sys.Fs } {
+    if a.files[i].is_ghost() || a.files[i].doc.locked || a.files[i].picture.is_some() { return }
+    let r = bolt.editorconfig.rules(path)
+    if r.crlf is .Some(on) { a.files[i].doc.crlf = on }
+    let own = a.rules_for(path, bolt.syntax.language_of(path))
+    // `.editorconfig` doesn't turn on again what is off, as in Markdown.
+    let made = a.files[i].doc.tidied(own.trim && (r.trim ?? true), r.last ?? own.last)
+    if !made.is_empty() { a.also(i, move made, .Apart) }
+}
+
+/// Saving is one step to undo, whatever has a part in it. `was` is the version of the text before the last of them.
+fn App.one_step(mut a: App, path: str, was: u64) {
+    let i = a.files.view_of().find_index({ t => t.path == path }) ?? return
+    let k = a.saves.view_of().find_index({ s => s.path == path }) ?? return
+    let now = a.files[i].doc.version
+    if now == was { return }
+    if a.saves[k].ours == .Some(was) { a.files[i].doc.fuse() }
+    a.saves[k].ours = .Some(now)
+}

@@ -1,0 +1,146 @@
+/// The symbols of a file and of the project, as the language servers tell them: lists to go through, and the path bar.
+namespace bolt.app
+
+/// At most this many pieces show in the path bar, the path included.
+const CRUMBS: u64 = 12
+
+/// Asks for the symbols of file `i`, when their text is not the one they were told for. The server with the
+/// fewest languages answers: it knows them best.
+fn App.ask_symbols(mut a: App, i: u64) {
+    if a.files[i].outlined == .Some(a.files[i].doc.version) { return }
+    let path = a.files[i].path.clone()
+    let version = a.files[i].doc.version
+    let who: Option<u64> = .None
+    for k in 0..a.servers.len() {
+        if !a.servers[k].speaks(a.files[i].lang) || !(a.servers[k].lists || a.servers[k].phase is .Starting) || !a.serves(k, i) { continue }
+        if a.servers[k].langs.len() < (if who is .Some(w) { a.servers[w].langs.len() } else { std.u64.MAX }) { who = .Some(k) }
+    }
+    // One that is starting is asked when it is ready.
+    if who is .Some(k) { if a.servers[k].open.contains(path) && a.servers[k].phase is .Ready { a.servers[k].symbols(path, version) } }
+}
+
+fn App.take_symbols(mut a: App, path: str, version: u64, move list: Vec<bolt.lsp.Symbol>) {
+    let i = a.files.view_of().find_index({ t => t.path == path }) ?? return
+    if a.files[i].doc.version != version { return }
+    a.files[i].symbols = move list
+    a.files[i].outlined = .Some(version)
+    if a.finder.open && a.finder.kind() is .Symbols && i == a.here() { a.refresh_finder(); if a.finder.field.value == "@" { a.pick_around() } }
+}
+
+/// The symbols around a byte of file `i`, the outermost first.
+fn App.around(a: App, i: u64, at: u64) -> Vec<u64> {
+    let t = a.files[i].doc.text
+    let line = t.line_of(at)
+    let col = t.col16(at)
+    let out: Vec<u64> = []
+    let all = a.files[i].symbols
+    for k in 0..all.len() {
+        if all[k].depth != out.len() || !all[k].at.holds(line, col) { continue }
+        out.push(k)
+    }
+    out
+}
+
+/// Picks the symbol at the caret in the whole list.
+fn App.pick_around(mut a: App) {
+    let chain = a.around(a.here(), a.files[a.here()].doc.main().head)
+    let k = chain.try_pop() ?? return
+    if k >= a.finder.lines.len() { return }
+    a.finder.pick = k
+    if k >= bolt.finder.ROWS { a.finder.scroll((k + 1 - bolt.finder.ROWS / 2).to_f32() * bolt.finder.ROW_H) }
+}
+
+/// What the path bar of pane `p` shows after the path: names, and the syntax style of each.
+pub fn App.crumbs(a: App, p: u64) -> Vec<(str, str)> {
+    let t = a.panes[p].tabs[a.panes[p].active]
+    if a.files[t.file].symbols.is_empty() || t.page.is_some() { return [] }
+    let carets = if p == a.pane { a.files[t.file].doc.carets } else { t.carets }
+    if carets.is_empty() { return [] }
+    let chain = a.around(t.file, std.num.min(carets[carets.len() - 1].head, a.files[t.file].doc.text.len()))
+    let all: Vec<(str, str)> = [(a.files[t.file].symbols[k].name.clone(), ink(a.files[t.file].symbols[k].kind)) for k in chain]
+    if all.len() < CRUMBS { return all }
+    let half = (CRUMBS - 2) / 2
+    let out: Vec<(str, str)> = [all[k].clone() for k in 0..half]
+    out.push(("⋯", ""))
+    for k in all.len() - half..all.len() { out.push(all[k].clone()) }
+    out
+}
+
+/// A click on the path bar lists the symbols, the other button copies the path.
+fn App.on_crumbs(mut a: App, ev: ui.InputEvent) -> bool {
+    let .Down { button, .. } = ev.kind else { return false }
+    if a.files.is_empty() || !inside(a.frame().crumbs, ev.x, ev.y) { return false }
+    if button is .Left { if !a.page_tool(ev.x) { a.open_symbols() } } else if button is .Right { a.effects.push(.Copy(a.files[a.here()].path.clone())); a.note = "Path copied" }
+    true
+}
+
+/// The syntax style of a kind of symbol.
+fn ink(kind: u64) -> str {
+    match kind {
+        5 | 10 | 11 | 23 | 26 => "type"
+        6 | 9 | 12 => "function"
+        7 | 8 | 20 | 24 => "property"
+        14 | 22 => "constant"
+        15 => "string"
+        2 | 3 | 4 | 19 => "tag"
+        _ => "variable"
+    }
+}
+
+/// The lines of the finder for the symbols of the active file. Without a query they stand as in the file.
+fn App.symbol_lines(a: App) -> Vec<bolt.finder.Command> {
+    if a.files.is_empty() { return [] }
+    let seeking = a.finder.field.value.trim().len() > 1
+    [bolt.finder.Command { label: s.name.clone(), keys: "", detail: if seeking { s.owner.clone() } else { s.detail.clone() }, depth: if seeking { 0 } else { s.depth }, ink: ink(s.kind) } for s in a.files[a.here()].symbols]
+}
+
+fn App.global_lines(a: App) -> Vec<bolt.finder.Command> {
+    [bolt.finder.Command { label: g.name.clone(), keys: "", detail: if g.owner.is_empty() { a.short(g.path) } else { "${g.owner}  ${a.short(g.path)}" }, ink: ink(g.kind) } for g in a.globals]
+}
+
+/// Asks the project for what is typed. One question at a time: what is typed meanwhile is asked when the answers are in.
+fn App.ask_globals(mut a: App) {
+    if !a.finder.open || !(a.finder.kind() is .Globals) || a.globals_left > 0 { return }
+    let query = a.finder.field.value[1..a.finder.field.value.len()].trim().clone()
+    if query == a.globals_of { return }
+    a.globals_of = query.clone()
+    a.globals_new.clear()
+    if query.is_empty() { a.globals.clear(); return }
+    for s in mut a.servers { if s.finds && s.phase is .Ready && !s.open.is_empty() { s.find(query); a.globals_left += 1 } }
+}
+
+/// An answer, or none when a server stopped.
+fn App.take_globals(mut a: App, move list: Vec<bolt.lsp.Symbol>) {
+    if a.globals_left == 0 { return }
+    for g in move list { if !a.globals_new.view_of().any({ o => o.name == g.name && o.path == g.path && o.at == g.at }) { a.globals_new.push(move g) } }
+    a.globals_left -= 1
+    if a.globals_left > 0 { return }
+    a.globals = std.mem.take(mut a.globals_new)
+    if a.finder.open && a.finder.kind() is .Globals { a.refresh_finder() }
+}
+
+/// Shows the line the finder is about, without moving the caret.
+fn App.peek(mut a: App) {
+    a.peeked = .None
+    if a.files.is_empty() || a.files[a.here()].picture.is_some() { return }
+    let row: Option<u64> = match a.finder.kind() {
+        .Line => { let (line, _, _) = a.finder.goal(); if line == 0 { .None } else { .Some(line - 1) } }
+        .Symbols => if a.finder.pick < a.finder.lines.len() { .Some(a.files[a.here()].symbols[a.finder.lines[a.finder.pick].at].name_at.line) } else { .None }
+        _ => .None
+    }
+    let row = std.num.min(row ?? return, a.files[a.here()].doc.text.lines() - 1)
+    a.peeked = .Some(row)
+    let y = a.line_y(a.pane, row)
+    let h = a.frame().text.h
+    let (top, _) = a.scrolled(a.pane)
+    if y < top || y + a.settings.line_height * 2.0 > top + h { a.scroll_to(a.pane, y - h / 2.0, 0.0) }
+}
+
+/// Closes the finder. `back`: nothing was chosen, the text goes where it was.
+fn App.close_finder(mut a: App, back: bool) {
+    if !a.finder.open { return }
+    a.finder.open = false
+    a.peeked = .None
+    let .Some((path, top, left)) = a.finder.from else { return }
+    if back && !a.files.is_empty() && path == a.files[a.here()].path { a.scroll_to(a.pane, top, left) }
+}

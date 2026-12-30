@@ -1,0 +1,45 @@
+/// Who wrote each line, in a column before the numbers. Measures and rules are Bolt's: the commit, the author, how long ago.
+namespace bolt.app
+
+/// Characters of a name, of a commit, of the longest `ago`.
+const AUTHOR: u64 = 20
+const SHORT: u64 = 7
+const AGO: u64 = 14
+const BLAME_GAP: f32 = 7.5
+
+/// How wide the column is in pane `p`: nothing until git has answered.
+pub fn App.blame_w(a: App, p: u64) -> f32 {
+    if !a.blame_column || a.files.is_empty() { return 0.0 }
+    let t = a.panes[p].tabs[a.panes[p].active]
+    let m = a.files[t.file].match_
+    if t.page.is_some() || m.authors.is_empty() { return 0.0 }
+    std.f32.round((std.num.min(m.widest, AUTHOR) + SHORT + AGO).to_f32() * a.cell + BLAME_GAP * 3.0)
+}
+
+/// What the column says of a line: the commit, its author, when.
+pub fn App.blame_entry(a: App, file: u64, line: u64) -> Option<(str, str, str)> {
+    let c = a.commit_in(file, line)?
+    let name = if c.author.is_empty() { "<no name>" } else if std.text.str_width(c.author) > AUTHOR { "${cut_to(c.author, AUTHOR - 1)}…" } else { c.author.clone() }
+    .Some((c.oid[0..std.num.min(c.oid.len(), SHORT)].clone(), name, ago(c.time, a.wall)))
+}
+
+fn cut_to(s: str, most: u64) -> str {
+    let n: u64 = 0
+    let end: u64 = 0
+    for c in s.chars() { if n == most { break }; let one = ""; std.text.push_char(mut one, std.text.Char(c)); end += one.len(); n += 1 }
+    s[0..end].clone()
+}
+
+/// Where the column has a line of the pane of `f`.
+pub fn App.blame_cell(a: App, f: Frame, line: u64) -> ui.Rect {
+    ui.Rect { x: f.text.x + a.cell, y: f.text.y + a.line_y(f.pane, line) - a.panes[f.pane].tabs[a.panes[f.pane].active].top, w: a.blame_w(f.pane) - BLAME_GAP, h: a.settings.line_height }
+}
+
+/// The line whose entry is under the pointer, in the pane with the keyboard.
+fn App.blamed_at(a: App, x: f32, y: f32) -> Option<u64> {
+    if a.files.is_empty() || a.blame_w(a.pane) == 0.0 { return .None }
+    let f = a.frame()
+    if !inside(f.text, x, y) || x >= f.text.x + a.blame_w(a.pane) || x < f.text.x + a.cell { return .None }
+    let (line, nth) = a.row_at(a.pane, y)
+    if nth > 0 || !inside(a.blame_cell(f, line), x, y) || a.commit_of(line).is_none() { .None } else { .Some(line) }
+}

@@ -1,0 +1,133 @@
+/// What saving does to a text, and what the disk gets.
+namespace bolt.saving_tests
+
+/// `|` is a caret.
+priv fn tidy(s: str, trim: bool = true, last: bool = true) -> str {
+    let d = bolt.edit_tests.doc(s)
+    d.apply(d.tidied(trim, last), .None)
+    bolt.edit_tests.shown(d)
+}
+
+test "spaces at the end of lines go, and the text ends with one line break" {
+    assert tidy("|a  \n\t\nb\t") == "|a\n\nb\n"
+    assert tidy("|a\n\n \n\n") == "|a\n"
+    assert tidy("|a\n") == "|a\n"
+    assert tidy("|") == "|"
+    assert tidy("|a  \nb  ", false) == "|a  \nb\n"
+    assert tidy("|a  \nb  ", true, false) == "|a\nb"
+}
+
+test "nothing goes before a caret" {
+    assert tidy("a\n    |  \nb") == "a\n    |\nb\n"
+    assert tidy("a\n\n  |\n\n") == "a\n\n  |\n"
+    assert tidy("a\n\n|\n\n") == "a\n\n|"
+    assert tidy("a|") == "a|\n"
+}
+
+test "the names of .editorconfig" {
+    let hits: Vec<(str, str)> = [("*", "a/b.ts"), ("*.ts", "a/b.ts"), ("*.{ts,vue}", "b.vue"), ("{a.json,b.*}", "x/b.md"), ("/a/*.ts", "a/b.ts"), ("a/**/b.ts", "a/b.ts"), ("a/**/b.ts", "a/x/y/b.ts"), ("a/**", "a/x/y"), ("[ab].ts", "b.ts"), ("[!ab].ts", "c.ts"), ("[a-c]?.ts", "bz.ts"), ("{a}.ts", "{a}.ts"), ("*.{a,{b,c}}", "x.c")]
+    for h in hits { assert bolt.editorconfig.applies(h.0, h.1) }
+    let misses: Vec<(str, str)> = [("*.ts", "a.tsx"), ("/*.ts", "a/b.ts"), ("a/*.ts", "a/x/b.ts"), ("[!ab].ts", "a.ts"), ("?.ts", "ab.ts")]
+    for m in misses { assert !bolt.editorconfig.applies(m.0, m.1) }
+}
+
+test "the nearest .editorconfig counts most, and a root stops the search" {
+    provide { std.sys.Host } {
+        let got = bolt.files_tests.seen() { dir =>
+            std.sys.Fs.make_dir_all("$dir/a/b")?
+            bolt.files_tests.put("$dir/.editorconfig", "[*]\ninsert_final_newline = false\n")?
+            bolt.files_tests.put("$dir/a/.editorconfig", "root = true\n; note\n[*]\nindent_style = space\nindent_size = 2\nend_of_line = CRLF\n[*.md]\ntrim_trailing_whitespace = false\n")?
+            bolt.files_tests.put("$dir/a/b/.editorconfig", "[*.go]\nindent_style = tab\ntab_width = 8\nindent_size = unset\n")?
+            let out: Vec<str> = []
+            for n in ["x.ts", "x.md", "x.go"] { let r = bolt.editorconfig.rules("$dir/a/b/$n"); out.push("${r.tab ?? 0} ${r.tabs ?? false} ${r.trim ?? true} ${r.last ?? true} ${r.crlf ?? false}") }
+            out
+        }?
+        assert got == ["2 false true true true", "2 false false true true", "8 true true true true"]
+    }
+}
+
+test "saving tidies the text in one step, and only a text that is saved" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            bolt.files_tests.put("$dir/a.ts", "a  \nb")?
+            bolt.files_tests.put("$dir/a.md", "a  \nb")?
+            let a = bolt.files_tests.app(dir)
+            a.open("$dir/a.ts")?
+            a.settle()
+            a.keep("$dir/a.ts")
+            let untouched = bolt.app_tests.read("$dir/a.ts")
+            a.files[0].doc.carets = [bolt.doc.Caret.at(5)]
+            a.paste("c")
+            a.save(.Stay)
+            let saved = bolt.app_tests.read("$dir/a.ts")
+            let _ = a.files[0].doc.undo()
+            let back = std.text.from_utf8_lossy(a.files[0].doc.text.bytes)
+            a.open("$dir/a.md")?
+            a.save(.Stay)
+            [untouched, saved, "$back ${a.files[0].doc.main().head}", bolt.app_tests.read("$dir/a.md")]
+        }?
+        assert got == ["a  \nb", "a\nbc\n", "a  \nbc 6", "a  \nb\n"]
+    }
+}
+
+test "saving all asks about each one that changed on disk or has no name" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            for n in ["a.ts", "b.ts", "c.ts"] { bolt.files_tests.put("$dir/$n", "1\n")? }
+            let a = bolt.files_tests.app(dir)
+            for n in ["$dir/a.ts", "$dir/b.ts", "${bolt.app.UNTITLED}Untitled-1", "$dir/c.ts"] { a.open(n)?; a.settle(); a.paste("x") }
+            std.sys.Fs.write("$dir/b.ts", std.bytes.of_str("other"))?
+            for t in mut a.files { if t.name == "b.ts" { t.disk_ns = 1 } }
+            bolt.app.update(mut a, .Run(.SaveAll))
+            let out: Vec<str> = ["${a.effects.len()}"]
+            a.effects.clear()
+            a.save(.All)
+            out.push("${bolt.app_tests.read("$dir/a.ts").trim()} ${bolt.app_tests.read("$dir/c.ts").trim()} ${a.ask == .Some(.Stale(.All))} ${a.files[a.here()].name}")
+            bolt.app.update(mut a, .Answer(.Yes))
+            for e in std.mem.take(mut a.effects) { if e is .Overwrite(n) { a.overwrite(n) } }
+            // The next one wants a name.
+            for e in std.mem.take(mut a.effects) { if e is .SaveAs(n) { out.push("${bolt.app_tests.read("$dir/b.ts").trim()} ${a.files[a.here()].name}"); a.saving = .Some((a.files[a.here()].path.clone(), n)) } }
+            a.save_to("$dir/d.ts")
+            out.push("${bolt.app_tests.read("$dir/d.ts").trim()} ${a.files.view_of().any({ t => t.doc.is_dirty() })} ${a.effects.is_empty()} ${a.files.len()}")
+            out
+        }?
+        assert got == ["1", "x1 x1 true b.ts", "x1 Untitled-1", "x false true 4"]
+    }
+}
+
+test "tidying, fixing and formatting are one step to undo" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            bolt.files_tests.put("$dir/a.json", "abc  \n")?
+            let a = bolt.linting_tests.start(dir)
+            a.save(.Stay)
+            bolt.linting_tests.fixes(mut a, 3, "$dir/a.json")
+            bolt.linting_tests.finish(mut a)
+            let saved = bolt.app_tests.read("$dir/a.json")
+            let _ = a.files[0].doc.undo()
+            [saved, std.text.from_utf8_lossy(a.files[0].doc.text.bytes), "${a.files[0].doc.undo()}"]
+        }?
+        assert got == ["Fbc\n", "abc  \n", "false"]
+    }
+}
+
+test "line breaks stay as they are on disk, or become what .editorconfig says" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            bolt.files_tests.put("$dir/a.ts", "a\r\nb\r\n")?
+            bolt.files_tests.put("$dir/b.ts", "a\n\tb\n")?
+            let a = bolt.files_tests.app(dir)
+            a.open("$dir/a.ts")?
+            let inside = std.text.from_utf8_lossy(a.files[0].doc.text.bytes)
+            a.paste("x\r\ny")
+            let stale = a.files[0].is_stale()
+            a.save(.Stay)
+            let kept = bolt.app_tests.read("$dir/a.ts")
+            bolt.files_tests.put("$dir/.editorconfig", "root=true\n[*]\nend_of_line = crlf\nindent_style = space\nindent_size = 3")?
+            a.open("$dir/b.ts")?
+            a.save(.Stay)
+            [inside, "$stale", kept, bolt.app_tests.read("$dir/b.ts"), "${a.files[1].doc.tab} ${a.files[1].doc.soft_tabs}"]
+        }?
+        assert got == ["a\nb\n", "false", "x\r\nya\r\nb\r\n", "a\r\n\tb\r\n", "3 true"]
+    }
+}

@@ -1,0 +1,141 @@
+/// The Search panel.
+namespace bolt.view
+
+fn hunt_icon(a: bolt.app.App, c: bolt.app.SearchAct) -> u32 {
+    match c { .Refresh => 0xe145, .Clear => 0xe240, .Collapse => 0xe3fc, .Expand => 0xe3fd, .Case => 0xe3d9, .Word => 0xe3df, .Regex => 0xe1fc, .With => if a.hunt.replacing { CHEVRON_DOWN } else { CHEVRON_RIGHT }, .Details => 0xe0b6, .Ignores => 0xe0cd, .All => 0xe3dc, .One => 0xe3db, _ => CLOSE }
+}
+
+fn hunt_button(a: bolt.app.App, c: bolt.app.SearchAct, icon: u32, r: ui.Rect, hot: bool, mut v: ui.View<bolt.app.Msg>) {
+    let h = a.hunt
+    let on = match c { .Case => h.case, .Word => h.word, .Regex => h.regex, .Ignores => h.ignores, .Details => h.details, _ => false }
+    let idle = match c { .Refresh => h.ran.what.is_empty(), .Clear | .Collapse | .Expand | .All => h.found.is_empty() && (!(c is .Clear) || h.what.value.is_empty()), _ => false }
+    if on || hot && !idle { rect(mut v, r.x, r.y, r.w, r.h, a.theme.get(if on { "ghost_element.selected" } else { "element.active" }), 3.75) }
+    glyph(mut v, icon, r.x + (r.w - 13.13) / 2.0, r.y, r.h, a.theme.get(if on { "text.accent" } else if idle { "text.disabled" } else { "text.muted" }), FACE_ICONS, 13.13)
+}
+
+/// The panel, in layers: the lines, the buttons of the one under the pointer, what is above them, the fields.
+fn hunt(a: bolt.app.App, mut v: ui.View<bolt.app.Msg>) {
+    let fill = ui.Box { h: .Fill }
+    let p = a.hunt_plan()
+    let s = a.frame().side
+    v.stack("side", fill) { mut v => rect(mut v, s.x, s.y, s.w, s.h, a.theme.get("panel.background"), 0.0) }
+    let at = v.style(ui.Style { pad: ui.Insets { left: p.list.x, top: p.list.y, right: 0.0, bottom: 0.0 } })
+    let cut = v.style(ui.Style { clip_children: true })
+    v.stack("hits", ui.Box { h: .Fill, style: at }) { mut v => v.stack("in", ui.Box { w: .Fixed { pt: p.list.w }, h: .Fixed { pt: p.list.h }, style: cut }) { mut v => v.stack("rows", fill) { mut v => hits(a, p.list, mut v) }; v.stack("acts", fill) { mut v => hit_buttons(a, p.list, mut v) } } }
+    v.stack("pins", fill) { mut v => hunt_head(a, p, mut v) }
+    v.stack("hunt", fill) { mut v => for f in p.fields { hunt_field(a, f.0, f.1, mut v) } }
+}
+
+/// The color behind line `i`.
+fn hit_back(a: bolt.app.App, i: u64) -> Option<ui.Color> {
+    let hot = match a.hunt.hot { .Line(k) => k == i, .On(k, _) => k == i, _ => false }
+    let picked = a.hunt.pick == .Some(a.hunt.rows[i])
+    if picked { .Some(a.theme.get("info").with_alpha(if hot { 0.12 } else { 0.08 })) } else if hot { .Some(a.theme.get("ghost_element.hover")) } else { .None }
+}
+
+/// The results, counted from the corner of the list.
+fn hits(a: bolt.app.App, list: ui.Rect, mut v: ui.View<bolt.app.Msg>) {
+    let h = bolt.app.HUNT_ROW
+    let muted = a.theme.get("text.muted")
+    let bright = a.theme.get("text")
+    let first = (a.hunt.top / h).to_u64()
+    for i in first..std.num.min(first + (list.h / h).to_u64() + 2, a.hunt.rows.len()) {
+        let r = a.hunt.rows[i]
+        let f = a.hunt.found[r.file]
+        let y = i.to_f32() * h - a.hunt.top
+        if hit_back(a, i) is .Some(c) { rect(mut v, 0.0, y, list.w, h, c, 0.0) }
+        if a.hunt.pick == .Some(r) && a.seat is .Search && a.hunt.focus.is_none() { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y, w: list.w, h }, fill: ui.Color.clear(), border_w: 1.0, border_color: a.theme.get("panel.focused_border") }) }
+        let .Some(k) = r.hit else {
+            glyph(mut v, if a.hunt_folded(r.file) { CHEVRON_RIGHT } else { CHEVRON_DOWN }, 9.38, y, h, muted, FACE_ICONS, SMALL)
+            if f.icon > 0 { glyph(mut v, f.icon, 26.3, y, h, muted, FACE_FILES, 13.13) }
+            let n = "${f.hits.len()}"
+            let end = list.w - 9.38 - v.measure_text(n, label(SMALL))
+            put(mut v, n, end, y, h, muted, label(SMALL))
+            let name = fit(mut v, std.path.file_name(f.rel) ?? f.rel.clone(), end - 45.0 - 5.63)
+            put(mut v, name, 45.0, y, h, bright, label(LABEL))
+            // A long folder loses its start: the end tells more.
+            let dir = std.path.parent(f.rel) ?? ""
+            let x = 45.0 + v.measure_text(name, label(LABEL)) + 5.63
+            if dir.is_empty() || dir == "." { continue }
+            let from: u64 = 0
+            while from < dir.len() && v.measure_text("…${dir[from..dir.len()]}", label(SMALL)) > end - x - 5.63 { from += 1; while from < dir.len() && !dir.is_char_boundary(from) { from += 1 } }
+            if from + 2 < dir.len() { put(mut v, if from > 0 { "…${dir[from..dir.len()]}" } else { dir.clone() }, x, y, h, muted, label(SMALL)) }
+            continue
+        }
+        let m = f.hits[k]
+        let x: f32 = 9.38 + 22.5
+        let old = one_line(m.was)
+        x = piece(mut v, one_line(m.before), x, y, bright, .None)
+        let start = x
+        x = piece(mut v, old, x, y, if a.hunt.replacing { muted } else { bright }, .Some(if a.hunt.replacing { a.theme.get("version_control.deleted").with_alpha(0.25) } else { a.theme.get("search.match_background") }))
+        if a.hunt.replacing {
+            rect(mut v, start, y + h / 2.0 + 0.5, x - start, 1.0, muted, 0.0)
+            x = piece(mut v, one_line(a.hunt_new(m)), x, y, bright, .Some(a.theme.get("version_control.added").with_alpha(0.25)))
+        }
+        if x < list.w { let _ = piece(mut v, one_line(m.after), x, y, bright, .None) }
+    }
+}
+
+/// What a line can show of a text: its first line, not too much of it.
+fn one_line(s: str) -> str {
+    let end = std.num.min(s.find("\n") ?? s.len(), 250)
+    s[0..s.floor_char_boundary(end)].clone().replace("\t", " ").replace("\r", "")
+}
+
+fn piece(mut v: ui.View<bolt.app.Msg>, s: str, x: f32, y: f32, ink: ui.Color, back: Option<ui.Color>) -> f32 {
+    if s.is_empty() { return x }
+    let w = v.measure_text(s, label(LABEL))
+    if back is .Some(c) { rect(mut v, x, y + 4.0, w, bolt.app.HUNT_ROW - 8.0, c, 0.0) }
+    put(mut v, s, x, y, bolt.app.HUNT_ROW, ink, label(LABEL))
+    x + w
+}
+
+/// The buttons of the line under the pointer, over its end.
+fn hit_buttons(a: bolt.app.App, list: ui.Rect, mut v: ui.View<bolt.app.Msg>) {
+    let i = match a.hunt.hot { .Line(k) => k, .On(k, _) => k, _ => return }
+    if i >= a.hunt.rows.len() { return }
+    let y = i.to_f32() * bolt.app.HUNT_ROW - a.hunt.top
+    let buttons = a.hunt_row_buttons(list.y + y)
+    let x = buttons[0].1.x - list.x - 4.0
+    rect(mut v, x, y, list.w - x, bolt.app.HUNT_ROW, a.theme.get("panel.background"), 0.0)
+    if hit_back(a, i) is .Some(c) { rect(mut v, x, y, list.w - x, bolt.app.HUNT_ROW, c, 0.0) }
+    for b in buttons { hunt_button(a, b.0, hunt_icon(a, if b.0 is .One && a.hunt.rows[i].hit.is_none() { .All } else { b.0 }), ui.Rect { x: b.1.x - list.x, y: b.1.y - list.y, w: b.1.w, h: b.1.h }, a.hunt.hot == .On(i, b.0), mut v) }
+}
+
+fn hunt_head(a: bolt.app.App, p: bolt.app.SearchPlan, mut v: ui.View<bolt.app.Msg>) {
+    let s = a.frame().side
+    let muted = a.theme.get("text.muted")
+    let line = a.theme.get("border")
+    rect(mut v, s.x, p.head.y + p.head.h - 1.0, s.w, 1.0, line, 0.0)
+    rect(mut v, s.x + s.w - 1.0, s.y, 1.0, s.h, line, 0.0)
+    put(mut v, "Search", s.x + 9.38, s.y, p.head.h - 1.0, muted, label(SMALL))
+    let typing: Option<bolt.app.Slot> = if a.focus() is .Search(f) { .Some(f) } else { .None }
+    for f in p.fields {
+        let wrong = f.0 is .What && !a.hunt.wrong.is_empty()
+        let _ = v.paint_rect(ui.PaintRect { at: f.1, fill: a.theme.get("editor.background"), radius: 3.75, border_w: 1.0, border_color: a.theme.get(if wrong { "error" } else if typing == .Some(f.0) { "border.focused" } else { "border" }) })
+    }
+    for b in p.buttons { hunt_button(a, b.0, hunt_icon(a, b.0), b.1, a.hunt.hot == .Do(b.0), mut v) }
+    for l in p.labels { put(mut v, l.0, l.1.x, l.1.y, l.1.h, muted, label(SMALL)) }
+    let (said, wrong) = a.hunt_says()
+    if said.is_empty() { return }
+    let pad = v.style(ui.Style { pad: ui.Insets { left: p.says.x, top: p.says.y, right: 0.0, bottom: 0.0 } })
+    let ink = v.style(ui.Style { font: label(SMALL), color: .Some(a.theme.get(if wrong { "error" } else { "text.muted" })) })
+    v.col("says", ui.Box { w: .Hug, h: .Hug, style: pad }) { mut v => v.text_box("text", said, .Fixed { pt: p.says.w }, .Hug, ink) }
+}
+
+/// The name of a field in the tree of the window, where the keyboard is sent.
+fn slot_key(s: bolt.app.Slot) -> str { match s { .What => "what", .With => "with", .Include => "include", .Exclude => "exclude" } }
+
+/// The kit's field in its box, up to the buttons in there.
+fn hunt_field(a: bolt.app.App, s: bolt.app.Slot, r: ui.Rect, mut v: ui.View<bolt.app.Msg>) {
+    let (f, hint, taken): (ui.TextField, str, f32) = match s { .What => (a.hunt.what.clone(), "Search", 69.0), .With => (a.hunt.with.clone(), "Replace", 24.0), .Include => (a.hunt.include.clone(), "e.g. *.ts, src/**/include", 0.0), .Exclude => (a.hunt.exclude.clone(), "e.g. *.ts, src/**/exclude", 24.0) }
+    let pad = v.style(ui.Style { pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 } })
+    let style = v.style(field(a, ui.Style { font: label(LABEL), color: .Some(a.theme.get(if f.value.is_empty() { "text.placeholder" } else { "text" })), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(5.63, 0.0) }, r.h, LABEL))
+    v.col(slot_key(s), ui.Box { w: .Hug, h: .Hug, style: pad }) { mut v =>
+        v.text_field("field", hint, f, ui.FieldSpec { w: .Fixed { pt: std.num.max(r.w - taken, 20.0) }, h: .Fixed { pt: r.h }, style }) { move c => .Searched(s, move c) }
+        for k in [ui.KeyIn.Enter, ui.KeyIn.Escape, ui.KeyIn.Tab, ui.KeyIn.Down, ui.KeyIn.Up] { v.on_key(k, ui.Mods {}, .Pressed(k)) }
+        v.on_key(.Tab, ui.Mods { shift: true }, .Run(.Search(.PreviousField)))
+        v.on_key(.Enter, ui.Mods { cmd: true, opt: true }, .Run(.Search(.All)))
+        for k in a.field_keys() { v.on_key(k.0, k.1, .Run(k.2)) }
+    }
+}

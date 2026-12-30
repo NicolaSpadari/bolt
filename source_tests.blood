@@ -1,0 +1,154 @@
+/// The Source Control panel with a real repository behind it: clicks and keys in, git's state out.
+namespace bolt.source_tests
+
+pub fn app(dir: str) -> bolt.app.App needs { std.sys.Fs, std.sys.Process, bolt.syntax.Sitter } {
+    let a = bolt.app.App { settings: bolt.settings.Settings { autosave: false }, theme: bolt.theme.Theme {}, engine: bolt.syntax.Engine.new("assets/languages", []) }
+    a.start(dir)
+    a.run(.Source)
+    a
+}
+
+/// Does at once what the threads and the loop would do.
+pub fn listen(mut a: bolt.app.App) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.ProcSys, bolt.syntax.Sitter } {
+    while !a.reads.is_empty() || !a.acts.is_empty() || !a.studies.is_empty() || !a.effects.is_empty() {
+        for e in std.mem.take(mut a.effects) {
+            match e { .Open { path, keep, line, col } => { let _ = try a.open(path, keep); a.jump(line, col) }, .Plain(path) => a.keep(path, true), _ => () }
+        }
+        for ask in std.mem.take(mut a.reads) { match ask { .Read(dir) => a.take_source(bolt.repo.read(dir)), .Refs(dir) => a.take_refs(bolt.repo.refs(dir)), .Stashes(dir) => a.take_stashes(bolt.repo.stashes(dir)), .Sides(dir, asked) => for (key, old, new) in move bolt.repo.sides(dir, asked) { a.take_sides(key, move old, move new) }, _ => () } }
+        for ask in std.mem.take(mut a.acts) { if ask is .Do(dir, act) { let r = bolt.repo.act(dir, act); a.take_acted(move r, bolt.repo.read(dir)) } }
+        for ask in std.mem.take(mut a.studies) { match ask { .Blame { dir, path, oid } => { let (commits, lines) = bolt.repo.blame(dir, path); a.take_blame(path, oid, move commits, move lines) }, .History { dir, path } => a.take_history(bolt.repo.history(dir, path)), .Told { dir, oid } => a.take_told(bolt.repo.account(dir, oid)), .Touched { dir, rev } => a.take_touched(rev, bolt.repo.touched(dir, rev)), _ => () } }
+        a.settle()
+    }
+}
+
+pub fn send(mut a: bolt.app.App, kind: ui.InputKind, x: f32, y: f32, mods: ui.Mods) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.ProcSys, bolt.syntax.Sitter } {
+    bolt.app.update(mut a, .Input(ui.InputEvent { kind: kind.clone(), x, y, rect: ui.Rect { x: 0.0, y: 0.0, w: 1200.0, h: 800.0 }, mods, time_ns: 0 }))
+    listen(mut a)
+}
+
+pub fn click(mut a: bolt.app.App, r: ui.Rect) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.ProcSys, bolt.syntax.Sitter } { send(mut a, .Down { button: .Left, clicks: 1 }, r.x + r.w / 2.0, r.y + r.h / 2.0, ui.Mods {}); send(mut a, .Up { button: .Left }, r.x, r.y, ui.Mods {}) }
+
+/// The button `c` of line `i`.
+fn button(a: bolt.app.App, i: u64, c: bolt.app.Cmd) -> ui.Rect {
+    for b in a.line_buttons(a.listed()[i], a.plan().list.y + i.to_f32() * bolt.app.SOURCE_ROW) { if b.0 == c { return b.1 } }
+    ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+}
+
+fn told(a: bolt.app.App) -> str {
+    std.text.join([if l.row is .Some(i) { a.source.state.rows[i].rel.clone() } else { "${match l.group { .Merge => "Merge", .Staged => "Staged", .Changes => "Changes" }}(${l.count})" } for l in a.listed()], " ")
+}
+
+pub fn done(mut a: bolt.app.App) needs { bolt.syntax.Sitter } { for t in mut a.files { t.tree.close() } }
+
+test "stage, write a message, commit, publish: with the mouse and the keyboard" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, bolt.syntax.Sitter } {
+        let seen = bolt.repo.with_repo() { top =>
+            let dir = bolt.repo.begin(top)?
+            bolt.repo.put("$dir/a.ts", "ONE\ntwo\n")?
+            bolt.repo.put("$dir/b.ts", "b")?
+            let a = app(dir)
+            listen(mut a)
+            let out: Vec<str> = ["${told(a)} ${a.main_button().0} | ${a.box_hint()}"]
+            click(mut a, button(a, 1, .GitStage))
+            out.push(told(a))
+            // Enter is a new line, with cmd it commits; the text is what was typed.
+            send(mut a, .Text { text: "fix it" }, 0.0, 0.0, ui.Mods {})
+            send(mut a, .Key { key: .Enter, repeat: false }, 0.0, 0.0, ui.Mods {})
+            send(mut a, .Text { text: "why" }, 0.0, 0.0, ui.Mods {})
+            out.push("${a.plan().rows.len()} ${a.source.message.text().replace("\n", "/")}")
+            send(mut a, .Key { key: .Enter, repeat: false }, 0.0, 0.0, ui.Mods { cmd: true })
+            out.push("${told(a)} '${a.source.message.text()}' ${a.main_button().0}")
+            // Without a message nothing happens.
+            click(mut a, a.plan().main)
+            out.push(told(a))
+            click(mut a, button(a, 1, .GitDiscard))
+            out.push(if a.source.doubt is .Some(d) { "${d.yes}: ${d.text}" } else { "" })
+            bolt.app.update(mut a, .Answer(.Cancel))
+            // With nothing staged the commit takes everything, what is only in the editor included.
+            let _ = try a.open("$dir/a.ts")
+            a.files[0].doc.insert("// ", 0)
+            send(mut a, .Text { text: "all" }, 0.0, 0.0, ui.Mods {})
+            click(mut a, a.plan().main)
+            out.push("${told(a)} ${a.main_button().0} ${bolt.repo.git_in(dir, ["show", "HEAD:a.ts"])?.lines()[0]}")
+            click(mut a, a.plan().main)
+            out.push("${a.main_button().0} ${std.text.join([t.title.clone() for t in a.toasts.items()], "+")} ${std.text.join([f.1.clone() for f in a.footing()], ",")}")
+            a.run(.GitUndo)
+            listen(mut a)
+            out.push(if a.source.doubt is .Some(d) { "${d.yes}: ${d.text}" } else { "no" })
+            bolt.app.update(mut a, .Answer(.Yes))
+            listen(mut a)
+            out.push("${told(a)} '${a.source.message.text()}'")
+            done(mut a)
+            out
+        }?
+        assert seen == [
+            "Changes(2) a.ts b.ts Commit | Message (⌘⏎ to commit on \"main\")",
+            "Staged(1) a.ts Changes(1) b.ts",
+            "2 fix it/why",
+            "Changes(1) b.ts '' Commit",
+            "Changes(1) b.ts",
+            "Move to Trash: Are you sure you want to DELETE the following untracked file: 'b.ts'? You can restore this file from the Trash.",
+            "Changes(0) Publish Branch // ONE",
+            "Commit Pushed main to origin a,main,,",
+            "Uncommit: This commit was already pushed to origin/main.",
+            "Staged(2) a.ts b.ts Changes(0) 'all'",
+        ]
+    }
+}
+
+test "branches are picked in the finder, a name is typed there" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, bolt.syntax.Sitter } {
+        let seen = bolt.repo.with_repo() { top =>
+            let dir = bolt.repo.begin(top)?
+            let a = app(dir)
+            listen(mut a)
+            let out: Vec<str> = []
+            a.run(.GitCreate)
+            a.finder.field.set("my new branch")
+            a.refresh_finder()
+            out.push(a.finder.lines[0].label.clone())
+            bolt.app.update(mut a, .Pressed(.Enter))
+            listen(mut a)
+            out.push(a.source.state.branch.clone())
+            a.run(.GitCheckout)
+            listen(mut a)
+            out.push(std.text.join([l.label.clone() for l in a.finder.lines], ", "))
+            a.finder.field.set("MAI")
+            a.refresh_finder()
+            bolt.app.update(mut a, .Pressed(.Enter))
+            listen(mut a)
+            out.push(a.source.state.branch.clone())
+            a.run(.GitDelete)
+            listen(mut a)
+            out.push(std.text.join([l.label.clone() for l in a.finder.lines], ", "))
+            done(mut a)
+            out
+        }?
+        assert seen == ["Create branch \"my-new-branch\" from \"main\"", "my-new-branch", "my-new-branch, main", "main", "my-new-branch"]
+    }
+}
+
+test "the page of a repository, whatever its address looks like" {
+    for (from, to) in [("git@github.com:o/r.git", "https://github.com/o/r"), ("https://github.com/o/r.git", "https://github.com/o/r"), ("ssh://git@gitlab.example.com:2222/g/s/r.git", "https://gitlab.example.com/g/s/r"), ("https://me:secret@bitbucket.org/o/r/", "https://bitbucket.org/o/r"), ("/tmp/far.git", ""), ("../far.git", "")] {
+        assert (bolt.app.web(from) ?? "") == to
+    }
+}
+
+test "the system is told where text is written, or Option makes no characters" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, bolt.syntax.Sitter } {
+        let seen = bolt.repo.with_repo() { top =>
+            let dir = bolt.repo.begin(top)?
+            let a = app(dir)
+            listen(mut a)
+            let in_message = if a.writing_at() is .Some(r) { bolt.app.inside(a.plan().message, r.x, r.y) } else { false }
+            let _ = try a.open("$dir/a.ts")
+            a.seat = .Text
+            let in_text = if a.writing_at() is .Some(r) { bolt.app.inside(a.frame().text, r.x, r.y) } else { false }
+            a.run(.Files)
+            let out: Vec<str> = ["$in_message $in_text ${a.writing_at().is_some()}"]
+            done(mut a)
+            out
+        }?
+        assert seen == ["true true false"]
+    }
+}

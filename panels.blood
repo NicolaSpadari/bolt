@@ -1,0 +1,338 @@
+/// What stands around the text: tabs, activity bar, explorer, finder and menus.
+namespace bolt.view
+
+const ICON: f32 = 15.0
+
+fn glyph(mut v: ui.View<bolt.app.Msg>, icon: u32, x: f32, y: f32, h: f32, color: ui.Color, face: u8, size: f32 = ICON) {
+    let s = ""
+    std.text.push_char(mut s, std.text.Char(icon))
+    let _ = v.paint_text(s, ui.PaintText { at: ui.Rect { x, y: y + (h - size) / 2.0, w: size * 2.0, h: size }, color, font: ui.Font { face, size_pt: size, explicit_face: true, line_height: size } })
+}
+
+fn rail_tip(a: bolt.app.App, i: u64, mut v: ui.View<bolt.app.Msg>) {
+    let on = a.side_open && match i { 0 => a.view is .Files, 1 => a.view is .Search, _ => a.view is .Git }
+    let name = if on { "Close the sidebar" } else { match i { 0 => "Explorer", 1 => "Search", _ => "Source Control" } }
+    let keys = a.signs(if on { .Sidebar } else { match i { 0 => .Explorer, 1 => .Search(.Show), _ => .Source } })
+    let text = if keys.is_empty() { name } else { "$name  $keys" }
+    tip(mut v, text, bolt.app.RAIL_W + 4.0, bolt.app.TITLE_H + bolt.app.RAIL_TOP + i.to_f32() * bolt.app.RAIL_STEP + 2.0, a.w)
+}
+
+/// The kit's tooltip at a point of the window, kept inside of it.
+fn tip(mut v: ui.View<bolt.app.Msg>, text: str, x: f32, y: f32, w: f32) {
+    let wide = v.measure_text(text, ui.Font.sized(11.0, ui.FACE_MEDIUM)) + 20.0
+    let pad = v.style(ui.Style { pad: ui.Insets { left: std.num.max(std.num.min(x, w - wide), 0.0), top: y, right: 0.0, bottom: 0.0 } })
+    v.col("tip", ui.Box { w: .Hug, h: .Hug, style: pad }) { mut v => ui.kit.tooltip(mut v, "tip", text, .Dark) }
+
+}
+
+fn side(a: bolt.app.App, mut v: ui.View<bolt.app.Msg>) {
+    let s = a.frame().side
+    rect(mut v, s.x, s.y, s.w, s.h, a.theme.get("panel.background"), 0.0)
+    let first = (a.tree.top / bolt.tree.ROW_H).to_u64()
+    for i in first..std.num.min(first + (s.h / bolt.tree.ROW_H).to_u64() + 2, a.tree.rows.len()) { row(a, i, s.y + i.to_f32() * bolt.tree.ROW_H - a.tree.top, a.theme.get("panel.background"), mut v) }
+}
+
+/// On its own layer, over the lines that scroll. The title and status bars, drawn later, cover what sticks out of the list.
+fn pins(a: bolt.app.App, mut v: ui.View<bolt.app.Msg>) {
+    let f = a.frame()
+    let s = f.side
+    let pins = a.tree.pins()
+    let bg = a.theme.get("panel.background")
+    for k in 0..pins.len() {
+        let y = s.y + k.to_f32() * bolt.tree.ROW_H
+        rect(mut v, s.x, y, s.w, bolt.tree.ROW_H, bg, 0.0)
+        row(a, pins[k], y, bg, mut v)
+    }
+    if !pins.is_empty() { rect(mut v, s.x, s.y + pins.len().to_f32() * bolt.tree.ROW_H, s.w, 1.0, a.theme.get("border"), 0.0) }
+    rect(mut v, s.x + s.w - 1.0, s.y, 1.0, s.h, a.theme.get("border"), 0.0)
+    for b in a.side_bars() { if a.drag is .SideBar { .. } || bolt.app.inside(s, a.px, a.py) { rect(mut v, b.0.x, b.0.y, b.0.w, b.0.h, a.theme.get(if bolt.app.inside(b.0, a.px, a.py) { "scrollbar.thumb.hover_background" } else { "scrollbar.thumb.background" }), 0.0) } }
+}
+
+fn row(a: bolt.app.App, i: u64, y: f32, bg: ui.Color, mut v: ui.View<bolt.app.Msg>) {
+    let s = a.frame().side
+    let r = a.tree.rows[i]
+    let h = bolt.tree.ROW_H
+    let picked = a.tree.pick == .Some(i) || a.tree.is_marked(i)
+    let cut = a.is_cut(r.at.path)
+    let fill = if picked { a.theme.get("element.selected") } else if a.tree.hover == .Some(i) { a.theme.get("element.hover") } else { bg }
+    let target = if a.tree.drop is .Some(dir) { r.at.dir && r.at.path == dir } else { false }
+    if target { fill = a.theme.get("drop_target.background") }
+    let edge = if target { a.theme.get("text.accent") } else if a.tree.pick == .Some(i) && a.seat is .Side { a.theme.get("panel.focused_border") } else { fill }
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: s.x, y, w: s.w - 1.0, h }, fill, border_w: 1.0, border_color: edge })
+    for d in 0..r.depth { rect(mut v, s.x - a.tree.left + 15.0 + 20.0 * d.to_f32(), y, 1.0, h, ui.Color.from_rgb(0xfefef3, 0.11), 0.0) }
+    let x = s.x - a.tree.left + 6.6 + 20.0 * r.depth.to_f32()
+    let muted = a.theme.get("text.muted")
+    if r.at.dir && !r.at.empty || r.at.kids > 0 { glyph(mut v, if r.open { CHEVRON_DOWN } else { CHEVRON_RIGHT }, x, y, h, muted, FACE_ICONS) }
+    glyph(mut v, if r.open && r.at.dir { r.at.icon_open } else { r.at.icon }, x + 16.9, y, h, muted, FACE_FILES)
+    if r.input { return }
+    let ink = match r.state {
+        bolt.scout.CONFLICT => a.theme.get("conflict")
+        bolt.scout.MODIFIED => a.theme.get("modified")
+        bolt.scout.CREATED => a.theme.get("created")
+        bolt.scout.IGNORED => a.theme.get("ignored")
+        _ => if picked { a.theme.get("text") } else { muted }
+    }
+    put(mut v, r.at.label, x + 37.5, y, h, if cut { ink.with_alpha(0.5) } else { ink }, label(LABEL))
+    let worst = a.worst(r.at.path, r.at.dir && !r.open)
+    if worst > 0 { rect(mut v, x + 14.9, y + 3.0, 6.0, 6.0, a.theme.get(level(worst)), 3.0) }
+}
+
+/// The line under the pointer while it is dragged.
+fn dragged(a: bolt.app.App, mut v: ui.View<bolt.app.Msg>) {
+    let .Some(i) = a.tree.pick else { return }
+    let n = a.tree.picks().len()
+    let name = if n > 1 { "$n items" } else { a.tree.rows[i].at.label.clone() }
+    let w = v.measure_text(name, label(LABEL)) + 16.0
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: a.at_x + 12.0, y: a.at_y + 4.0, w, h: 24.0 }, fill: a.theme.get("elevated_surface.background"), radius: 5.63, border_w: 1.0, border_color: a.theme.get("border.focused") })
+    put(mut v, name, a.at_x + 20.0, a.at_y + 4.0, 24.0, a.theme.get("text"), label(LABEL))
+}
+
+/// The tab under the pointer while it is dragged, held where it was pressed at `from`.
+fn dragged_tab(a: bolt.app.App, from: (f32, f32), mut v: ui.View<bolt.app.Msg>) {
+    if a.files.is_empty() { return }
+    let f = a.frame()
+    let i = a.panes[a.pane].active
+    let at = ui.Rect { x: a.px - from.0 + a.tab_left(f, i), y: a.py - from.1 + f.tabs.y, w: a.tab_w(a.pane, i), h: f.tabs.h }
+    let tab = a.panes[a.pane].tabs[i]
+    let _ = v.paint_rect(ui.PaintRect { at, fill: a.theme.get("tab.active_background"), border_w: 1.0, border_color: a.theme.get("border") })
+    let font = if tab.preview { ui.Font { face: FACE_ITALIC, size_pt: LABEL, explicit_face: true } } else { label(LABEL) }
+    let name = "${if tab.page.is_some() { "Preview " } else { "" }}${a.files[tab.file].label}"
+    if a.files[tab.file].doc.is_dirty() { rect(mut v, at.x + 7.0, at.y + 11.7, 5.63, 5.63, a.theme.get("text.accent"), 2.8) }
+    put(mut v, name, at.x + 19.5, at.y, at.h - 1.0, a.theme.get("text"), font)
+}
+
+/// Where the keyboard goes for each part of the window.
+pub fn focus_id(f: bolt.app.Focus, pane: u64) -> ui.Id {
+    let root = ui.key("root")
+    let find = root.child("pane$pane").child("in").child("find")
+    match f { .Main => root, .Symbol => root.child("symbol").child("box").child("field"), .Shell => root.child("shell").child("box").child("field"), .Finder => root.child("finder").child("box").child("field"), .Name => root.child("naming").child("box").child("field"), .What => find.child("what").child("field"), .With => find.child("with").child("field"), .Filter => root.child("problems").child("box").child("row").child("field"), .Pref(n) => root.child("pane$pane").child("in").child("pref$n").child("box").child("field"), .Search(s) => root.child("hunt").child(slot_key(s)).child("field") }
+}
+
+/// The field over the line that is being named, and below it what is wrong with the name.
+fn naming(a: bolt.app.App, e: bolt.tree.Edit, mut v: ui.View<bolt.app.Msg>) {
+    let s = a.frame().side
+    let .Some(i) = a.tree.input_row() else { return }
+    let x = s.x - a.tree.left + 6.6 + 20.0 * a.tree.rows[i].depth.to_f32() + 34.0
+    let y = s.y + i.to_f32() * bolt.tree.ROW_H - a.tree.top
+    let w = std.num.max(s.x + s.w - 6.0 - x, 60.0)
+    v.stack("naming", ui.Box { h: .Fill }) { mut v =>
+        let pad = v.style(ui.Style { pad: ui.Insets { left: x, top: std.num.max(y + 1.0, 0.0), right: 0.0, bottom: 0.0 } })
+        v.col("box", ui.Box { w: .Hug, h: .Hug, gap: 2.0, style: pad }) { mut v =>
+            let style = v.style(field(a, ui.Style { font: label(LABEL), color: .Some(a.theme.get("text")), bg: .Some(a.theme.get("editor.background")), border_w: 1.0, border: .Some(a.theme.get(if e.wrong.is_empty() { "text.accent" } else if e.warning { "warning" } else { "error" })), radius: 2.0, pad: ui.Insets.xy(3.0, 0.0) }, 22.5, LABEL))
+            v.text_field("field", "Name", e.field, ui.FieldSpec { w: .Fixed { pt: w }, h: .Fixed { pt: 22.5 }, style }) { move c => .Typed(move c) }
+            v.on_key(.Enter, ui.Mods {}, .Pressed(.Enter))
+            v.on_key(.Escape, ui.Mods {}, .Pressed(.Escape))
+            if !e.wrong.is_empty() {
+                let box = v.style(ui.Style { font: label(SMALL), color: .Some(a.theme.get("text")), bg: .Some(a.theme.get("elevated_surface.background")), border_w: 1.0, border: .Some(a.theme.get(if e.warning { "warning" } else { "error" })), radius: 2.0, pad: ui.Insets.xy(6.0, 4.0) })
+                v.text_box("wrong", e.wrong, .Fixed { pt: std.num.max(w, 180.0) }, .Hug, box)
+            }
+        }
+    }
+}
+
+/// What floats over the text: completions and the finder.
+fn surface(a: bolt.app.App, mut v: ui.View<bolt.app.Msg>, at: ui.Rect) {
+    let _ = v.paint_rect(ui.PaintRect { at, fill: a.theme.get("elevated_surface.background"), radius: 7.5, border_w: 1.0, border_color: a.theme.get("border.focused") })
+}
+
+/// `s` with the bytes in `marks` in another color. Gives back where it ends.
+fn put_marked(mut v: ui.View<bolt.app.Msg>, s: str, marks: Vec<u64>, x: f32, y: f32, h: f32, color: ui.Color, mark: ui.Color, font: ui.Font) -> f32 {
+    let from: u64 = 0
+    let at = x
+    while from < s.len() {
+        let on = marks.contains(from)
+        let to = from + 1
+        while to < s.len() && (marks.contains(to) == on || !s.is_char_boundary(to)) { to += 1 }
+        let run = s[from..to].clone()
+        put(mut v, run, at, y, h, if on { mark } else { color }, font)
+        at += v.measure_text(run, font)
+        from = to
+    }
+    at
+}
+
+/// The bar scrolls: what sticks out at its sides is covered by the layers drawn later.
+fn tabs(a: bolt.app.App, f: bolt.app.Frame, mut v: ui.View<bolt.app.Msg>) {
+    let bar = f.tabs
+    let own = a.panes[f.pane]
+    let line = a.theme.get("border")
+    let bright = a.theme.get("text")
+    let muted = a.theme.get("text.muted")
+    rect(mut v, bar.x, bar.y, bar.w, bar.h, a.theme.get("tab_bar.background"), 0.0)
+    rect(mut v, bar.x, bar.y + bar.h - 1.0, bar.w, 1.0, line, 0.0)
+    let x = a.tab_left(f, 0)
+    for i in 0..own.tabs.len() {
+        let t = a.files[own.tabs[i].file]
+        let wide = a.tab_w(f.pane, i)
+        let on = i == own.active
+        let ink = if on { bright } else { muted }
+        if x + wide > bar.x && x < bar.x + bar.w {
+            if on { rect(mut v, x, bar.y, wide, bar.h, a.theme.get("tab.active_background"), 0.0) }
+            rect(mut v, x + wide - 1.0, bar.y, 1.0, bar.h, line, 0.0)
+            if t.doc.is_dirty() { rect(mut v, x + 7.0, bar.y + 11.7, 5.63, 5.63, a.theme.get(if t.stale { "warning" } else { "text.accent" }), 2.8) }
+            let font = if own.tabs[i].preview { ui.Font { face: FACE_ITALIC, size_pt: LABEL, explicit_face: true } } else { label(LABEL) }
+            let start = x + 19.5 + (if own.tabs[i].page.is_some() { bolt.app.PAGE_W } else { 0.0 })
+            if start > x + 20.0 { put(mut v, "Preview", x + 19.5, bar.y, bar.h - 1.0, ink, font) }
+            put(mut v, t.label, start, bar.y, bar.h - 1.0, ink, font)
+            let name = v.measure_text(t.label, label(LABEL))
+            if own.tabs[i].diff { put(mut v, "(Working Tree)", x + wide - bolt.app.DIFF_W - bolt.app.TAB_CLOSE + 2.0, bar.y, bar.h - 1.0, muted, label(SMALL)) }
+            if !t.hint.is_empty() { put(mut v, t.hint, start + 5.0 + name, bar.y, bar.h - 1.0, muted, label(SMALL)) }
+            if a.is_locked(own.tabs[i]) { glyph(mut v, 0xe31e, x + wide - bolt.app.TAB_CLOSE - bolt.app.LOCK_W + 2.0, bar.y, bar.h - 1.0, if a.tab_hover == .Some((f.pane, i, false)) && a.on_lock(f.pane, i) { bright } else { muted }, FACE_ICONS, 13.13) }
+            if t.gone { rect(mut v, start, bar.y + 15.0, name, 1.0, ink, 0.0) }
+            // A pin is always there, and lets the tab go.
+            if own.tabs[i].pinned {
+                let left = x + wide - bolt.app.TAB_CLOSE + 2.0
+                if a.tab_hover == .Some((f.pane, i, true)) { rect(mut v, left, bar.y + 7.0, 16.0, 16.0, HOT, 3.75) }
+                glyph(mut v, 0xe259, left + 2.0, bar.y + 7.0, 16.0, muted, FACE_ICONS, 12.0)
+            } else if a.tab_hover is .Some((p, k, on_close)) { if p == f.pane && k == i {
+                let left = x + wide - bolt.app.TAB_CLOSE + 2.0
+                if on_close { rect(mut v, left, bar.y + 7.0, 16.0, 16.0, HOT, 3.75) }
+                glyph(mut v, CLOSE, left + 2.0, bar.y + 7.0, 16.0, muted, FACE_ICONS, 12.0)
+            } }
+        }
+        x += wide
+    }
+    if a.tab_goal is .Some(to) { if to.pane == f.pane { if to.at is .Some(k) { rect(mut v, std.num.max(a.tab_left(f, k) - 1.0, bar.x), bar.y, 2.0, bar.h, a.theme.get("text.accent"), 0.0) } } }
+}
+
+/// Cuts `s` to `room` points, with an ellipsis.
+fn fit(mut v: ui.View<bolt.app.Msg>, s: str, room: f32, size: f32 = LABEL) -> str {
+    if v.measure_text(s, label(size)) <= room { return s.clone() }
+    let lo: u64 = 0
+    let hi = s.len()
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2
+        if v.measure_text("${s[0..s.floor_char_boundary(mid)]}…", label(size)) <= room { lo = mid } else { hi = mid - 1 }
+    }
+    if lo == 0 { "" } else { "${s[0..s.floor_char_boundary(lo)]}…" }
+}
+
+/// The box where a name is changed, on the name.
+fn renaming(a: bolt.app.App, n: bolt.app.Renaming, mut v: ui.View<bolt.app.Msg>) {
+    let f = a.frame()
+    let (x, y) = a.point(f, a.files[a.here()].doc.word_at(n.at).lo())
+    let w = std.num.clamp(n.field.value.len().to_f32() * a.cell + 40.0, 160.0, 460.0)
+    v.stack("symbol", ui.Box { h: .Fill }) { mut v =>
+        let pad = v.style(ui.Style { pad: ui.Insets { left: std.num.max(std.num.min(x - 8.0, a.w - w - 8.0), f.text.x), top: y - 3.0, right: 0.0, bottom: 0.0 } })
+        v.col("box", ui.Box { w: .Hug, h: .Hug, style: pad }) { mut v =>
+            let style = v.style(field(a, ui.Style { font: code(a), color: .Some(a.theme.get("text")), bg: .Some(a.theme.get("elevated_surface.background")), border_w: 1.0, border: .Some(a.theme.get("text.accent")), radius: 3.75, pad: ui.Insets.xy(7.0, 0.0) }, a.settings.line_height + 6.0, a.settings.font_size))
+            v.text_field("field", "New name", n.field, ui.FieldSpec { w: .Fixed { pt: w }, h: .Fixed { pt: a.settings.line_height + 6.0 }, style }) { move c => .Typed(move c) }
+            v.on_key(.Enter, ui.Mods {}, .Pressed(.Enter))
+            v.on_key(.Escape, ui.Mods {}, .Pressed(.Escape))
+        }
+    }
+}
+
+/// What the servers say about the name under the pointer.
+fn hover(a: bolt.app.App, mut v: ui.View<bolt.app.Msg>) { page(a, "hover", a.hover_box(), a.hover.lines, a.hover.top, a.hover.h, a.hover_range(), mut v)
+    let r = a.copy_box() ?? return
+    // On its own layer: the text scrolls under it.
+    v.stack("copy", ui.Box { h: .Fill }) { mut v =>
+        let hot = bolt.app.inside(r, a.px, a.py)
+        rect(mut v, r.x, r.y, r.w, r.h, a.theme.get(if hot { "element.hover" } else { "elevated_surface.background" }), 3.75)
+        glyph(mut v, if a.hover.copied { 0xe06c } else { 0xe09e }, r.x + 3.75, r.y, r.h, a.theme.get(if a.hover.copied { "success" } else { "text.muted" }), FACE_ICONS, 13.13)
+    }
+}
+
+/// Bold goes before italic: there is no face for both.
+pub fn face_of(p: bolt.hover.Piece) -> u8 { if p.bold { ui.FACE_SEMIBOLD } else if p.italic { FACE_ITALIC } else { ui.FACE_REGULAR } }
+
+/// Markdown in a box that scrolls: `h` is how high it is in all, `range` what is selected.
+fn page(a: bolt.app.App, key: str, r: ui.Rect, lines: Vec<bolt.hover.Line>, top: f32, h: f32, range: Option<(bolt.hover.Spot, bolt.hover.Spot)>, mut v: ui.View<bolt.app.Msg>) {
+    let at = v.style(ui.Style { pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 } })
+    let cut = v.style(ui.Style { clip_children: true })
+    v.stack(key, ui.Box { h: .Fill, style: at }) { mut v => v.stack("in", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: cut }) { mut v =>
+        surface(a, mut v, ui.Rect { x: 0.0, y: 0.0, w: r.w, h: r.h })
+        let pad = bolt.app.HOVER_PAD
+        for k in 0..lines.len() {
+            let l = lines[k]
+            let y = pad + l.y - top
+            if y + l.h < 0.0 || y > r.h { continue }
+            if range is .Some((from, to)) { if k >= from.line && k <= to.line {
+                let left = if k == from.line { l.reach(from.n) } else { 0.0 }
+                let right = if k == to.line { l.reach(to.n) } else { l.reach(l.length()) + 4.0 }
+                rect(mut v, pad + left, y, right - left, l.h, a.theme.selection, 2.0)
+            } }
+            if l.rule { rect(mut v, 1.0, y, r.w - 2.0, 1.0, a.theme.get("border.focused"), 0.0); continue }
+            for b in l.bits {
+                let p = b.piece
+                let ink = match p.ink { .Text => if p.code { a.theme.style(p.style, a.theme.get("editor.foreground")) } else { a.theme.get("text") }, .Muted => a.theme.get("text.muted"), .Link => a.theme.get("text.accent"), .Error => a.theme.get("error"), .Warning => a.theme.get("warning"), .Info => a.theme.get("info"), .Hint => a.theme.get("hint") }
+                put(mut v, p.text, pad + b.x, y, l.h, ink, if p.code { code(a) } else { ui.Font { face: face_of(p), size_pt: LABEL, explicit_face: true } })
+            }
+        }
+        let room = r.h - pad * 2.0
+        if h > room { rect(mut v, r.w - 6.0, 2.0 + top / h * (r.h - 4.0), 4.0, room / h * (r.h - 4.0), a.theme.get("scrollbar.thumb.background"), 2.0) }
+    } }
+}
+
+/// The lines of the problems: files, and what is wrong in each.
+fn problems(a: bolt.app.App, mut v: ui.View<bolt.app.Msg>) {
+    let r = a.panel_list()
+    let h = bolt.tree.ROW_H
+    let muted = a.theme.get("text.muted")
+    let bright = a.theme.get("text")
+    rect(mut v, r.x, r.y, r.w, r.h, a.theme.get("panel.background"), 0.0)
+    let lines = a.problem_lines()
+    if lines.is_empty() {
+        let n = a.tally()
+        put(mut v, if n[0] + n[1] + n[2] == 0 { "No problems have been detected in the open files." } else { "No results found with provided filter criteria." }, r.x + 11.0, r.y + 4.0, h, muted, label(LABEL))
+        return
+    }
+    // The list may have got shorter since it was scrolled.
+    let from = std.num.min(a.panel.top, std.num.max(lines.len().to_f32() * h - r.h, 0.0))
+    let first = (from / h).to_u64()
+    for i in first..std.num.min(first + (r.h / h).to_u64() + 2, lines.len()) {
+        let l = lines[i]
+        let y = r.y + i.to_f32() * h - from
+        let picked = if a.panel.pick is .Some(m) { m == l.mark } else { false }
+        if picked || a.panel.hover == .Some(i) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: r.x, y, w: r.w, h }, fill: a.theme.get(if picked { "element.selected" } else { "element.hover" }), border_w: 1.0, border_color: a.theme.get(if picked && a.seat is .Panel { "panel.focused_border" } else if picked { "element.selected" } else { "element.hover" }) }) }
+        let end = r.x + r.w - 11.0
+        if l.mark.text.is_empty() {
+            glyph(mut v, if l.open { CHEVRON_DOWN } else { CHEVRON_RIGHT }, r.x + 6.6, y, h, muted, FACE_ICONS)
+            let rel = a.short(l.mark.path)
+            if a.finder.icon_of(rel) > 0 { glyph(mut v, a.finder.icon_of(rel), r.x + 23.5, y, h, muted, FACE_FILES) }
+            let name = std.path.file_name(rel) ?? rel.clone()
+            put(mut v, name, r.x + 44.0, y, h, bright, label(LABEL))
+            let x = r.x + 44.0 + v.measure_text(name, label(LABEL)) + 7.5
+            let dir = if name.len() < rel.len() { rel[0..rel.len() - name.len() - 1].clone() } else { "" }
+            put(mut v, dir, x, y, h, muted, label(SMALL))
+            if !dir.is_empty() { x += v.measure_text(dir, label(SMALL)) + 7.5 }
+            let count = "${l.count}"
+            let w = v.measure_text(count, label(SMALL)) + 11.0
+            rect(mut v, x, y + 5.0, w, h - 10.0, a.theme.get("border.focused"), (h - 10.0) / 2.0)
+            put(mut v, count, x + 5.5, y, h, bright, label(SMALL))
+            continue
+        }
+        glyph(mut v, LEVELS[l.level - 1], r.x + 44.0, y, h, a.theme.get(level(l.level)), FACE_ICONS, 13.0)
+        let tail = "${l.source}   [Ln ${l.mark.at.line + 1}, Col ${l.mark.at.col + 1}]"
+        let wide = v.measure_text(tail, label(SMALL)) + 7.5
+        let said = fit(mut v, l.mark.text.replace("\n", " "), std.num.max(end - r.x - 64.0 - wide, 60.0))
+        put(mut v, said, r.x + 64.0, y, h, bright, label(LABEL))
+        put(mut v, tail, r.x + 64.0 + v.measure_text(said, label(LABEL)) + 7.5, y, h, muted, label(SMALL))
+    }
+}
+
+/// On its own layer, over the lines that scroll.
+fn problems_bar(a: bolt.app.App, mut v: ui.View<bolt.app.Msg>) {
+    let r = a.panel_rect()
+    v.stack("problems", ui.Box { h: .Fill }) { mut v =>
+        rect(mut v, r.x, r.y, r.w, bolt.app.PANEL_TOP, a.theme.get("panel.background"), 0.0)
+        rect(mut v, r.x, r.y, r.w, 1.0, a.theme.get("border"), 0.0)
+        rect(mut v, r.x, r.y + bolt.app.PANEL_TOP - 1.0, r.w, 1.0, a.theme.get("border"), 0.0)
+        put(mut v, "Problems", r.x + 9.38, r.y, bolt.app.PANEL_TOP, a.theme.get("text.muted"), label(SMALL))
+        let wide = a.filter_w()
+        let pad = v.style(ui.Style { pad: ui.Insets { left: std.num.max(r.x + r.w - bolt.app.LEVELS_W - wide, r.x), top: r.y + 1.0, right: 0.0, bottom: 0.0 } })
+        v.col("box", ui.Box { w: .Hug, h: .Hug, style: pad }) { mut v => v.row("row", ui.Box { w: .Hug, h: .Fixed { pt: bolt.app.PANEL_TOP - 1.0 }, gap: 4.0, align: .Center }) { mut v =>
+            if wide > 40.0 {
+                let style = v.style(field(a, ui.Style { font: label(LABEL), color: .Some(a.theme.get(if a.panel.filter.value.is_empty() { "text.placeholder" } else { "text" })), bg: .Some(a.theme.get("editor.background")), border_w: 1.0, border: .Some(a.theme.get(if a.panel.typing { "border.focused" } else { "border" })), radius: 3.75, pad: ui.Insets.xy(6.0, 0.0) }, 22.0, LABEL))
+                v.text_field("field", "Filter", a.panel.filter, ui.FieldSpec { w: .Fixed { pt: wide }, h: .Fixed { pt: 22.0 }, style }) { move c => .Typed(move c) }
+                for k in [ui.KeyIn.Down, ui.KeyIn.Enter, ui.KeyIn.Escape] { v.on_key(k, ui.Mods {}, .Pressed(k)) }
+                for k in a.field_keys() { v.on_key(k.0, k.1, .Run(k.2)) }
+            }
+            for b in [("errors", "xmark.circle", a.panel.shows[0], bolt.app.Cmd.ShowErrors), ("warnings", "exclamationmark.triangle", a.panel.shows[1], bolt.app.Cmd.ShowWarnings), ("infos", "info.circle", a.panel.shows[2], bolt.app.Cmd.ShowInfos), ("close", "xmark", false, bolt.app.Cmd.ClosePanel)] {
+                let (name, _) = bolt.app.words(b.3)
+                ui.kit.icon_button(mut v, b.0, name, b.1, .Sm, if b.2 { .Secondary } else { .Ghost }, .Dark, .Run(b.3))
+            }
+        } }
+    }
+}

@@ -1,0 +1,1030 @@
+namespace bolt.lsp
+
+@derive(Copy, Eq)
+/// `Asleep`: nothing was asked of it yet, so its program does not run.
+pub enum Phase { Asleep, Starting, Ready, Gone }
+
+/// What an answer is for.
+pub enum Ask { Start, Complete { path: str, version: u64 }, Detail { token: u64 }, Relay { id: str }, Pull { path: str }, Fix { path: str, version: u64 }, Actions { token: u64 }, Resolve, Hover { token: u64, expand: str }, Expand { token: u64 }, Places { token: u64 }, Prepare { token: u64 }, Rename { token: u64 }, Symbols { path: str, version: u64 }, Signs { token: u64 }, Format { token: u64, part: u64 }, Tokens { path: str, version: u64, part: bool }, Find, Other, Uses { token: u64 }, Colors { path: str, version: u64 }, Hints { path: str, version: u64 }, Tidy }
+
+struct Wait { id: u64, ask: Ask }
+
+@derive(Copy, Eq)
+pub struct Span { pub line: u64, pub col: u64, pub end_line: u64, pub end_col: u64 }
+
+/// From `at` to its end, both ends included.
+pub fn Span.holds(s: Span, line: u64, col: u64) -> bool { (line > s.line || line == s.line && col >= s.col) && (line < s.end_line || line == s.end_line && col <= s.end_col) }
+
+/// Something a file declares. `owner` is what it is in, `path` only for the ones of the project.
+pub struct Symbol { pub name: str, pub detail: str = "", pub kind: u64, pub at: Span, pub name_at: Span, pub depth: u64 = 0, pub owner: str = "", pub path: str = "" }
+
+/// `faded`: it says that the code there is of no use.
+pub struct Problem { pub at: Span, pub level: u64, pub text: str, pub source: str, pub server: u64 = 0, pub code: str = "", pub raw: str = "", pub faded: bool = false }
+
+/// A completion. `raw` is as it came, to ask for more about it; `full`, `about` and `edits` are what comes then: its type, its Markdown and
+/// the edits elsewhere, such as an import. `again`: completions go on after it. `asked` is the number of that question, `known` its end.
+pub struct Item { pub label: str, pub detail: str, pub filter: str, pub order: str, pub text: str, pub at: Option<Span>, pub kind: u64, pub server: u64 = 0, pub color: str = "", pub snippet: bool = false, pub raw: str = "", pub full: str = "", pub about: str = "", pub edits: Vec<Edit> = [], pub again: bool = false, pub asked: u64 = 0, pub known: bool = false }
+
+/// A parameter: where it stands in the label of its signature, and its Markdown.
+pub struct Param { pub from: u64, pub to: u64, pub about: str = "" }
+
+pub struct Sign { pub label: str, pub params: Vec<Param> = [], pub about: str = "", pub param: Option<u64> = .None }
+
+/// The signatures of a call, the one that is picked and the parameter at the caret. `raw` are the signatures as they came.
+pub struct Help { pub signs: Vec<Sign>, pub pick: u64 = 0, pub param: u64 = 0, raw: str = "" }
+
+/// The parameter at the caret, if the picked signature has one there.
+pub fn Help.active(h: Help) -> Option<Param> { h.signs[h.pick].params.get_cloned(h.signs[h.pick].param ?? h.param) }
+
+/// `text` in place of `at`.
+/// With `was` it is made only where the text is still that.
+pub struct Edit { pub at: Span, pub text: str, pub was: Option<str> = .None }
+
+/// `version` is the one of the text they were made for, when the server says it. `new`: the file is to be made first.
+pub struct FileEdits { pub path: str, pub edits: Vec<Edit>, pub version: u64 = 0, pub new: bool = false }
+
+pub struct Place { pub path: str, pub at: Span }
+
+/// Something a server can do at a place: edits, a command it runs itself, or both. `lazy`: it still has to say the edits, and `raw` goes back to it.
+pub struct Action { pub title: str, pub changes: Vec<FileEdits> = [], pub command: str = "", pub raw: str = "", pub lazy: bool = false, pub server: u64 = 0 }
+
+@derive(Copy)
+/// Another use of the symbol at the caret; `write`: it is given a value there.
+pub struct Use { pub at: Span, pub write: bool }
+
+/// A color written in the text, as a theme writes it.
+pub struct Swatch { pub at: Span, pub color: str }
+
+/// What a server adds to the text: a type after a name, or the name of a parameter before its value.
+pub struct Tip { pub line: u64, pub col: u64, pub text: str, pub param: bool }
+
+/// Something a server is busy with; `part` is how much of it is done, of a hundred.
+pub struct Work { token: str, pub title: str, pub said: str = "", pub part: Option<u64> = .None }
+
+/// The questions about where a name leads.
+@derive(Copy, Eq)
+pub enum Way { Definition, References, Type, Implementation }
+
+pub enum News {
+    Ready
+    /// The problems it told may be others now.
+    Refresh
+    Fixes { path: str, version: u64, edits: Vec<Edit> }
+    /// `token` is zero for the ones that are to be shown.
+    Actions { token: u64, list: Vec<Action> }
+    Act(Action)
+    /// Markdown.
+    Hover { token: u64, text: str }
+    /// A type with its first level opened.
+    Expanded { token: u64, code: str }
+    Places { token: u64, list: Vec<Place> }
+    /// Whether a name can change: without a place it can't.
+    Prepared { token: u64, at: Option<Span>, name: str }
+    Renamed { token: u64, changes: Vec<FileEdits>, wrong: str }
+    /// Each one before what is in it.
+    Symbols { path: str, version: u64, list: Vec<Symbol> }
+    Found(Vec<Symbol>)
+    Signs { token: u64, help: Option<Help> }
+    /// Five numbers for each token, see `bolt.semantic`. `part`: only those of some lines.
+    Tokens { path: str, version: u64, part: bool, data: Vec<u32> }
+    /// The tokens it told may be others now.
+    Recolor
+    /// Without edits it was refused.
+    Formatted { token: u64, part: u64, edits: Option<Vec<Edit>> }
+    Detailed { token: u64, item: Option<Item> }
+    Items { path: str, version: u64, items: Vec<Item>, partial: bool }
+    Problems { path: str, list: Vec<Problem> }
+    /// The Vue server asks for something that only the TypeScript server knows.
+    Forward { id: str, command: str, args: str }
+    Relayed { id: str, body: str }
+    Uses { token: u64, list: Vec<Use> }
+    Colors { path: str, version: u64, list: Vec<Swatch> }
+    Hints { path: str, version: u64, list: Vec<Tip> }
+    /// The hints it told may be others now.
+    Rehint
+    /// It wants the user to read this: 1 is an error, 2 a warning.
+    Message { level: u64, text: str }
+}
+
+/// A message, read on the thread of the server's pipe. A list of completions can hold thousands of them: it is taken apart there, and only
+/// the number of the answer is left in `v`. The same goes for the numbers of the tokens, all of them or what changes in them.
+pub struct Heard { v: std.json.Value, items: Option<Vec<Item>> = .None, partial: bool = false, tokens: Option<Vec<u32>> = .None, cuts: Option<Vec<bolt.semantic.Cut>> = .None, id: str = "" }
+
+/// What came from a server and is not a whole message yet.
+pub struct Inbox { bytes: std.bytes.Bytes = std.bytes.Bytes.new() }
+
+pub fn Inbox.take(mut b: Inbox, more: [u8]) -> Vec<Heard> {
+    b.bytes.push_bytes(more)
+    let out: Vec<Heard> = []
+    let at: u64 = 0
+    loop {
+        let (from, len) = message(b.bytes.view_of(), at) ?? break
+        let parsed = try std.json.Value.parse_bytes(b.bytes.view_of()[from..from + len])
+        at = from + len
+        if move parsed is .Ok(v) { out.push(heard(move v)) }
+    }
+    b.bytes.consume(at)
+    out
+}
+
+priv fn heard(move v: std.json.Value) -> Heard {
+    if v.get_view("method").is_some() { return Heard { v: move v } }
+    if v.get_view("result") is .Some(r) {
+        let only = Heard { v: std.json.Value.parse("{\"id\":${number_at(v, "id")}}") ?? std.json.Value.Null, id: text_at(r, "resultId") }
+        if has_only(r, "data") { if r.get_view("data") is .Some(all) { if all.is_array() { only.tokens = .Some(read_numbers(all)); return only } } }
+        if has_only(r, "edits") { if r.get_view("edits") is .Some(all) {
+            let cuts: Vec<bolt.semantic.Cut> = []
+            for i in 0..all.len() { if all.at_view(i) is .Some(c) { cuts.push(bolt.semantic.Cut { start: number_at(c, "start"), gone: number_at(c, "deleteCount"), data: if c.get_view("data") is .Some(d) { read_numbers(d) } else { [] } }) } }
+            only.cuts = .Some(move cuts)
+            return only
+        } }
+    }
+    let items: Vec<Item> = []
+    let partial = false
+    let usual: Option<Span> = .None
+    let snippets = false
+    if v.get_view("result") is .Some(r) {
+        let is_list = if r.is_array() { offers(r) } else if r.get_view("items") is .Some(list) { offers(list) } else { false }
+        if is_list && r.is_array() { read_items(r, .None, false, mut items) } else if is_list {
+            if r.get_view("itemDefaults") is .Some(d) { usual = range_at(d, "editRange"); snippets = number_at(d, "insertTextFormat") == 2 }
+            if r.get_view("items") is .Some(list) { read_items(list, usual, snippets, mut items) }
+            if r.get_view("isIncomplete") is .Some(x) { partial = x.as_bool() ?? false }
+        }
+    }
+    if items.is_empty() { return Heard { v: move v } }
+    // In the order of the server: from here on a place in the list is enough.
+    items.sort_by { x, y => x.order.cmp(y.order) }
+    Heard { v: std.json.Value.parse("{\"id\":${number_at(v, "id")}}") ?? std.json.Value.Null, items: .Some(move items), partial }
+}
+
+/// Only tokens come as a list under `key` with nothing else but their number.
+priv fn has_only(r: std.json.Value, key: str) -> bool { match r { .Object { keys, .. } => keys.view_of().all({ k => k == key || k == "resultId" }), _ => false } }
+
+priv fn read_numbers(all: std.json.Value) -> Vec<u32> {
+    let out: Vec<u32> = []
+    out.reserve(all.len())
+    for i in 0..all.len() { if all.at_view(i) is .Some(n) { out.push((n.as_u64() ?? 0).to_u32()) } }
+    out
+}
+
+/// Only completions and hints have a label at their first level, and only hints say where they are.
+priv fn offers(list: std.json.Value) -> bool { if list.at_view(0) is .Some(x) { x.get_view("label").is_some() && x.get_view("position").is_none() } else { false } }
+
+/// Which files a server formats: those of a language, one by its path, or all of its own. `id` is to take it back.
+struct Formats { id: str = "", lang: str = "", path: str = "" }
+
+/// `out` holds bytes to write to the server; `hear` takes what its thread has read.
+pub struct Server {
+    pub name: str
+    pub langs: Vec<str>
+    pub phase: Phase = .Starting
+    pub out: std.bytes.Bytes
+    held: Vec<str> = []
+    waits: Vec<Wait> = []
+    next: u64 = 1
+    settings: std.json.Value
+    /// Settings for the files of one folder.
+    pub local: Vec<(str, std.json.Value)> = []
+    /// What the project says over both.
+    pub said: std.json.Value = std.json.Value.Null
+    pub triggers: Vec<str> = []
+    pub open: Vec<str> = []
+    /// It wants the whole text at every change, it has completions, it is one of the linters.
+    pub full: bool = false
+    completes: bool = false
+    /// It tells more about one completion.
+    pub details: bool = false
+    linter: bool = false
+    /// It is there to format, and is asked nothing else.
+    pub formatter: bool = false
+    /// It asked to hear about changed files.
+    watches: bool = false
+    /// It tells problems when asked, what its action that fixes everything is called, and whether it has others.
+    pub pulls: bool = false
+    pub fixes: str = ""
+    kinds: Vec<str> = []
+    pub acts: bool = false
+    hovers: bool = false
+    defines: bool = false
+    types: bool = false
+    builds: bool = false
+    marks: bool = false
+    pub swatches: bool = false
+    pub hints: bool = false
+    /// It can put the imports in order.
+    tidies: bool = false
+    refers: bool = false
+    pub renames: bool = false
+    /// The characters that open its signature help, and those that count only while it is open.
+    helps: bool = false
+    pub opens: Vec<str> = []
+    pub reopens: Vec<str> = []
+    /// What it formats whole, and what in parts.
+    whole: Vec<Formats> = []
+    parts: Vec<Formats> = []
+    /// It colors files, also some lines of them, or tells only what has changed since the numbers in `tinted`, by file with their name.
+    pub legend: bolt.semantic.Legend = bolt.semantic.Legend {}
+    colors: bool = false
+    colors_part: bool = false
+    delta: bool = false
+    tinted: Vec<(str, str, Vec<u32>)> = []
+    /// It knows the symbols of a file, and those of the project.
+    pub lists: bool = false
+    pub finds: bool = false
+    /// Files whose problems it has told, and fixes that wait for that: before, it finds nothing to fix.
+    told: Vec<str> = []
+    fixing: Vec<(str, u64, str)> = []
+    /// Answers to questions of its own, and the files it wants to hear about without asking.
+    pub answers: Vec<(str, str)> = []
+    pub cares: Vec<str> = []
+    /// What it is doing, the last thing at the end, and what it wrote in its log.
+    pub works: Vec<Work> = []
+    pub log: Vec<str> = []
+    pub version: str = ""
+}
+
+/// Bolt keeps as many lines of a log.
+const LOG: u64 = 2000
+
+const ABILITIES: str = r#"{"general":{"positionEncodings":["utf-16"]},"window":{"workDoneProgress":true,"showMessage":{}},"workspace":{"inlayHint":{"refreshSupport":true},"configuration":true,"applyEdit":true,"workspaceEdit":{"documentChanges":true},"diagnostics":{"refreshSupport":true},"didChangeConfiguration":{"dynamicRegistration":true},"didChangeWatchedFiles":{"dynamicRegistration":true},"workspaceFolders":true,"symbol":{},"semanticTokens":{"refreshSupport":true}},"textDocument":{"synchronization":{"didSave":true},"completion":{"completionItem":{"snippetSupport":true,"insertReplaceSupport":true,"labelDetailsSupport":true,"documentationFormat":["markdown","plaintext"],"resolveSupport":{"properties":["documentation","detail","additionalTextEdits"]}},"completionList":{"itemDefaults":["commitCharacters","editRange","insertTextFormat"]},"contextSupport":true},"codeAction":{"dataSupport":true,"isPreferredSupport":true,"resolveSupport":{"properties":["edit"]},"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["","quickfix","refactor","source","source.fixAll","source.organizeImports"]}}},"hover":{"contentFormat":["markdown"]},"semanticTokens":{"requests":{"range":true,"full":{"delta":true}},"tokenTypes":["namespace","type","class","enum","interface","struct","typeParameter","parameter","variable","property","enumMember","event","function","method","macro","keyword","modifier","comment","string","number","regexp","operator","decorator","label"],"tokenModifiers":["declaration","definition","readonly","static","deprecated","abstract","async","modification","documentation","defaultLibrary"],"formats":["relative"],"overlappingTokenSupport":false,"multilineTokenSupport":false,"augmentsSyntaxTokens":true},"signatureHelp":{"contextSupport":true,"signatureInformation":{"documentationFormat":["markdown","plaintext"],"parameterInformation":{"labelOffsetSupport":true},"activeParameterSupport":true}},"formatting":{"dynamicRegistration":true},"rangeFormatting":{"dynamicRegistration":true},"definition":{"linkSupport":true},"typeDefinition":{"linkSupport":true},"implementation":{"linkSupport":true},"documentHighlight":{},"colorProvider":{},"inlayHint":{},"rename":{"prepareSupport":true},"documentSymbol":{"hierarchicalDocumentSymbolSupport":true},"publishDiagnostics":{"tagSupport":{"valueSet":[1,2]}}#PULL#}}"#
+
+pub fn quote(s: str) -> str { std.json.encode(s) }
+
+pub fn uri_of(path: str) -> str {
+    let out = "file://"
+    for b in std.bytes.of_str(path) {
+        if b > ' ' && b < 0x7F && b != '%' && b != '#' && b != '?' && b != '[' && b != ']' && b != '"' { std.text.push_byte(mut out, b) } else { out.push("%${hex(b / 16)}${hex(b % 16)}") }
+    }
+    out
+}
+
+priv fn hex(n: u8) -> str { let k = n.to_u64(); "0123456789ABCDEF"[k..k + 1].clone() }
+
+pub fn path_of(uri: str) -> str {
+    let from: u64 = if uri.starts_with("file://") { 7 } else { 0 }
+    let out: Vec<u8> = []
+    let i = from
+    while i < uri.len() {
+        if uri.byte(i) == '%' && i + 2 < uri.len() {
+            out.push(unhex(uri.byte(i + 1)) * 16 + unhex(uri.byte(i + 2)))
+            i += 3
+        } else { out.push(uri.byte(i)); i += 1 }
+    }
+    std.text.from_utf8(out) ?? uri.clone()
+}
+
+priv fn unhex(c: u8) -> u8 { if c >= 'a' && c <= 'f' { c - 'a' + 10 } else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else if c >= '0' && c <= '9' { c - '0' } else { 0 } }
+
+pub fn Server.new(name: str, langs: Vec<str>, root: str, pid: u32, options: str, settings: std.json.Value, pull: bool = false) -> Server {
+    let s = Server { name: name.clone(), langs: langs.clone(), out: std.bytes.Bytes.new(), linter: pull, settings: settings.clone() }
+    let uri = quote(uri_of(root))
+    let folder = quote(std.path.file_name(root) ?? root.clone())
+    s.request("initialize", "{\"processId\":$pid,\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":$folder}],\"initializationOptions\":$options,\"capabilities\":${ABILITIES.replace("#PULL#", if pull { ",\"diagnostic\":{\"dynamicRegistration\":true}" } else { "" })}}", .Start)
+    s
+}
+
+pub fn Server.speaks(s: Server, lang: str) -> bool { !(s.phase is .Gone) && !(s.phase is .Asleep) && s.langs.contains(lang) }
+
+priv fn Server.send(mut s: Server, body: str) {
+    s.out.push_str("Content-Length: ${body.len()}\r\n\r\n")
+    s.out.push_str(body)
+}
+
+pub fn Server.request(mut s: Server, method: str, params: str, move ask: Ask) {
+    let first = ask is .Start
+    let id = s.next
+    s.next += 1
+    s.waits.push(Wait { id, ask: move ask })
+    let body = "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"$method\",\"params\":$params}"
+    if s.phase is .Ready || first { s.send(body) } else { s.held.push(body) }
+}
+
+pub fn Server.notify(mut s: Server, method: str, params: str) {
+    let body = "{\"jsonrpc\":\"2.0\",\"method\":\"$method\",\"params\":$params}"
+    if s.phase is .Ready { s.send(body) } else { s.held.push(body) }
+}
+
+pub fn Server.did_open(mut s: Server, path: str, lang: str, version: u64, text: str) {
+    if s.open.contains(path) { return }
+    s.open.push(path.clone())
+    s.notify("textDocument/didOpen", "{\"textDocument\":{\"uri\":${quote(uri_of(path))},\"languageId\":${quote(lang)},\"version\":$version,\"text\":${quote(text)}}}")
+}
+
+pub fn Server.did_change(mut s: Server, path: str, version: u64, splices: Vec<bolt.doc.Splice>, text: [u8]) {
+    let changes = if s.full { "{\"text\":${quote(std.text.from_utf8_slice(text) ?? "")}}" } else { "" }
+    if !s.full { for p in splices {
+        if !changes.is_empty() { changes.push(",") }
+        let came = quote(std.text.from_utf8_slice(p.text.view_of()) ?? "")
+        changes.push("{\"range\":{\"start\":{\"line\":${p.edit.start_at.row},\"character\":${p.from16}},\"end\":{\"line\":${p.edit.old_end_at.row},\"character\":${p.to16}}},\"text\":$came}")
+    } }
+    s.notify("textDocument/didChange", "{\"textDocument\":{\"uri\":${quote(uri_of(path))},\"version\":$version},\"contentChanges\":[$changes]}")
+}
+
+pub fn Server.did_save(mut s: Server, path: str) { s.notify("textDocument/didSave", "{\"textDocument\":{\"uri\":${quote(uri_of(path))}}}") }
+
+/// What a server asked to watch is not looked at: it gets every change and picks.
+pub fn Server.did_change_files(mut s: Server, changes: Vec<bolt.mail.Change>) {
+    let cares = s.cares
+    let all = s.watches
+    let list: Vec<str> = ["{\"uri\":${quote(uri_of(c.path))},\"type\":${c.kind}}" for c in changes if all || cares.view_of().any({ n => (std.path.file_name(c.path) ?? "").starts_with(n) })]
+    if list.is_empty() { return }
+    s.notify("workspace/didChangeWatchedFiles", "{\"changes\":[${std.text.join(list, ",")}]}")
+}
+
+pub fn Server.did_close(mut s: Server, path: str) {
+    s.open.retain { p => p != path }
+    s.told.retain { p => p != path }
+    s.tinted.retain { t => t.0 != path }
+    s.notify("textDocument/didClose", "{\"textDocument\":{\"uri\":${quote(uri_of(path))}}}")
+}
+
+/// `typed` is the character that asked, or empty for a shortcut or a word. False when it has no completions.
+pub fn Server.complete(mut s: Server, path: str, version: u64, line: u64, col16: u64, typed: str) -> bool {
+    if !s.completes { return false }
+    let why = if !typed.is_empty() && s.triggers.contains(typed) { "{\"triggerKind\":2,\"triggerCharacter\":${quote(typed)}}" } else { "{\"triggerKind\":1}" }
+    // The answer to an older one is of no use, and may take long to make.
+    for w in std.mem.take(mut s.waits) { if w.ask is .Complete { .. } { s.notify("$$/cancelRequest", "{\"id\":${w.id}}") } else { s.waits.push(w.clone()) } }
+    s.request("textDocument/completion", "{\"textDocument\":{\"uri\":${quote(uri_of(path))}},\"position\":{\"line\":$line,\"character\":$col16},\"context\":$why}", .Complete { path: path.clone(), version })
+    true
+}
+
+/// Asks more about a completion, as it came.
+pub fn Server.detail(mut s: Server, raw: str, token: u64) { s.request("completionItem/resolve", raw, .Detail { token }) }
+
+/// The answer to a question about a completion is not needed any more.
+pub fn Server.forget_detail(mut s: Server, token: u64) {
+    let i = s.waits.view_of().find_index({ w => w.ask is .Detail { token: t } && t == token }) ?? return
+    if s.waits.try_remove(i) is .Some(w) { s.notify("$$/cancelRequest", "{\"id\":${w.id}}") }
+}
+
+/// Asks for the problems of a file.
+pub fn Server.pull(mut s: Server, path: str) {
+    if !s.pulls { return }
+    s.waits.retain { w => !(w.ask is .Pull { path: p } && p == path) }
+    s.request("textDocument/diagnostic", "{\"textDocument\":{\"uri\":${quote(uri_of(path))}}}", .Pull { path: path.clone() })
+}
+
+/// Asks for the fixes of a file, those of a `kind` or all that a linter has; the answer always comes, as `Fixes`. False when it has none to give.
+pub fn Server.fix(mut s: Server, path: str, version: u64, kind: str = "") -> bool {
+    let only = if kind.is_empty() { s.fixes.clone() } else if s.kinds.view_of().any({ k => k == kind || k.starts_with("$kind.") || kind.starts_with("$k.") }) { kind.clone() } else { "" }
+    if only.is_empty() { return false }
+    if s.pulls && !s.told.contains(path) { s.fixing.push((path.clone(), version, only)); return true }
+    s.ask_fixes(path, version, only)
+    true
+}
+
+priv fn Server.ask_fixes(mut s: Server, path: str, version: u64, kind: str) {
+    s.request("textDocument/codeAction", "{\"textDocument\":{\"uri\":${quote(uri_of(path))}},\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}},\"context\":{\"diagnostics\":[],\"only\":[${quote(kind)}],\"triggerKind\":2}}", .Fix { path: path.clone(), version })
+}
+
+/// `about` are the problems there, as the server told them. Like Bolt it says neither which kinds nor why it asks, and gets fixes and refactorings.
+pub fn Server.actions(mut s: Server, path: str, at: Span, about: Vec<str>, token: u64) {
+    s.request("textDocument/codeAction", "{\"textDocument\":{\"uri\":${quote(uri_of(path))}},\"range\":{\"start\":{\"line\":${at.line},\"character\":${at.col}},\"end\":{\"line\":${at.end_line},\"character\":${at.end_col}}},\"context\":{\"diagnostics\":[${std.text.join(about, ",")}]}}", .Actions { token })
+}
+
+/// Asks to put the imports in order. False when it can't.
+pub fn Server.tidy(mut s: Server, path: str) -> bool {
+    if !s.tidies { return false }
+    s.request("textDocument/codeAction", "{\"textDocument\":{\"uri\":${quote(uri_of(path))}},\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}},\"context\":{\"diagnostics\":[],\"only\":[\"source.organizeImports\"],\"triggerKind\":1}}", .Tidy)
+    true
+}
+
+pub fn Server.resolve(mut s: Server, action: str) { s.request("codeAction/resolve", action, .Resolve) }
+
+/// `command` has its name and its arguments, as it came.
+pub fn Server.execute(mut s: Server, command: str) { s.request("workspace/executeCommand", command, .Other) }
+
+priv fn spot(path: str, line: u64, col16: u64) -> str { "\"textDocument\":{\"uri\":${quote(uri_of(path))}},\"position\":{\"line\":$line,\"character\":$col16}" }
+
+pub fn Server.hover(mut s: Server, path: str, line: u64, col16: u64, token: u64) {
+    if !s.hovers { return }
+    // tsserver counts from one.
+    let expand = if s.name == "vtsls" { "{\"command\":\"typescript.tsserverRequest\",\"arguments\":[\"quickinfo\",{\"file\":${quote(path)},\"line\":${line + 1},\"offset\":${col16 + 1},\"verbosityLevel\":1}]}" } else { "" }
+    s.request("textDocument/hover", "{${spot(path, line, col16)}}", .Hover { token, expand })
+}
+
+/// Asks about the call around a place. `why` is 1 for a key, 2 for the character `typed`, 3 for a change; `again` when it was open, with what
+/// it showed. False when it knows no signatures.
+pub fn Server.signs(mut s: Server, path: str, line: u64, col16: u64, why: u64, typed: str, again: bool, shown: Option<Help>, token: u64) -> bool {
+    if !s.helps { return false }
+    let more = if typed.is_empty() { "" } else { ",\"triggerCharacter\":${quote(typed)}" }
+    if shown is .Some(h) { more.push(",\"activeSignatureHelp\":{\"signatures\":${h.raw},\"activeSignature\":${h.pick},\"activeParameter\":${h.param}}") }
+    for w in std.mem.take(mut s.waits) { if w.ask is .Signs { .. } { s.notify("$$/cancelRequest", "{\"id\":${w.id}}") } else { s.waits.push(w.clone()) } }
+    s.request("textDocument/signatureHelp", "{${spot(path, line, col16)},\"context\":{\"triggerKind\":$why,\"isRetrigger\":$again$more}}", .Signs { token })
+    true
+}
+
+/// Where a name leads; its uses have the definition with them. False when it doesn't know such things.
+pub fn Server.places(mut s: Server, path: str, line: u64, col16: u64, way: Way, token: u64) -> bool {
+    let (can, method) = match way { .Definition => (s.defines, "definition"), .References => (s.refers, "references"), .Type => (s.types, "typeDefinition"), .Implementation => (s.builds, "implementation") }
+    if !can { return false }
+    let more = if way is .References { ",\"context\":{\"includeDeclaration\":true}" } else { "" }
+    s.request("textDocument/$method", "{${spot(path, line, col16)}$more}", .Places { token })
+    true
+}
+
+/// Asks where else the symbol of a place is in its file. Older questions are of no use any more.
+pub fn Server.uses(mut s: Server, path: str, line: u64, col16: u64, token: u64) -> bool {
+    if !s.marks { return false }
+    for w in std.mem.take(mut s.waits) { if w.ask is .Uses { .. } { s.notify("$$/cancelRequest", "{\"id\":${w.id}}") } else { s.waits.push(w.clone()) } }
+    s.request("textDocument/documentHighlight", "{${spot(path, line, col16)}}", .Uses { token })
+    true
+}
+
+pub fn Server.colors_of(mut s: Server, path: str, version: u64) {
+    if !s.swatches { return }
+    s.waits.retain { w => !(w.ask is .Colors { path: p, .. } && p == path) }
+    s.request("textDocument/documentColor", "{\"textDocument\":{\"uri\":${quote(uri_of(path))}}}", .Colors { path: path.clone(), version })
+}
+
+/// Asks for what to add to the lines from `first` to before `end`.
+pub fn Server.tips(mut s: Server, path: str, version: u64, first: u64, end: u64) {
+    if !s.hints { return }
+    s.waits.retain { w => !(w.ask is .Hints { path: p, .. } && p == path) }
+    s.request("textDocument/inlayHint", "{\"textDocument\":{\"uri\":${quote(uri_of(path))}},\"range\":{\"start\":{\"line\":$first,\"character\":0},\"end\":{\"line\":$end,\"character\":0}}}", .Hints { path: path.clone(), version })
+}
+
+pub fn Server.prepare_rename(mut s: Server, path: str, line: u64, col16: u64, token: u64) { s.request("textDocument/prepareRename", "{${spot(path, line, col16)}}", .Prepare { token }) }
+
+pub fn Server.rename(mut s: Server, path: str, line: u64, col16: u64, name: str, token: u64) { s.request("textDocument/rename", "{${spot(path, line, col16)},\"newName\":${quote(name)}}", .Rename { token }) }
+
+fn Server.formats_whole(s: Server, path: str, lang: str) -> bool { s.whole.view_of().any({ f => f.fits(path, lang) }) }
+
+/// `lang` is the name of the language in VS Code.
+pub fn Server.formats(s: Server, path: str, lang: str, part: bool) -> bool { !part && s.formats_whole(path, lang) || s.parts.view_of().any({ f => f.fits(path, lang) }) }
+
+fn Formats.fits(f: Formats, path: str, lang: str) -> bool { (f.lang.is_empty() || f.lang == lang) && (f.path.is_empty() || f.path == path) }
+
+/// Makes it one that only formats, whose program starts when it is asked to.
+pub fn Server.sleep(mut s: Server) {
+    s.phase = .Asleep
+    s.formatter = true
+    s.whole = [Formats {}]
+    s.parts = [Formats {}]
+}
+
+/// Asks for the whole file formatted, or the part in `at`. `how` are the options of the protocol.
+pub fn Server.format(mut s: Server, path: str, at: Option<Span>, how: str, token: u64, part: u64) {
+    let doc = "\"textDocument\":{\"uri\":${quote(uri_of(path))}},\"options\":$how"
+    if at is .Some(r) { s.request("textDocument/rangeFormatting", "{$doc,\"range\":{\"start\":{\"line\":${r.line},\"character\":${r.col}},\"end\":{\"line\":${r.end_line},\"character\":${r.end_col}}}}", .Format { token, part }) } else { s.request("textDocument/formatting", "{$doc}", .Format { token, part }) }
+}
+
+pub fn Server.tints(s: Server) -> bool { s.colors && s.phase is .Ready }
+
+/// Asks for the tokens of a file, before all for those of some `lines` when it can.
+pub fn Server.tokens(mut s: Server, path: str, version: u64, lines: Option<(u64, u64)>) {
+    s.waits.retain { w => !(w.ask is .Tokens { path: p, .. } && p == path) }
+    let doc = "\"textDocument\":{\"uri\":${quote(uri_of(path))}}"
+    if s.colors_part { if lines is .Some((from, to)) { s.request("textDocument/semanticTokens/range", "{$doc,\"range\":{\"start\":{\"line\":$from,\"character\":0},\"end\":{\"line\":${to + 1},\"character\":0}}}", .Tokens { path: path.clone(), version, part: true }) } }
+    let had = if s.tinted.view_of().find_index({ t => t.0 == path }) is .Some(k) { s.tinted[k].1.clone() } else { "" }
+    if had.is_empty() { s.request("textDocument/semanticTokens/full", "{$doc}", .Tokens { path: path.clone(), version, part: false }) } else { s.request("textDocument/semanticTokens/full/delta", "{$doc,\"previousResultId\":${quote(had)}}", .Tokens { path: path.clone(), version, part: false }) }
+}
+
+/// Takes the numbers of an answer, or makes them from what has changed.
+priv fn Server.take_tokens(mut s: Server, n: u64, id: str, move all: Option<Vec<u32>>, cuts: Option<Vec<bolt.semantic.Cut>>, mut news: Vec<News>) {
+    let k = s.waits.view_of().find_index({ w => w.id == n }) ?? return
+    let w = s.waits.try_remove(k) ?? return
+    let .Tokens { path, version, part } = w.ask else { return }
+    let old = s.tinted.view_of().find_index({ t => t.0 == path })
+    if cuts is .Some(c) { if old is .Some(o) { all = bolt.semantic.patched(s.tinted[o].2, c) } }
+    if !part { s.tinted.retain { t => t.0 != path } }
+    // Changes that don't fit: all of them again.
+    let .Some(data) = move all else { s.tokens(path, version, .None); return }
+    if s.delta && !part && !id.is_empty() { s.tinted.push((path.clone(), id.clone(), data.clone())) }
+    news.push(.Tokens { path: path.clone(), version, part, data: move data })
+}
+
+pub fn Server.symbols(mut s: Server, path: str, version: u64) {
+    s.waits.retain { w => !(w.ask is .Symbols { path: p, .. } && p == path) }
+    s.request("textDocument/documentSymbol", "{\"textDocument\":{\"uri\":${quote(uri_of(path))}}}", .Symbols { path: path.clone(), version })
+}
+
+pub fn Server.find(mut s: Server, query: str) { s.request("workspace/symbol", "{\"query\":${quote(query)}}", .Find) }
+
+/// Runs a `Forward` of the Vue server in the TypeScript server; the answer comes back as `Relayed`.
+pub fn Server.relay(mut s: Server, id: str, command: str, args: str) {
+    s.request("workspace/executeCommand", "{\"command\":\"typescript.tsserverRequest\",\"arguments\":[$command,$args]}", .Relay { id: id.clone() })
+}
+
+pub fn Server.relayed(mut s: Server, id: str, body: str) { s.notify("tsserver/response", "[[$id,$body]]") }
+
+pub fn Server.hear(mut s: Server, move said: Vec<Heard>) -> Vec<News> {
+    let news: Vec<News> = []
+    for h in move said {
+        let Heard { v, items, partial, tokens, cuts, id } = move h
+        if tokens.is_some() || cuts.is_some() { s.take_tokens(number_at(v, "id"), id, move tokens, cuts, mut news); continue }
+        s.read(v, items ?? [], partial, mut news)
+    }
+    news
+}
+
+/// Where the next complete message starts, and its length.
+priv fn message(d: [u8], at: u64) -> Option<(u64, u64)> {
+    let len: u64 = 0
+    let i = at
+    while i < d.len() {
+        let end = std.bytes.find_byte(d, i, d.len(), '\n')
+        if end == d.len() { return .None }
+        if end <= i + 1 { return if end + 1 + len <= d.len() { .Some((end + 1, len)) } else { .None } }
+        if d[i] == 'C' && end > i + 16 && d[i + 8] == 'L' {
+            len = 0
+            for k in i + 15..end { if d[k] >= '0' && d[k] <= '9' { len = len * 10 + (d[k] - '0').to_u64() } }
+        }
+        i = end + 1
+    }
+    .None
+}
+
+priv fn text_at(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
+priv fn number_at(v: std.json.Value, key: str) -> u64 { if v.get_view(key) is .Some(x) { x.as_u64() ?? 0 } else { 0 } }
+
+priv fn Server.read(mut s: Server, v: std.json.Value, move items: Vec<Item>, partial: bool, mut news: Vec<News>) {
+    let method = text_at(v, "method")
+    if v.get_view("id") is .Some(id) {
+        if !method.is_empty() {
+            s.reply(id.encode(), method, v)
+            if method == "workspace/diagnostic/refresh" { news.push(.Refresh) }
+            if method == "workspace/semanticTokens/refresh" { news.push(.Recolor) }
+            if method == "workspace/inlayHint/refresh" { news.push(.Rehint) }
+            if method == "window/showMessageRequest" { if v.get_view("params") is .Some(p) { s.note(p, true, mut news) } }
+            if method == "workspace/applyEdit" { if v.get_view("params") is .Some(p) { if p.get_view("edit") is .Some(e) { news.push(.Act(Action { title: "", changes: read_changes(e) })) } } }
+            return
+        }
+        let n = id.as_u64() ?? return
+        let k = s.waits.view_of().find_index({ w => w.id == n }) ?? return
+        let w = s.waits.try_remove(k) ?? return
+        if w.ask is .Complete { path, version } { news.push(.Items { path: path.clone(), version, items: move items, partial }) } else { s.answered(w.ask, v, mut news) }
+        return
+    }
+    let .Some(p) = v.get_view("params") else { return }
+    match method {
+        "textDocument/publishDiagnostics" => {
+            if s.formatter { return }
+            let list = if p.get_view("diagnostics") is .Some(all) { read_problems(all) } else { [] }
+            news.push(.Problems { path: path_of(text_at(p, "uri")), list: move list })
+        }
+        "tsserver/request" => {
+            let .Some(first) = p.at_view(0) else { return }
+            let ask = if first.is_array() { first.clone() } else { p.clone() }
+            let .Some(id) = ask.at_view(0) else { return }
+            let .Some(command) = ask.at_view(1) else { return }
+            let args = if ask.at_view(2) is .Some(a) { a.encode() } else { "null" }
+            news.push(.Forward { id: id.encode(), command: command.encode(), args })
+        }
+        "$$/progress" => s.work(p)
+        "window/logMessage" => s.note(p, false, mut news)
+        "window/showMessage" => s.note(p, true, mut news)
+        // Before this it knows no colors.
+        "@/tailwindCSS/projectInitialized" => news.push(.Refresh)
+        _ => ()
+    }
+}
+
+/// Takes a line of its log, or with `aloud` something for the user.
+priv fn Server.note(mut s: Server, p: std.json.Value, aloud: bool, mut news: Vec<News>) {
+    let level = number_at(p, "type")
+    let text = text_at(p, "message")
+    s.log.push("[${match level { 1 => "Error", 2 => "Warning", 3 => "Info", _ => "Log" }}] $text")
+    // Not at every line: what is left has to move.
+    if s.log.len() > LOG + LOG / 10 { s.log = s.log.slice(s.log.len() - LOG, s.log.len()) }
+    if aloud && !text.trim().is_empty() { news.push(.Message { level, text }) }
+}
+
+priv fn Server.work(mut s: Server, p: std.json.Value) {
+    let .Some(t) = p.get_view("token") else { return }
+    let .Some(x) = p.get_view("value") else { return }
+    let token = t.encode()
+    let part: Option<u64> = if x.get_view("percentage") is .Some(n) { n.as_u64() } else { .None }
+    match text_at(x, "kind") {
+        "begin" => s.works.push(Work { token, title: text_at(x, "title"), said: text_at(x, "message"), part })
+        "report" => for w in mut s.works { if w.token == token { w.said = text_at(x, "message"); w.part = part } }
+        "end" => s.works.retain { w => w.token != token }
+        _ => ()
+    }
+}
+
+/// What it can do besides what it said at the start.
+priv fn Server.register(mut s: Server, v: std.json.Value) {
+    let .Some(p) = v.get_view("params") else { return }
+    let .Some(all) = p.get_view("registrations") else { return }
+    for i in 0..all.len() {
+        let .Some(r) = all.at_view(i) else { continue }
+        match text_at(r, "method") {
+            "workspace/didChangeWatchedFiles" => s.watches = true
+            "textDocument/formatting" => read_formats(r, mut s.whole)
+            "textDocument/rangeFormatting" => read_formats(r, mut s.parts)
+            "textDocument/completion" => if r.get_view("registerOptions") is .Some(o) { s.can_complete(o) }
+            _ => ()
+        }
+    }
+}
+
+/// The protocol itself has the name misspelled.
+priv fn Server.unregister(mut s: Server, v: std.json.Value) {
+    let .Some(p) = v.get_view("params") else { return }
+    let .Some(all) = p.get_view("unregisterations") else { return }
+    for i in 0..all.len() { if all.at_view(i) is .Some(r) {
+        let id = text_at(r, "id")
+        s.whole.retain { f => f.id != id }
+        s.parts.retain { f => f.id != id }
+    } }
+}
+
+priv fn read_formats(r: std.json.Value, mut out: Vec<Formats>) {
+    let id = text_at(r, "id")
+    if r.get_view("registerOptions") is .Some(o) { if o.get_view("documentSelector") is .Some(all) { if all.is_array() {
+        for i in 0..all.len() { if all.at_view(i) is .Some(x) { out.push(Formats { id: id.clone(), lang: text_at(x, "language"), path: text_at(x, "pattern").replace("\\", "") }) } }
+        return
+    } } }
+    out.push(Formats { id })
+}
+
+priv fn Server.can_complete(mut s: Server, how: std.json.Value) {
+    s.completes = true
+    s.triggers.clear()
+    s.details = able(how, "resolveProvider")
+    if how.get_view("triggerCharacters") is .Some(t) { for i in 0..t.len() { if t.at_view(i) is .Some(x) { s.triggers.push(x.as_str() ?? "") } } }
+}
+
+priv fn Server.reply(mut s: Server, id: str, method: str, v: std.json.Value) {
+    if method == "client/registerCapability" { s.register(v) }
+    if method == "client/unregisterCapability" { s.unregister(v) }
+    let result = "null"
+    for a in s.answers { if a.0 == method { result = a.1.clone() } }
+    if method == "workspace/applyEdit" { result = "{\"applied\":true}" }
+    if method == "workspace/configuration" {
+        result = "["
+        if v.get_view("params") is .Some(p) {
+            if p.get_view("items") is .Some(items) {
+                for i in 0..items.len() {
+                    if i > 0 { result.push(",") }
+                    result.push(if items.at_view(i) is .Some(it) { s.section(text_at(it, "section"), text_at(it, "scopeUri")) } else { "null" })
+                }
+            }
+        }
+        result.push("]")
+    }
+    s.send("{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}")
+}
+
+/// `a.b` is `settings.a.b`.
+priv fn Server.section(s: Server, name: str, scope: str) -> str {
+    let v = s.settings.clone()
+    if !scope.is_empty() && !s.local.is_empty() {
+        let dir = std.path.parent(path_of(scope)) ?? ""
+        for x in s.local { if x.0 == dir { v = x.1.clone() } }
+    }
+    v = bolt.zed.merged(v, s.said, s.name == "json")
+    if !name.is_empty() { for key in name.split(".") { v = v.get(key) ?? return "null" } }
+    v.encode()
+}
+
+priv fn Server.answered(mut s: Server, ask: Ask, v: std.json.Value, mut news: Vec<News>) {
+    match ask {
+        .Start => {
+            s.phase = .Ready
+            if v.get_view("result") is .Some(r) { if r.get_view("capabilities") is .Some(c) { s.learn(c) }; if r.get_view("serverInfo") is .Some(i) { s.version = text_at(i, "version") } }
+            s.send("{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}")
+            s.notify("workspace/didChangeConfiguration", "{\"settings\":${s.section("", "")}}")
+            for body in std.mem.take(mut s.held) { s.send(body) }
+            news.push(.Ready)
+        }
+        .Pull { path } => {
+            let fresh = false
+            if v.get_view("result") is .Some(r) { if r.get_view("items") is .Some(all) { fresh = true; news.push(.Problems { path: path.clone(), list: read_problems(all) }) } }
+            if fresh && !s.told.contains(path) { s.told.push(path.clone()) }
+            for f in std.mem.take(mut s.fixing) { if f.0 == path { s.ask_fixes(path, f.1, f.2) } else { s.fixing.push(f.clone()) } }
+        }
+        .Fix { path, version } => {
+            let edits: Vec<Edit> = []
+            let list = read_actions(v)
+            // One that comes without its edits is asked for them: then it comes alone.
+            if v.get_view("result") is .Some(r) { if r.is_object() { if read_action(r) is .Some(x) { list.push(x.clone()) } } else { for x in list { if x.changes.is_empty() && x.command.is_empty() { s.request("codeAction/resolve", x.raw, .Fix { path: path.clone(), version }); return } } } }
+            for x in list { for c in x.changes { if c.path == path { for e in c.edits { edits.push(e.clone()) } } } }
+            news.push(.Fixes { path: path.clone(), version, edits: move edits })
+        }
+        .Detail { token } => news.push(.Detailed { token, item: if v.get_view("result") is .Some(r) { if r.is_object() { .Some(read_item(r, .None, false)) } else { .None } } else { .None } })
+        .Actions { token } => news.push(.Actions { token, list: read_actions(v) })
+        .Tidy => for x in read_actions(v) { news.push(.Act(x.clone())) }
+        .Uses { token } => {
+            let list: Vec<Use> = []
+            // vtsls sends the numbers of VS Code's own list, which begins at zero.
+            let write: u64 = if s.name == "vtsls" { 2 } else { 3 }
+            if v.get_view("result") is .Some(r) { if r.is_array() { for i in 0..r.len() { if r.at_view(i) is .Some(x) { if span_at(x, "range") is .Some(at) { list.push(Use { at, write: number_at(x, "kind") == write }) } } } } }
+            news.push(.Uses { token, list: move list })
+        }
+        .Colors { path, version } => {
+            let list: Vec<Swatch> = []
+            if v.get_view("result") is .Some(r) { if r.is_array() { for i in 0..r.len() { if r.at_view(i) is .Some(x) { if span_at(x, "range") is .Some(at) { if x.get_view("color") is .Some(c) { list.push(Swatch { at, color: read_color(c) }) } } } } } }
+            news.push(.Colors { path: path.clone(), version, list: move list })
+        }
+        .Hints { path, version } => {
+            let list: Vec<Tip> = []
+            if v.get_view("result") is .Some(r) { if r.is_array() { for i in 0..r.len() { if r.at_view(i) is .Some(x) { if read_tip(x) is .Some(t) { list.push(t.clone()) } } } } }
+            news.push(.Hints { path: path.clone(), version, list: move list })
+        }
+        .Resolve => if v.get_view("result") is .Some(r) { if read_action(r) is .Some(x) { let x = x.clone(); x.lazy = false; news.push(.Act(move x)) } }
+        .Hover { token, expand } => {
+            let text = ""
+            if v.get_view("result") is .Some(r) { if r.get_view("contents") is .Some(c) { text = read_said(c) } }
+            if !text.is_empty() && !expand.is_empty() { s.request("workspace/executeCommand", expand, .Expand { token }) }
+            news.push(.Hover { token, text })
+        }
+        .Expand { token } => {
+            let code = ""
+            if v.get_view("result") is .Some(r) { if r.get_view("body") is .Some(b) { code = text_at(b, "displayString") } }
+            news.push(.Expanded { token, code })
+        }
+        .Places { token } => {
+            let list: Vec<Place> = []
+            if v.get_view("result") is .Some(r) {
+                if r.is_array() { for i in 0..r.len() { if r.at_view(i) is .Some(x) { if read_place(x) is .Some(p) { list.push(p.clone()) } } } } else if read_place(r) is .Some(p) { list.push(p.clone()) }
+            }
+            news.push(.Places { token, list: move list })
+        }
+        .Prepare { token } => {
+            let at: Option<Span> = .None
+            let name = ""
+            if v.get_view("result") is .Some(r) {
+                at = span_at(r, "range")
+                name = text_at(r, "placeholder")
+                if at.is_none() { if r.get_view("start") is .Some(from) { if r.get_view("end") is .Some(to) { at = .Some(Span { line: number_at(from, "line"), col: number_at(from, "character"), end_line: number_at(to, "line"), end_col: number_at(to, "character") }) } } }
+            }
+            news.push(.Prepared { token, at, name })
+        }
+        .Rename { token } => {
+            let changes: Vec<FileEdits> = []
+            let wrong = ""
+            if v.get_view("result") is .Some(r) { changes = read_changes(r) }
+            if v.get_view("error") is .Some(e) { wrong = text_at(e, "message") }
+            news.push(.Renamed { token, changes: move changes, wrong })
+        }
+        .Symbols { path, version } => {
+            let list: Vec<Symbol> = []
+            if v.get_view("result") is .Some(r) { if r.is_array() { read_symbols(r, 0, "", mut list) } }
+            news.push(.Symbols { path: path.clone(), version, list: move list })
+        }
+        .Signs { token } => news.push(.Signs { token, help: if v.get_view("result") is .Some(r) { read_help(r) } else { .None } })
+        .Format { token, part } => news.push(.Formatted { token, part, edits: if v.get_view("result") is .Some(r) { .Some(read_edits(r)) } else { .None } })
+        .Find => {
+            let list: Vec<Symbol> = []
+            if v.get_view("result") is .Some(r) { if r.is_array() { read_symbols(r, 0, "", mut list) } }
+            news.push(.Found(move list))
+        }
+        .Relay { id } => {
+            let body = "null"
+            if v.get_view("result") is .Some(r) { if r.get_view("body") is .Some(b) { body = b.encode() } }
+            news.push(.Relayed { id: id.clone(), body })
+        }
+        // It lost the numbers that the changes are for.
+        .Tokens { path, version, part } => if !part && s.tinted.view_of().any({ t => t.0 == path }) { s.tinted.retain { t => t.0 != path }; s.tokens(path, version, .None) }
+        .Other | .Complete { .. } => ()
+    }
+}
+
+priv fn span_at(v: std.json.Value, key: str) -> Option<Span> {
+    let .Some(r) = v.get_view(key) else { return .None }
+    let .Some(a) = r.get_view("start") else { return .None }
+    let .Some(b) = r.get_view("end") else { return .None }
+    .Some(Span { line: number_at(a, "line"), col: number_at(a, "character"), end_line: number_at(b, "line"), end_col: number_at(b, "character") })
+}
+
+/// Its four parts are from zero to one.
+priv fn read_color(c: std.json.Value) -> str {
+    let out = "#"
+    for key in ["red", "green", "blue", "alpha"] {
+        let x = if c.get_view(key) is .Some(n) { n.as_f64() ?? 0.0 } else { 0.0 }
+        let n = std.f64.round(std.num.clamp(x, 0.0, 1.0) * 255.0).to_u8()
+        out.push("${hex(n / 16)}${hex(n % 16)}")
+    }
+    out
+}
+
+/// Its label is a text or pieces of one; the room beside it is told apart.
+priv fn read_tip(x: std.json.Value) -> Option<Tip> {
+    let at = x.get_view("position")?
+    let l = x.get_view("label")?
+    let text = l.as_str() ?? ""
+    if l.is_array() { for i in 0..l.len() { if l.at_view(i) is .Some(p) { text.push(text_at(p, "value")) } } }
+    if text.is_empty() { return .None }
+    if able(x, "paddingLeft") && !text.starts_with(" ") { text = " $text" }
+    if able(x, "paddingRight") && !text.ends_with(" ") { text.push(" ") }
+    .Some(Tip { line: number_at(at, "line"), col: number_at(at, "character"), text, param: number_at(x, "kind") == 2 })
+}
+
+/// A plain range, or of an insert/replace pair the one that ends at the caret, as VS Code does.
+priv fn range_at(v: std.json.Value, key: str) -> Option<Span> {
+    if span_at(v, key) is .Some(s) { return .Some(s) }
+    if v.get_view(key) is .Some(pair) { span_at(pair, "insert") } else { .None }
+}
+
+priv fn read_items(list: std.json.Value, usual: Option<Span>, snippets: bool, mut out: Vec<Item>) {
+    out.reserve(list.len())
+    for i in 0..list.len() { if list.at_view(i) is .Some(it) { out.push(read_item(it, usual, snippets)) } }
+}
+
+priv fn read_item(it: std.json.Value, usual: Option<Span>, snippets: bool) -> Item {
+    let label = text_at(it, "label")
+    let text = text_at(it, "insertText")
+    let at = usual
+    if it.get_view("textEdit") is .Some(e) {
+        text = text_at(e, "newText")
+        at = if span_at(e, "range") is .Some(r) { .Some(r) } else { span_at(e, "insert") }
+    } else if it.get_view("textEditText") is .Some(t) { text = t.as_str() ?? "" }
+    if text.is_empty() { text = label.clone() }
+    let filter = text_at(it, "filterText")
+    if filter.is_empty() { filter = label.clone() }
+    let order = text_at(it, "sortText")
+    if order.is_empty() { order = label.clone() }
+    let full = text_at(it, "detail")
+    let detail = full.clone()
+    if it.get_view("labelDetails") is .Some(d) { if detail.is_empty() { detail = text_at(d, "description") } }
+    let kind = number_at(it, "kind")
+    // Kind 16 is a color, and the documentation says which.
+    let about = if it.get_view("documentation") is .Some(d) { read_said(d) } else { "" }
+    let color = if kind == 16 && about.len() == 7 && about.starts_with("#") { std.mem.take(mut about) } else { "" }
+    let snippet = if it.get_view("insertTextFormat").is_some() { number_at(it, "insertTextFormat") == 2 } else { snippets }
+    let edits = if it.get_view("additionalTextEdits") is .Some(e) { read_edits(e) } else { [] }
+    let again = if it.get_view("command") is .Some(c) { text_at(c, "command") == "editor.action.triggerSuggest" } else { false }
+    Item { label: move label, detail: move detail, filter: move filter, order: move order, text: move text, at, kind, color, snippet, raw: it.encode(), full: move full, about: move about, edits: move edits, again }
+}
+
+priv fn able(can: std.json.Value, what: str) -> bool { if can.get_view(what) is .Some(x) { x.is_object() || (x.as_bool() ?? false) } else { false } }
+
+/// A `Location`, or a `LocationLink`.
+priv fn read_place(v: std.json.Value) -> Option<Place> {
+    let uri = text_at(v, "uri")
+    if !uri.is_empty() { return .Some(Place { path: path_of(uri), at: span_at(v, "range")? }) }
+    let target = text_at(v, "targetUri")
+    if target.is_empty() { return .None }
+    .Some(Place { path: path_of(target), at: span_at(v, "targetSelectionRange")? })
+}
+
+priv fn words_at(v: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if v.get_view(key) is .Some(all) { for i in 0..all.len() { if all.at_view(i) is .Some(x) { out.push(x.as_str() ?? "") } } }
+    out
+}
+
+/// `None` when there is no signature in it.
+priv fn read_help(r: std.json.Value) -> Option<Help> {
+    let all = r.get_view("signatures")?
+    let signs: Vec<Sign> = []
+    for i in 0..all.len() {
+        let .Some(x) = all.at_view(i) else { continue }
+        let s = Sign { label: text_at(x, "label"), about: if x.get_view("documentation") is .Some(d) { read_said(d) } else { "" } }
+        if x.get_view("activeParameter") is .Some(n) { s.param = n.as_u64() }
+        if x.get_view("parameters") is .Some(list) { for k in 0..list.len() {
+            let .Some(p) = list.at_view(k) else { continue }
+            let (from, to): (u64, u64) = if p.get_view("label") is .Some(l) { place_in(s.label, l) } else { (0, 0) }
+            s.params.push(Param { from, to, about: if p.get_view("documentation") is .Some(d) { read_said(d) } else { "" } })
+        } }
+        signs.push(move s)
+    }
+    if signs.is_empty() { return .None }
+    .Some(Help { pick: std.num.min(number_at(r, "activeSignature"), signs.len() - 1), param: number_at(r, "activeParameter"), signs: move signs, raw: all.encode() })
+}
+
+/// Where a parameter is in a label: told as two places, or as a text, which must stand there as a whole word.
+priv fn place_in(label: str, l: std.json.Value) -> (u64, u64) {
+    if l.at_view(0) is .Some(a) { if l.at_view(1) is .Some(b) {
+        let t = bolt.text.Text { bytes: std.bytes.of_str(label), starts: [0] }
+        let from = t.at16(0, a.as_u64() ?? 0)
+        return (from, std.num.max(t.at16(0, b.as_u64() ?? 0), from))
+    } }
+    let what = l.as_str() ?? ""
+    if what.is_empty() { return (0, 0) }
+    let from: u64 = 0
+    loop {
+        let at = label.find_from(what, from) catch { NotFound { .. } => return (0, 0) }
+        let end = at + what.len()
+        if (at == 0 || !wordy(label.byte(at - 1))) && (end == label.len() || !wordy(label.byte(end))) { return (at, end) }
+        from = end
+    }
+}
+
+priv fn wordy(c: u8) -> bool { c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' }
+
+/// `DocumentSymbol`s with what is in them, or `SymbolInformation`s, which stand side by side.
+priv fn read_symbols(all: std.json.Value, depth: u64, owner: str, mut out: Vec<Symbol>) {
+    let order: Vec<(u64, u64, u64)> = []
+    for i in 0..all.len() { if all.at_view(i) is .Some(x) { if span_at(x, "range") is .Some(at) { order.push((at.line, at.col, i)) } else { order.push((0, 0, i)) } } }
+    order.sort_by { x, y => if x.0 != y.0 { x.0.cmp(y.0) } else if x.1 != y.1 { x.1.cmp(y.1) } else { x.2.cmp(y.2) } }
+    for o in order {
+        let .Some(x) = all.at_view(o.2) else { continue }
+        let name = text_at(x, "name")
+        if name.is_empty() { continue }
+        let kind = number_at(x, "kind")
+        if x.get_view("location") is .Some(l) {
+            let at = span_at(l, "range") ?? Span { line: 0, col: 0, end_line: 0, end_col: 0 }
+            out.push(Symbol { name, kind, at, name_at: at, owner: text_at(x, "containerName"), path: path_of(text_at(l, "uri")) })
+            continue
+        }
+        let at = span_at(x, "range") ?? continue
+        out.push(Symbol { name: name.clone(), detail: text_at(x, "detail"), kind, at, name_at: span_at(x, "selectionRange") ?? at, depth, owner: owner.clone() })
+        if x.get_view("children") is .Some(more) { read_symbols(more, depth + 1, name, mut out) }
+    }
+}
+
+/// The content of a hover as Markdown, whichever of its forms it has.
+priv fn read_said(v: std.json.Value) -> str {
+    if v.is_str() { return v.as_str() ?? "" }
+    if v.is_array() {
+        let parts: Vec<str> = []
+        for i in 0..v.len() { if v.at_view(i) is .Some(x) { let s = read_said(x); if !s.trim().is_empty() { parts.push(s) } } }
+        return std.text.join(parts, "\n\n")
+    }
+    let value = text_at(v, "value")
+    let lang = text_at(v, "language")
+    if lang.is_empty() || value.is_empty() { value } else { "```$lang\n$value\n```" }
+}
+
+/// What the server says it can do.
+priv fn Server.learn(mut s: Server, can: std.json.Value) {
+    if can.get_view("textDocumentSync") is .Some(k) { s.full = (if k.is_object() { number_at(k, "change") } else { k.as_u64() ?? 2 }) == 1 }
+    if able(can, "documentFormattingProvider") { s.whole.push(Formats {}) }
+    if able(can, "documentRangeFormattingProvider") { s.parts.push(Formats {}) }
+    if s.formatter { return }
+    if can.get_view("completionProvider") is .Some(p) { s.can_complete(p) }
+    if can.get_view("signatureHelpProvider") is .Some(p) {
+        s.helps = p.is_object()
+        s.opens = words_at(p, "triggerCharacters")
+        s.reopens = words_at(p, "retriggerCharacters")
+        for c in s.opens { s.reopens.push(c.clone()) }
+    }
+    if can.get_view("semanticTokensProvider") is .Some(p) {
+        if p.get_view("legend") is .Some(l) { s.legend = bolt.semantic.Legend { types: words_at(l, "tokenTypes"), mods: words_at(l, "tokenModifiers") } }
+        s.colors = able(p, "full")
+        s.colors_part = able(p, "range")
+        if p.get_view("full") is .Some(f) { s.delta = able(f, "delta") }
+    }
+    s.hovers = able(can, "hoverProvider")
+    s.defines = able(can, "definitionProvider")
+    s.types = able(can, "typeDefinitionProvider")
+    s.builds = able(can, "implementationProvider")
+    s.marks = able(can, "documentHighlightProvider")
+    s.swatches = able(can, "colorProvider")
+    s.hints = able(can, "inlayHintProvider")
+    s.refers = able(can, "referencesProvider")
+    s.renames = able(can, "renameProvider")
+    s.lists = able(can, "documentSymbolProvider")
+    s.finds = able(can, "workspaceSymbolProvider")
+    s.pulls = if can.get_view("diagnosticProvider") is .Some(d) { d.is_object() } else { false }
+    let .Some(c) = can.get_view("codeActionProvider") else { return }
+    s.acts = c.is_object() || (c.as_bool() ?? false)
+    let .Some(kinds) = c.get_view("codeActionKinds") else { return }
+    for i in 0..kinds.len() { if kinds.at_view(i) is .Some(k) { let name = k.as_str() ?? ""; s.kinds.push(name.clone()); s.tidies = s.tidies || name == "source.organizeImports"; if name.starts_with("source.fixAll.") && s.linter { s.fixes = name } } }
+}
+
+priv fn read_problems(all: std.json.Value) -> Vec<Problem> {
+    let list: Vec<Problem> = []
+    for i in 0..all.len() {
+        let .Some(d) = all.at_view(i) else { continue }
+        let at = span_at(d, "range") ?? continue
+        let level = number_at(d, "severity")
+        let faded = false
+        if d.get_view("tags") is .Some(t) { for k in 0..t.len() { if t.at_view(k) is .Some(n) { faded = faded || n.as_u64() == .Some(1) } } }
+        list.push(Problem { at, level: if level == 0 { 1 } else { level }, text: text_at(d, "message"), source: text_at(d, "source"), code: text_at(d, "code"), raw: d.encode(), faded })
+    }
+    list
+}
+
+priv fn read_edits(list: std.json.Value) -> Vec<Edit> {
+    let out: Vec<Edit> = []
+    for i in 0..list.len() { if list.at_view(i) is .Some(e) { if span_at(e, "range") is .Some(at) { out.push(Edit { at, text: text_at(e, "newText") }) } } }
+    out
+}
+
+/// A `WorkspaceEdit`, in either of its two forms.
+priv fn read_changes(v: std.json.Value) -> Vec<FileEdits> {
+    let out: Vec<FileEdits> = []
+    if v.get_view("documentChanges") is .Some(all) {
+        for i in 0..all.len() {
+            let .Some(c) = all.at_view(i) else { continue }
+            if text_at(c, "kind") == "create" { out.push(FileEdits { path: path_of(text_at(c, "uri")), edits: [], new: true }) }
+            let .Some(doc) = c.get_view("textDocument") else { continue }
+            let path = path_of(text_at(doc, "uri"))
+            if c.get_view("edits") is .Some(e) { if out.view_of().find_index({ f => f.new && f.path == path }) is .Some(k) { out[k].edits = read_edits(e) } else { out.push(FileEdits { path: move path, edits: read_edits(e), version: number_at(doc, "version") }) } }
+        }
+    } else if v.get_view("changes") is .Some(all) {
+        match all { .Object { keys, values } => for i in 0..keys.len() { out.push(FileEdits { path: path_of(keys[i]), edits: read_edits(values[i]) }) }, _ => () }
+    }
+    out
+}
+
+/// An action, or a bare command.
+priv fn read_action(v: std.json.Value) -> Option<Action> {
+    if v.get_view("disabled").is_some() || !v.is_object() { return .None }
+    let x = Action { title: text_at(v, "title"), raw: v.encode() }
+    if v.get_view("edit") is .Some(e) { x.changes = read_changes(e) }
+    if v.get_view("command") is .Some(c) { x.command = if c.is_str() { v.encode() } else { c.encode() } }
+    x.lazy = v.get_view("edit").is_none() && (x.command.is_empty() || v.get_view("data").is_some())
+    .Some(move x)
+}
+
+priv fn read_actions(v: std.json.Value) -> Vec<Action> {
+    let out: Vec<Action> = []
+    let .Some(r) = v.get_view("result") else { return out }
+    if r.is_array() { for i in 0..r.len() { if r.at_view(i) is .Some(x) { if read_action(x) is .Some(a) { out.push(a.clone()) } } } }
+    out
+}

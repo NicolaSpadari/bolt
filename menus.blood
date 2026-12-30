@@ -1,0 +1,240 @@
+/// The menus that open over the window: what is in them, where they are, the mouse and the keys.
+namespace bolt.app
+
+/// An open menu. `items`: its lines, `None` is a separator. With `titles` the lines are the quick fixes instead.
+pub struct Context {
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub items: Vec<Option<Cmd>>
+    pub titles: Vec<str> = []
+    about: str = ""
+    pub pick: Option<u64> = .None
+    /// How far it is scrolled, when it is taller than the window.
+    pub top: f32 = 0.0
+    /// The menu that line `pick` opens at its side, one at most.
+    pub beside: Vec<Context> = []
+    /// Where the mouse was, to tell where it is going, and whether its button went down in here.
+    was: f32 = 0.0
+    pressed: bool = false
+}
+
+/// A line as it is drawn. `on`: it turns something on and off, and how it is now. `more`: it opens another menu.
+pub struct MenuLine { pub label: str = "", pub keys: str = "", pub off: bool = false, pub danger: bool = false, pub on: Option<bool> = .None, pub more: bool = false, pub rule: bool = false }
+
+const MENU_LEAST: f32 = 200.0
+const MENU_MOST: f32 = 460.0
+pub const MENU_ROW: f32 = 24.0
+pub const MENU_RULE: f32 = 9.0
+pub const MENU_PAD: f32 = 4.0
+/// What stands before the labels where one of them can be on.
+pub const MENU_CHECK: f32 = 18.0
+
+fn App.open_context(mut a: App, x: f32, y: f32, items: Vec<Option<Cmd>>, about: str, titles: Vec<str> = []) {
+    let c = a.menu_at(x, y, items, titles)
+    c.about = about.clone()
+    a.context = .Some(move c)
+}
+
+/// Under a button, with their right edges in line.
+fn App.open_under(mut a: App, r: ui.Rect, items: Vec<Option<Cmd>>) {
+    let c = a.menu_at(r.x, r.y + r.h + 2.0, items)
+    c.x = std.num.max(r.x + r.w - c.w, 4.0)
+    a.context = .Some(move c)
+}
+
+/// Kept inside the window.
+fn App.menu_at(a: App, x: f32, y: f32, items: Vec<Option<Cmd>>, titles: Vec<str> = []) -> Context {
+    let c = Context { x, y, w: MENU_LEAST, items: items.clone(), titles: titles.clone(), was: x }
+    let lines = a.menu_lines(c)
+    let check = if lines.view_of().any({ l => l.on.is_some() }) { MENU_CHECK } else { 0.0 }
+    for l in lines { c.w = std.num.max(c.w, a.label_w(l.label) + check + 28.0 + (if l.more { 24.0 } else if l.keys.is_empty() { 0.0 } else { a.keys_w(l.keys) + 24.0 })) }
+    c.w = std.num.min(c.w, MENU_MOST)
+    let r = a.menu_rect(c)
+    c.x = std.num.max(std.num.min(x, a.w - r.w - 8.0), 0.0)
+    c.y = std.num.max(std.num.min(y, a.h - r.h - 8.0), 0.0)
+    c
+}
+
+fn Context.tall(c: Context) -> f32 {
+    let h = 2.0 * MENU_PAD
+    if !c.titles.is_empty() { return h + c.titles.len().to_f32() * MENU_ROW }
+    for i in c.items { h += if i.is_some() { MENU_ROW } else { MENU_RULE } }
+    h
+}
+
+pub fn App.menu_rect(a: App, c: Context) -> ui.Rect { ui.Rect { x: c.x, y: c.y, w: c.w, h: std.num.min(c.tall(), std.num.max(a.h - 16.0, MENU_ROW)) } }
+
+pub fn App.menu_lines(a: App, c: Context) -> Vec<MenuLine> {
+    if !c.titles.is_empty() { return [MenuLine { label: t.clone() } for t in c.titles] }
+    let out: Vec<MenuLine> = []
+    let path = if c.about.is_empty() { a.subject_path() } else { unghost(c.about).2 }
+    for i in c.items {
+        let .Some(cmd) = i else { out.push(MenuLine { rule: true }); continue }
+        let l = MenuLine { label: words(cmd).0, keys: a.signs(cmd), on: a.is_on(cmd), more: a.nested(cmd).is_some(), off: a.is_off(cmd, c.about), danger: cmd is .Delete }
+        if cmd is .Server(k) { l.label = a.server_line(k) }
+        if cmd is .ServerInfo(k) { l.label = a.server_state(k) }
+        if cmd is .PinTab { if a.tab_in(a.pane, c.about) is .Some(k) { l.label = if a.panes[a.pane].tabs[k].pinned { "Unpin Tab" } else { "Pin Tab" } } }
+        if cmd is .ReadOnly { if a.tab_in(a.pane, c.about) is .Some(k) { l.label = if a.files[a.panes[a.pane].tabs[k].file].doc.locked { "Make Tab Editable" } else { "Make Tab Read-Only" } } }
+        if cmd is .Preview { l.label = if is_svg(path) { "Open SVG Preview" } else { "Open Markdown Preview" } }
+        out.push(move l)
+    }
+    out
+}
+
+/// What can't be done now, or would do nothing. `about` is the tab the menu is of.
+fn App.is_off(a: App, c: Cmd, about: str) -> bool {
+    match c {
+        .Paste => a.clip.is_none() && !a.outside && !a.has_shell()
+        .ServerInfo(_) => true
+        .UndoFile => a.file_undo.is_empty()
+        .RedoFile => a.file_redo.is_empty()
+        .CloseOthers | .CloseRight | .CloseLeft | .CloseSaved => a.closed_by(c, a.tab_in(a.pane, about) ?? a.panes[a.pane].active).is_empty()
+        .NextChange | .PreviousChange => a.files.is_empty() || a.files[a.here()].match_.hunks.is_empty()
+        .OpenFilePermalink | .CopyFilePermalink => { let path = if about.is_empty() { a.subject_path() } else { unghost(about).2 }; a.file_page(path).is_none() || a.is_untracked(path) }
+        .Reveal | .OpenTerminal | .Locate => (if about.is_empty() { a.subject_path() } else { about }).starts_with(UNTITLED)
+        .DiffBase(n) => !a.has_base(n)
+        _ => a.git_busy() && acts_on_git(c)
+    }
+}
+
+/// Git is at something that takes its time: as in VS Code nothing else can be asked of it meanwhile.
+pub fn App.git_busy(a: App) -> bool { !a.source.busy.is_empty() }
+
+pub fn acts_on_git(c: Cmd) -> bool {
+    match c {
+        .GitPull | .GitPush | .GitClone | .GitCheckout | .GitFetch | .GitCommit | .GitAmend | .GitCommitPush | .GitCommitSync | .GitUndo => true
+        .GitStageAll | .GitUnstageAll | .GitDiscardAll | .GitStage | .GitUnstage | .GitDiscard | .GitSync | .GitRebase | .GitForce => true
+        .GitMerge | .GitCreate | .GitCreateFrom | .GitRename | .GitDelete | .GitDeleteRemote => true
+        .Restore => true
+        .GitStageHunk | .GitUnstageHunk | .GitStageNext | .GitUnstageNext | .GitToggleHunk | .GitStageFile | .GitUnstageFile => true
+        .GitStash | .GitStashAll | .GitStashStaged | .GitApply | .GitApplyOne | .GitPop | .GitPopOne | .GitDrop | .GitDropAll => true
+        _ => false
+    }
+}
+
+/// What a line opens at its side.
+fn App.nested(a: App, c: Cmd) -> Option<Vec<Option<Cmd>>> {
+    match c {
+        .MoreCommit => .Some([.Some(.GitCommit), .Some(.GitUndo)])
+        .MoreChanges => .Some([.Some(.GitStageAll), .Some(.GitUnstageAll), .Some(.GitDiscardAll)])
+        .MorePull => .Some([.Some(.GitSync), .None, .Some(.GitPull), .Some(.GitRebase), .None, .Some(.GitPush), .Some(.GitForce), .None, .Some(.GitFetch)])
+        .MoreBranch => .Some([.Some(.GitMerge), .None, .Some(.GitCreate), .Some(.GitCreateFrom), .None, .Some(.GitRename), .Some(.GitDelete), .Some(.GitDeleteRemote)])
+        .MoreStash => .Some([.Some(.GitStash), .Some(.GitStashAll), .Some(.GitStashStaged), .None, .Some(.GitApply), .Some(.GitApplyOne), .None, .Some(.GitPop), .Some(.GitPopOne), .None, .Some(.GitDrop), .Some(.GitDropAll), .None, .Some(.GitStashView)])
+        .Server(k) => if k < a.servers.len() { .Some([.Some(.ServerLog(k)), .Some(.RestartServer(k)), .Some(.StopServer(k)), .None, .Some(.ServerInfo(k))]) } else { .None }
+        _ => .None
+    }
+}
+
+/// The line at a point, when it can be chosen.
+fn App.menu_over(a: App, c: Context, x: f32, y: f32) -> Option<u64> {
+    if !inside(a.menu_rect(c), x, y) { return .None }
+    let at = c.y + MENU_PAD - c.top
+    let lines = a.menu_lines(c)
+    for i in 0..lines.len() {
+        let h = if lines[i].rule { MENU_RULE } else { MENU_ROW }
+        if y >= at && y < at + h { return if lines[i].rule || lines[i].off { .None } else { .Some(i) } }
+        at += h
+    }
+    .None
+}
+
+/// The pointer is on a line of the menu or of the one at its side.
+fn App.on_line(a: App, x: f32, y: f32) -> bool {
+    let c = a.context ?? return false
+    a.menu_over(c, x, y).is_some() || c.beside.view_of().any({ b => a.menu_over(b, x, y).is_some() })
+}
+
+/// Opens what line `pick` has at its side: at the right, or at the left where there is no room.
+fn App.open_beside(a: App, mut c: Context) {
+    c.beside.clear()
+    let i = c.pick ?? return
+    if i >= c.items.len() { return }
+    let items = a.nested(c.items[i] ?? return) ?? return
+    let y = c.y - c.top
+    for k in 0..i { y += if c.items[k].is_some() { MENU_ROW } else { MENU_RULE } }
+    let b = a.menu_at(c.x + c.w, y, items)
+    if b.x < c.x + c.w { b.x = std.num.max(c.x - b.w, 0.0) }
+    c.beside.push(move b)
+}
+
+fn App.menu_move(a: App, mut c: Context, x: f32, y: f32) {
+    let was = std.mem.replace(mut c.was, x)
+    if !c.beside.is_empty() {
+        let r = a.menu_rect(c.beside[0])
+        if inside(r, x, y) { c.beside[0].pick = a.menu_over(c.beside[0], x, y); return }
+        c.beside[0].pick = .None
+        // On its way there it may cross other lines.
+        if y >= r.y && y < r.y + r.h && (if r.x > c.x { x > was } else { x < was }) { return }
+    }
+    if !inside(a.menu_rect(c), x, y) { if c.beside.is_empty() { c.pick = .None }; return }
+    let over = a.menu_over(c, x, y)
+    if over == c.pick { return }
+    c.pick = over
+    a.open_beside(mut c)
+}
+
+/// The next line that can be chosen, around the ends.
+fn App.menu_step(a: App, mut c: Context, down: bool) {
+    let lines = a.menu_lines(c)
+    let n = lines.len()
+    if !lines.view_of().any({ l => !l.rule && !l.off }) { return }
+    let i = c.pick ?? if down { n - 1 } else { 0 }
+    for _ in 0..n {
+        i = if down { (i + 1) % n } else { (i + n - 1) % n }
+        if !lines[i].rule && !lines[i].off { break }
+    }
+    c.pick = .Some(i)
+    c.beside.clear()
+    let y = MENU_PAD
+    for k in 0..i { y += if lines[k].rule { MENU_RULE } else { MENU_ROW } }
+    c.top = std.num.clamp(c.top, std.num.max(y + MENU_ROW + MENU_PAD - a.menu_rect(c).h, 0.0), y - MENU_PAD)
+}
+
+fn App.context_input(mut a: App, ev: ui.InputEvent) needs { bolt.syntax.Sitter } {
+    let .Some(c) = std.mem.take(mut a.context) else { return }
+    let inner = c.beside.view_of().any({ b => inside(a.menu_rect(b), ev.x, ev.y) })
+    match ev.kind {
+        .Move => a.menu_move(mut c, ev.x, ev.y)
+        .Down { .. } => { if !inner && !inside(a.menu_rect(c), ev.x, ev.y) { a.knob_hot = .None; return }; c.pressed = true }
+        .Up { .. } => if c.pressed {
+            c.pressed = false
+            let i = if inner { a.menu_over(c.beside[0], ev.x, ev.y) } else { a.menu_over(c, ev.x, ev.y) }
+            if i is .Some(k) { a.menu_take(move c, inner, k); return }
+        }
+        .Wheel { dy, .. } => { let most = std.num.max(c.tall() - a.menu_rect(c).h, 0.0); if most > 0.0 { c.top = std.num.clamp(c.top + dy, 0.0, most); c.beside.clear() } }
+        .Key { key, .. } => {
+            let deep = c.beside.view_of().any({ b => b.pick.is_some() })
+            match key {
+                .Escape => { a.knob_hot = .None; return }
+                .Down | .Up => if deep { a.menu_step(mut c.beside[0], key is .Down) } else { a.menu_step(mut c, key is .Down) }
+                .Left => if deep { c.beside[0].pick = .None }
+                .Right | .Enter | .Space => {
+                    let i = (if deep { c.beside[0].pick } else { c.pick })
+                    if i is .Some(k) {
+                        let more = !deep && c.titles.is_empty() && a.menu_lines(c)[k].more
+                        if more { a.open_beside(mut c); if !c.beside.is_empty() { a.menu_step(mut c.beside[0], true) } } else if !(key is .Right) { a.menu_take(move c, deep, k); return }
+                    }
+                }
+                _ => ()
+            }
+        }
+        _ => ()
+    }
+    a.context = .Some(move c)
+}
+
+/// Line `i` was chosen, in the menu at the side when `deep`. One that opens another keeps it open.
+fn App.menu_take(mut a: App, move c: Context, deep: bool, i: u64) needs { bolt.syntax.Sitter } {
+    if !c.titles.is_empty() { if a.actions.is_empty() { a.start_offered(i) } else { a.act(i) }; return }
+    let .Some(cmd) = (if deep { c.beside[0].items[i] } else { c.items[i] }) else { return }
+    if a.nested(cmd).is_some() { c.pick = .Some(i); a.open_beside(mut c); a.context = .Some(move c); return }
+    a.knob_hot = .None
+    a.about = c.about.clone()
+    a.run(cmd)
+    a.about = ""
+}
+fn App.choose(mut a: App, i: u64) needs { bolt.syntax.Sitter } {
+    let .Some(c) = std.mem.take(mut a.context) else { return }
+    a.menu_take(move c, false, i)
+}

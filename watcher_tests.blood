@@ -1,0 +1,130 @@
+/// The real thing: files change on disk, macOS tells, the app takes them.
+namespace bolt.watcher_tests
+
+fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write(path, std.bytes.of_str(text))? }
+
+fn text(a: bolt.app.App, i: u64) -> str { std.text.from_utf8_slice(a.files[i].doc.text.bytes.view_of()) ?? "" }
+
+/// Takes the news until `done`, for at most five seconds.
+fn wait(mut a: bolt.app.App, mail: bolt.mail.Mail<bolt.mail.News>, scout: bolt.scout.Scout, mut watcher: bolt.watcher.Watcher, done: |bolt.app.App| -> bool) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let stop = std.perf.now_ns() + 5_000_000_000
+    let news: Vec<bolt.mail.News> = []
+    while std.perf.now_ns() < stop {
+        watcher.want(a.followed())
+        for dir in std.mem.take(mut a.tree.asks) { scout.ask(.Dir(dir.clone())) }
+        if done(a) { return true }
+        let polled = std.os.poll_batch(mail.fd(), 1)
+        let _ = try std.os.Libc.poll(mut polled, std.ffi.CNfds.from_u64(1), 200)
+        mail.take(mut news)
+        for n in std.mem.take(mut news) {
+            match n {
+                .Changed { changes, lost } => a.changed(changes, lost)
+                .Listed { dir, real, entries } => { a.tree.note_link(dir, real); a.tree.hear(dir, entries.clone(), 700.0) }
+                _ => ()
+            }
+        }
+        for e in std.mem.take(mut a.effects) { if e is .Recheck { a.recheck() } }
+    }
+    false
+}
+
+test "clean tabs follow the disk, changed ones stay, new files show in the tree" {
+    provide { bolt.iconify.Canvas, std.sys.Host, std.os.Libc, bolt.syntax.Sitter, std.sys.ProcSys, std.sys.Threads.Live } {
+        let t = std.r#test.TempDir.with_prefix("bolt")?
+        let link = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.path.resolve(link)?
+        for n in ["clean", "mine", "gone"] { put("$dir/$n", "old text")? }
+        let a = bolt.app.App { settings: bolt.settings.Settings { autosave: false }, theme: bolt.theme.Theme {}, engine: bolt.syntax.Engine.new("assets/languages", []), tree: bolt.tree.Tree.new(dir) }
+        for n in ["clean", "mine", "gone"] { a.open("$dir/$n")? }
+        a.files[1].doc.insert("my ", 0)
+        let mail = bolt.mail.Mail.open<bolt.mail.News>()?
+        defer bolt.mail.Mail.close(move mail)
+        let scout = bolt.scout.Scout.start("assets/explorer", mail)?
+        defer bolt.scout.Scout.close(move scout)
+        let watcher = bolt.watcher.Watcher.start(dir, mail)?
+        defer bolt.watcher.Watcher.close(move watcher)
+        let ready = wait(mut a, mail, scout, mut watcher, { a => a.tree.rows.len() == 3 })
+        let from = std.perf.now_ns()
+        // The stream starts a moment after the thread.
+        let _ = wait(mut a, mail, scout, mut watcher, { _ => std.perf.now_ns() > from + 300_000_000 })
+        put("$dir/clean", "new text!")?
+        put("$dir/mine", "theirs, longer")?
+        std.sys.Fs.remove("$dir/gone")?
+        put("$dir/fresh", "")?
+        let heard = wait(mut a, mail, scout, mut watcher, { a => text(a, 0) == "new text!" && a.files[1].stale && a.files[2].gone && a.tree.index("$dir/fresh").is_some() && a.tree.index("$dir/gone").is_none() })
+        let clean = !a.files[0].doc.is_dirty()
+        put("$dir/gone", "back again")?
+        let back = wait(mut a, mail, scout, mut watcher, { a => !a.files[2].gone && text(a, 2) == "back again" })
+        assert ready
+        assert heard
+        assert clean
+        assert text(a, 1) == "my old text"
+        assert back
+    }
+}
+
+test "open packages and files behind links follow the disk" {
+    provide { bolt.iconify.Canvas, std.sys.Host, std.os.Libc, bolt.syntax.Sitter, std.sys.ProcSys, std.sys.Threads.Live } {
+        let t = std.r#test.TempDir.with_prefix("bolt")?
+        let link = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let top = std.path.resolve(link)?
+        let dir = "$top/project"
+        for d in ["$dir/node_modules/one", "$dir/node_modules/two", "$top/away"] { std.sys.Fs.make_dir_all(d)? }
+        for f in ["$dir/node_modules/one/a", "$dir/node_modules/two/a", "$dir/target", "$top/away/a"] { put(f, "old")? }
+        for l in [("$dir/target", "$dir/linked"), ("$top/away", "$dir/out")] { let _ = std.sys.Process.run(std.sys.Command { args: ["-s", l.0.clone(), l.1.clone()], ..std.sys.command("/bin/ln") })? }
+        let a = bolt.app.App { root: dir.clone(), theme: bolt.theme.Theme {}, engine: bolt.syntax.Engine.new("assets/languages", []), tree: bolt.tree.Tree.new(dir) }
+        a.open("$dir/linked")?
+        a.tree.reopen(["$dir/node_modules", "$dir/node_modules/one", "$dir/out"])
+        let mail = bolt.mail.Mail.open<bolt.mail.News>()?
+        defer bolt.mail.Mail.close(move mail)
+        let scout = bolt.scout.Scout.start("assets/explorer", mail)?
+        defer bolt.scout.Scout.close(move scout)
+        let watcher = bolt.watcher.Watcher.start(dir, mail)?
+        defer bolt.watcher.Watcher.close(move watcher)
+        let ready = wait(mut a, mail, scout, mut watcher, { a => a.tree.index("$dir/node_modules/one/a").is_some() && a.tree.index("$dir/out/a").is_some() })
+        let from = std.perf.now_ns()
+        let _ = wait(mut a, mail, scout, mut watcher, { _ => std.perf.now_ns() > from + 1_200_000_000 })
+        put("$dir/target", "new text")?
+        put("$dir/node_modules/one/b", "")?
+        put("$top/away/b", "")?
+        let heard = wait(mut a, mail, scout, mut watcher, { a => text(a, 0) == "new text" && a.tree.index("$dir/node_modules/one/b").is_some() && a.tree.index("$dir/out/b").is_some() })
+        let far = bolt.watcher.tells(dir, a.near(), "$dir/node_modules/two/deep/er/x")
+        assert ready
+        assert heard
+        assert !far
+    }
+}
+
+test "open files out of the project follow the disk, and so do those of a window without one" {
+    provide { bolt.iconify.Canvas, std.sys.Host, std.os.Libc, bolt.syntax.Sitter, std.sys.ProcSys, std.sys.Threads.Live } {
+        let t = std.r#test.TempDir.with_prefix("bolt")?
+        let link = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let top = std.path.resolve(link)?
+        std.sys.Fs.make_dir_all("$top/project")?
+        for root in ["$top/project", ""] {
+            put("$top/out", "old text")?
+            let a = bolt.app.App { root: root.clone(), settings: bolt.settings.Settings { autosave: false }, theme: bolt.theme.Theme {}, engine: bolt.syntax.Engine.new("assets/languages", []), tree: bolt.tree.Tree.new(root) }
+            a.open("$top/out")?
+            let mail = bolt.mail.Mail.open<bolt.mail.News>()?
+            defer bolt.mail.Mail.close(move mail)
+            let scout = bolt.scout.Scout.start("assets/explorer", mail)?
+            defer bolt.scout.Scout.close(move scout)
+            let watcher = bolt.watcher.Watcher.start(root, mail)?
+            defer bolt.watcher.Watcher.close(move watcher)
+            let from = std.perf.now_ns()
+            let _ = wait(mut a, mail, scout, mut watcher, { _ => std.perf.now_ns() > from + 1_200_000_000 })
+            put("$top/out", "new")?
+            let heard = wait(mut a, mail, scout, mut watcher, { a => text(a, 0) == "new" })
+            std.sys.Fs.remove("$top/out")?
+            let gone = wait(mut a, mail, scout, mut watcher, { a => a.files[0].gone })
+            // Written anew, as many programs save.
+            put("$top/fresh", "again")?
+            std.sys.Fs.rename("$top/fresh", "$top/out")?
+            let back = wait(mut a, mail, scout, mut watcher, { a => !a.files[0].gone && text(a, 0) == "again" })
+            assert heard && gone && back
+        }
+    }
+}

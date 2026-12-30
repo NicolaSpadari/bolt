@@ -1,0 +1,28 @@
+namespace bolt.hover_tests
+
+fn lines(text: str, w: f32) -> Vec<bolt.hover.Line> {
+    let out: Vec<bolt.hover.Line> = []
+    let paras = bolt.hover.read(text, { code, _ => [[bolt.hover.Piece { text: l.clone(), code: true }] for l in code.split("\n")] })
+    // Every character is 10 wide.
+    let _ = bolt.hover.lay(paras, w, 20.0, 18.0, { p => let n: f32 = 0.0; [{ n += 10.0; n } for _ in p.text.chars()] }, mut out)
+    out
+}
+
+fn shown(l: bolt.hover.Line) -> str { std.text.join([b.piece.text.clone() for b in l.bits], "") }
+
+test "Markdown becomes lines no wider than asked" {
+    let all = lines("```ts\nconst a\n```\none **two** three [four](https://a.b)\n\n---\n\n- five", 140.0)
+    assert [shown(l) for l in all] == ["const a", "one two three ", "four", "", "• five"]
+    assert all[1].goes_on && !all[2].goes_on && all[3].rule
+    assert all[1].bits[1].piece.bold && !all[1].bits[0].piece.bold
+}
+
+test "text is found, cut and followed by where it is" {
+    let all = lines("one two three [four](https://a.b)\n\nfive", 140.0)
+    let from = bolt.hover.spot(all, 42.0, 1.0)
+    let to = bolt.hover.spot(all, 21.0, all[2].y + 1.0)
+    assert from == bolt.hover.Spot { line: 0, n: 4 } && to == bolt.hover.Spot { line: 2, n: 2 }
+    assert bolt.hover.cut(all, from, to) == "two three four\nfi"
+    assert all[0].reach(5) == 50.0
+    assert bolt.hover.link_at(all, 5.0, all[1].y + 1.0) == "https://a.b" && bolt.hover.link_at(all, 5.0, 1.0).is_empty()
+}

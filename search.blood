@@ -1,0 +1,345 @@
+/// Searches the text of a project on a thread of its own, many files at once. What is searched and what is left out follows VS Code.
+namespace bolt.search
+
+/// How many results are shown at most.
+pub const LIMIT: u64 = 20_000
+/// Files searched together: between one lot and the next the results are told.
+const LOT: u64 = 128
+const PAUSE_NS: u64 = 30_000_000
+/// A file with a zero in its first bytes isn't text.
+const PROBED: u64 = 65_536
+/// Characters shown before a match, and after its start.
+const BEFORE: u64 = 24
+const AFTER: u64 = 250
+
+/// What VS Code leaves out when the settings and the ignore files count.
+const LEFT_OUT: [str; 8] = ["**/.svn", "**/.hg", "**/.jj", "**/.DS_Store", "**/Thumbs.db", "**/node_modules", "**/bower_components", "**/*.code-search"]
+
+@derive(Eq)
+pub struct Query { pub what: str, pub case: bool = false, pub word: bool = false, pub regex: bool = false, pub include: str = "", pub exclude: str = "", pub ignores: bool = true }
+
+/// A text that isn't the one on disk, or that is out of the project.
+pub struct Open { pub path: str, pub bytes: Vec<u8> }
+
+/// `unfolded` are the folders out of the project, reached through a link, that the explorer has shown: only what is right in them is searched.
+pub struct Job { pub id: u64, pub root: str, pub query: Query, pub open: Vec<Open> = [], pub unfolded: Vec<str> = [] }
+
+/// `was` is all the text of the match. `before` and `after` are what its line shows around it. `groups` are there for a pattern.
+@derive(Eq)
+pub struct Hit { pub at: bolt.lsp.Span, pub before: str, pub was: str, pub after: str, pub groups: Vec<Option<str>> = [] }
+
+/// `rel` is its path in the project, `real` where it is when a link leads to it.
+pub struct Found { pub path: str, pub rel: str, pub real: str = "", pub icon: u32 = 0, pub hits: Vec<Hit> }
+
+/// `limit`: there was more. `wrong`: why the search can't be made.
+pub struct End { pub limit: bool = false, pub wrong: str = "" }
+
+pub struct Wrong { pub why: str }
+
+/// What is between commas, but for the commas in brackets. A backslash takes away the meaning of what follows.
+pub fn split_globs(text: str) -> Vec<str> fails { Wrong } {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let curly: u64 = 0
+    let square = false
+    let i: u64 = 0
+    while i <= text.len() {
+        let c: u8 = if i < text.len() { text.byte(i) } else { ',' }
+        if i == text.len() || c == ',' && curly == 0 && !square {
+            let glob = text[from..i].trim().clone()
+            if square { fail Wrong { why: "Error parsing glob '$glob': unclosed character class; missing ']'" } }
+            if curly > 0 { fail Wrong { why: "Error parsing glob '$glob': unclosed alternate group; missing '}'" } }
+            if !glob.is_empty() { out.push(glob) }
+            from = i + 1
+        }
+        match c { '\\' => i += 1, '[' => square = true, ']' => square = false, '{' => if !square { curly += 1 }, '}' => if !square && curly > 0 { curly -= 1 }, _ => () }
+        i += 1
+    }
+    out
+}
+
+/// `src` is anything with that name, wherever it is, and all that is in it; `./src` only the one of the project.
+pub fn globs(text: str, root: str) -> Vec<walk.Glob> fails { Wrong } {
+    let out: Vec<walk.Glob> = []
+    for g in move split_globs(text)? {
+        while g.len() > 1 && g.ends_with("/") { g = g[0..g.len() - 1].clone() }
+        if g == root { g = "." }
+        if g.starts_with("$root/") { g = "./${g[root.len() + 1..g.len()]}" }
+        let both: [str; 2] = if g == "." { ["**", "**"] } else if g.starts_with("./") { ["/${g[2..g.len()]}", "/${g[2..g.len()]}/**"] } else if g.starts_with("/") || g.starts_with("..") {
+            // Out of the project nothing is searched.
+            ["/$g", "/$g"]
+        } else {
+            if g.starts_with(".") { g = "*$g" }
+            ["**/$g".replace("**/**", "**"), "**/$g/**".replace("**/**", "**")]
+        }
+        for b in both { out.push(walk.Glob.parse_case_insensitive(b)) }
+    }
+    out
+}
+
+/// Whether a pattern may go on over more lines. If not, nothing in it matches the end of a line.
+fn many_lines(what: str) -> bool {
+    let i: u64 = 0
+    while i + 1 < what.len() {
+        if what.byte(i) == '\\' { if what.byte(i + 1) == 'n' || what.byte(i + 1) == 'r' || what.byte(i + 1) == 'W' { return true }; i += 1 }
+        i += 1
+    }
+    false
+}
+
+/// In the order of the explorer, but with the files before the folders: made once for each path, and compared as it is.
+fn order(rel: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let low = std.bytes.of_str(rel.lower())
+    let last = std.bytes.rfind_byte(low, '/') ?? 0
+    out.push_byte(if last == 0 { 1 } else { 2 })
+    let i: u64 = 0
+    while i < low.len() {
+        let c = low[i]
+        if c == '/' { out.push_byte(if i == last { 1 } else { 2 }); i += 1; continue }
+        if c < '0' || c > '9' { out.push_byte(c); i += 1; continue }
+        // Numbers by their value: first how long they are.
+        while i + 1 < low.len() && c == '0' && low[i + 1] >= '0' && low[i + 1] <= '9' { i += 1; c = low[i] }
+        let from = i
+        while i < low.len() && low[i] >= '0' && low[i] <= '9' { i += 1 }
+        out.push_byte('0' + std.num.min(i - from, 9).to_u8())
+        out.push_bytes(low.view_of()[from..i])
+    }
+    out.to_str() ?? rel.clone()
+}
+
+/// `latest` is the number of the search that is still wanted: the others stop.
+fn past(latest: std.sync.Shared<std.sync.Atomic<u64>>, id: u64) -> bool { latest.with { l => l.load(.Relaxed) != id } }
+
+struct Place { key: str, path: str, rel: str, real: str = "" }
+
+fn wanted(include: Vec<walk.Glob>, rel: str) -> bool { include.is_empty() || include.view_of().any({ g => g.matches(rel, .File) }) }
+
+/// The files in the folder `dir` of the project, and behind the links in it as in Bolt: links to files count, those to folders of the project
+/// too, those to folders out of it only once unfolded. `far` is one of these. `trail` are the folders of the links that led here.
+fn gather(j: Job, include: Vec<walk.Glob>, exclude: Vec<walk.Glob>, left_out: Vec<walk.Glob>, dir: str, far: bool, trail: Vec<str>, latest: std.sync.Shared<std.sync.Atomic<u64>>, mut out: Vec<Place>) needs { std.sys.Fs } {
+    let top = if dir.is_empty() { j.root.clone() } else { "${j.root}/$dir" }
+    let real_top = if dir.is_empty() { "" } else { std.path.resolve(top) ?? return }
+    let skip = left_out.clone()
+    // Behind a link they would be measured from there: they are looked at below.
+    if dir.is_empty() { for g in exclude { skip.push(g.clone()) } }
+    let it = walk.Walk.new(walk.Options {
+        hidden: true
+        sorted: false
+        no_ignore: !j.query.ignores
+        gitignore: .Always
+        max_depth: if far { .Some(1) } else { .None }
+        excludes: move skip
+        ignore: walk.IgnoreOptions { no_ignore_global: true, no_ignore_parent: dir.is_empty(), ignore_file_case_insensitive: true, ..walk.IgnoreOptions.default() }
+        ..walk.Options.from_strs([top.clone()])
+    })
+    let n: u64 = 0
+    while it.next() is .Some(e) {
+        n += 1
+        if n % 256 == 0 && past(latest, j.id) { return }
+        let below = e.rel.to_str_lossy()
+        let rel = if dir.is_empty() { below.clone() } else { "$dir/$below" }
+        let path = "${j.root}/$rel"
+        let kind = e.kind
+        let real = if real_top.is_empty() { "" } else { "$real_top/$below" }
+        if kind is .Symlink {
+            real = std.path.resolve(path) ?? continue
+            if "$real/".contains("/.git/") { continue }
+            kind = (std.sys.Fs.stat(real) ?? continue).kind
+        }
+        if kind is .File {
+            if wanted(include, rel) && !(walk.excluded(exclude, rel, .File)) { out.push(Place { key: order(rel), path, rel, real }) }
+        } else if kind is .Dir && (e.kind is .Symlink || far) {
+            if far || !bolt.app.under(real, j.root) { if j.unfolded.contains(path) { gather(j, include, exclude, left_out, rel, true, trail, latest, mut out) }; continue }
+            let from = trail.clone()
+            from.push(std.path.resolve(std.path.parent(path) ?? "") ?? continue)
+            // It would go round in a circle.
+            if from.view_of().any({ d => bolt.app.under(d, real) }) { continue }
+            gather(j, include, exclude, left_out, rel, false, from, latest, mut out)
+        }
+    }
+}
+
+/// The files to search, in the order they are shown.
+fn places(j: Job, include: Vec<walk.Glob>, exclude: Vec<walk.Glob>, latest: std.sync.Shared<std.sync.Atomic<u64>>) -> Vec<Place> needs { std.sys.Fs } {
+    let out: Vec<Place> = []
+    for o in j.open {
+        let bare = o.path[1..o.path.len()].clone()
+        if o.path.starts_with("${j.root}/") || !wanted(include, bare) || walk.excluded(exclude, bare, .File) { continue }
+        out.push(Place { key: "\u{7F}${o.path}", path: o.path.clone(), rel: o.path.clone() })
+    }
+    let left_out: Vec<walk.Glob> = if j.query.ignores { [walk.Glob.parse_case_insensitive(g) for g in LEFT_OUT] } else { [] }
+    // Replacing in it would break the repository: it stays out also where VS Code looks into it.
+    left_out.push(walk.Glob.parse("**/.git"))
+    gather(j, include, exclude, left_out, "", false, [], latest, mut out)
+    if past(latest, j.id) { return [] }
+    out.sort_by { a, b => a.key.cmp(b.key) }
+    out
+}
+
+/// The matches in one text. A pattern of one line is tried line by line where it went over the end of one, and where lines end as on Windows.
+fn spans(p: bolt.find.Pattern, q: Query, text: [u8]) -> Vec<regex.Span> {
+    let out: Vec<regex.Span> = []
+    p.all(text, mut out)
+    if !q.regex || many_lines(q.what) { return out }
+    if !out.view_of().any({ s => text[s.lo..s.hi].any({ b => b == '\n' }) }) && !(q.what.contains("$") && text.any({ b => b == '\r' })) { return out }
+    out.clear()
+    let from: u64 = 0
+    let line: Vec<regex.Span> = []
+    while from <= text.len() && out.len() < LIMIT {
+        let end = bolt.doc.find(text, ['\n'], from) ?? text.len()
+        let stop = if end > from && text[end - 1] == '\r' { end - 1 } else { end }
+        line.clear()
+        p.all(text[from..stop], mut line)
+        for s in line { out.push(regex.Span { lo: s.lo + from, hi: s.hi + from }) }
+        from = end + 1
+    }
+    out
+}
+
+fn floor(b: [u8], at: u64) -> u64 { let i = std.num.min(at, b.len()); while i > 0 && i < b.len() && b[i] & 0xC0 == 0x80 { i -= 1 }; i }
+
+/// How many of the units that columns are counted in.
+fn units(b: [u8]) -> u64 {
+    let n: u64 = 0
+    for c in b { if c & 0xC0 != 0x80 { n += if c >= 0xF0 { 2 } else { 1 } } }
+    n
+}
+
+/// A text and where its matches are.
+struct Raw { bytes: Vec<u8> = [], spans: Vec<regex.Span> = [] }
+
+fn hits(p: bolt.find.Pattern, q: Query, b: [u8], found: [regex.Span]) -> Vec<Hit> {
+    let out: Vec<Hit> = []
+    // Each match goes on counting lines and columns from the one before.
+    let line: u64 = 0
+    let start: u64 = 0
+    let end = bolt.doc.find(b, ['\n'], 0) ?? b.len()
+    let at: u64 = 0
+    let col: u64 = 0
+    for s in found {
+        while end < s.lo { line += 1; start = end + 1; at = start; col = 0; end = bolt.doc.find(b, ['\n'], start) ?? b.len() }
+        col += units(b[at..s.lo])
+        at = s.lo
+        let was = b[s.lo..s.hi]
+        let (end_line, end_col) = if s.hi <= end { (line, col + units(was)) } else {
+            let last = std.bytes.rfind_byte(was, '\n') ?? 0
+            let more: u64 = 0
+            for c in was { if c == '\n' { more += 1 } }
+            (line + more, units(was[last + 1..was.len()]))
+        }
+        // Of a very long line only what is near.
+        let near = floor(b, std.num.max(start + BEFORE * 8, s.lo) - BEFORE * 8)
+        let before = std.text.from_utf8_lossy(b[near..s.lo])
+        if near == start { before = before.trim_start().clone() }
+        let many = std.text.char_count(before)
+        if many > BEFORE || near > start {
+            let cut: u64 = 0
+            for _ in BEFORE..many { cut += std.text.decode_char(before, cut).len }
+            before = "…${before[cut..before.len()].trim_start()}"
+        }
+        let after = if s.hi >= end { "" } else { std.text.from_utf8_lossy(b[s.hi..floor(b, std.num.min(end, s.hi + AFTER))]).trim_end().clone() }
+        out.push(Hit { at: bolt.lsp.Span { line, col, end_line, end_col }, before: move before, was: std.text.from_utf8_lossy(was), after: move after, groups: if q.regex { p.groups(b, s) } else { [] } })
+    }
+    out
+}
+
+/// Does the search, telling the results as they come. Between one file and the next it looks whether it is still wanted.
+pub fn search(j: Job, lore: bolt.scout.Lore, latest: std.sync.Shared<std.sync.Atomic<u64>>, tell: (move Vec<Found>) -> () from {}) -> End needs { std.sys.Fs, std.tasks.Tasks } {
+    let q = j.query
+    let include: Vec<walk.Glob> = []
+    let exclude: Vec<walk.Glob> = []
+    let p = try {
+        include = globs(q.include, j.root)?
+        exclude = globs(q.exclude, j.root)?
+        bolt.find.pattern(q.what, bolt.find.How { case: q.case, word: q.word, regex: q.regex })?
+    } catch { Wrong { why } => return End { wrong: why.clone() }, regex.Refused { why, .. } => return End { wrong: "Invalid regular expression: $why" } }
+    let all = places(j, include, exclude, latest)
+    let texts: Map<str, u64> = Map.new()
+    for i in 0..j.open.len() { let _ = texts.insert(j.open[i].path.clone(), i) }
+    let left = LIMIT
+    let ready: Vec<Found> = []
+    let told: u64 = 0
+    let from: u64 = 0
+    while from < all.len() && left > 0 && !past(latest, j.id) {
+        let to = std.num.min(from + LOT, all.len())
+        let lot = std.tasks.par_map_dynamic(all.view_of()[from..to], 8) { f =>
+            if past(latest, j.id) { return Raw {} }
+            if texts.lookup(f.path) is .Some(i) { return Raw { bytes: j.open[i].bytes.clone(), spans: spans(p, q, j.open[i].bytes) } }
+            let bytes = std.sys.Fs.read(f.path) catch { std.sys.IoError { .. } => return Raw {} }
+            if bytes.view_of()[0..std.num.min(bytes.len(), PROBED)].any({ b => b == 0 }) { return Raw {} }
+            let found = spans(p, q, bytes)
+            if found.is_empty() { Raw {} } else { Raw { bytes: move bytes, spans: move found } }
+        }
+        // Only what is shown is made ready to be shown.
+        let some: Vec<(u64, u64)> = []
+        for i in 0..lot.len() {
+            let n = std.num.min(lot[i].spans.len(), left)
+            if n > 0 { some.push((i, n)); left -= n }
+        }
+        let made = std.tasks.par_map_dynamic(some.view_of(), 4) { x => hits(p, q, lot[x.0].bytes, lot[x.0].spans.view_of()[0..x.1]) }
+        let k: u64 = 0
+        for h in move made {
+            let f = all[from + some[k].0]
+            k += 1
+            ready.push(Found { path: f.path.clone(), rel: f.rel.clone(), real: f.real.clone(), icon: lore.file_icon(std.path.file_name(f.rel) ?? ""), hits: move h })
+        }
+        from = to
+        let now = std.perf.now_ns()
+        if !ready.is_empty() && now - told >= PAUSE_NS && !past(latest, j.id) { tell(move std.mem.take(mut ready)); told = now }
+    }
+    if !ready.is_empty() && !past(latest, j.id) { tell(move ready) }
+    End { limit: left == 0 }
+}
+
+/// The window's end of the thread.
+pub linear struct Searcher { jobs: std.sync.Channel<Job>, latest: std.sync.Shared<std.sync.Atomic<u64>>, thread: Option<std.sys.Thread<()>> }
+
+linear struct Bench { assets: str, queue: std.sync.Receiver<Job>, latest: std.sync.Shared<std.sync.Atomic<u64>>, post: bolt.mail.Post<bolt.mail.News> }
+
+fn run(move b: Bench) needs { std.sys.Fs, std.os.Libc, std.tasks.Tasks } {
+    let Bench { assets, queue, latest, post } = move b
+    let lore = bolt.scout.Lore.load(assets)
+    loop {
+        let j = queue.recv() catch { std.sync.ChannelClosed { .. } => break }
+        if j.query.what.is_empty() || past(latest, j.id) { continue }
+        let end = search(j, lore, latest, { move found => { let _ = post.send(.Hits { id: j.id, found: move found, end: .None }) } })
+        if !past(latest, j.id) { let _ = post.send(.Hits { id: j.id, found: [], end: .Some(move end) }) }
+    }
+    std.sync.Receiver.release(move queue)
+    std.sync.Shared.release_atomic(move latest)
+    bolt.mail.Post.close(move post)
+}
+
+fn drop_bench(move b: Bench) needs { std.os.Libc } {
+    let Bench { assets: _, queue, latest, post } = move b
+    std.sync.Receiver.release(move queue)
+    std.sync.Shared.release_atomic(move latest)
+    bolt.mail.Post.close(move post)
+}
+
+/// `assets` has the icons, see `Lore.load`.
+pub fn Searcher.start(assets: str, mail: bolt.mail.Mail<bolt.mail.News>) -> Searcher needs { std.sys.Fs, std.os.Libc, std.sys.Threads, std.tasks.Tasks } fails { std.os.Errno } {
+    let post = mail.post()?
+    let jobs = std.sync.Channel.unbounded<Job>()
+    let queue = jobs.with_receiver { rx => rx.share() }
+    let latest = std.sync.Shared.new_atomic<u64>(0)
+    let thread = bolt.program.thread(Bench { assets: assets.clone(), queue: move queue, latest: latest.share(), post: move post }, { move b => run(move b) }, { move b => drop_bench(move b) })
+    Searcher { jobs: move jobs, latest: move latest, thread: move thread }
+}
+
+/// Stops the search before this one. One for nothing only stops.
+pub fn Searcher.ask(s: Searcher, move j: Job) {
+    let id = j.id
+    s.latest.with { l => l.store(id, .Relaxed) }
+    let _ = s.jobs.send(move j)
+}
+
+pub fn Searcher.close(move s: Searcher) {
+    let Searcher { jobs, latest, thread } = move s
+    latest.with { l => l.store(std.u64.MAX, .Relaxed) }
+    jobs.close()
+    if move thread is .Some(t) { std.sys.Thread.join(move t) }
+    std.sync.Shared.release_atomic(move latest)
+    std.sync.Channel.release(move jobs)
+}

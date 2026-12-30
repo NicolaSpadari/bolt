@@ -1,0 +1,28 @@
+/// Drawing what the servers add to the text: the uses of a symbol, samples of colors.
+namespace bolt.view
+
+/// The uses of the symbol at the caret, behind one line.
+fn used(a: bolt.app.App, f: bolt.app.Frame, line: u64, x0: f32, y: f32, mut v: ui.View<bolt.app.Msg>) {
+    let t = a.files[a.panes[f.pane].tabs[a.panes[f.pane].active].file]
+    if a.uses.spots.is_empty() || f.pane != a.pane || a.uses.path != t.path { return }
+    let from = t.doc.text.line_start(line)
+    let end = t.doc.text.line_end(line)
+    let first = std.slice.partition_point(a.uses.spots.view_of()) { s => s.to.to_u64() <= from }
+    for i in first..a.uses.spots.len() {
+        let s = a.uses.spots[i]
+        if s.from.to_u64() >= end { break }
+        span(a, mut v, f.pane, x0, y, std.num.max(s.from.to_u64(), from), std.num.min(s.to.to_u64(), end), if s.style == bolt.app.WRITTEN { "editor.document_highlight.write_background" } else { "editor.document_highlight.read_background" })
+    }
+}
+
+const SAMPLE: f32 = 11.25
+
+/// A sample of a color, just before its text, as Bolt draws it.
+fn sample(a: bolt.app.App, s: bolt.swap.Swap, x: f32, y: f32, mut v: ui.View<bolt.app.Msg>) {
+    let c = bolt.theme.color(s.text) ?? return
+    let left = x + s.w.to_f32() * a.cell - SAMPLE - 3.75
+    let top = y + (a.settings.line_height - SAMPLE) / 2.0
+    // Drawn whole, the lines of the edge would be under a color that lets light through.
+    for (dx, dy, w, h) in [(0.0f32, 0.0f32, SAMPLE, 1.0f32), (0.0, SAMPLE - 1.0, SAMPLE, 1.0), (0.0, 1.0, 1.0, SAMPLE - 2.0), (SAMPLE - 1.0, 1.0, 1.0, SAMPLE - 2.0)] { rect(mut v, left + dx, top + dy, w, h, ui.Color.srgb(255, 255, 255, 0.5), 0.0) }
+    rect(mut v, left + 1.0, top + 1.0, SAMPLE - 2.0, SAMPLE - 2.0, c, 0.0)
+}

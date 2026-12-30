@@ -1,0 +1,265 @@
+/// The commands of git that need a choice first: branches, stashes, names. They are picked in the finder.
+namespace bolt.app
+
+/// What the finder is open for.
+@derive(Eq)
+pub enum Picking { Checkout, Merge, From, Delete, DeleteRemote, Apply, Pop, Drop, Name(str), Rename, Shelf(bolt.repo.Shelve), Url, Folder(str), Look, History, Touched(str), Shelves }
+
+fn Picking.of_refs(p: Picking) -> bool { p is .Checkout | .Merge | .From | .Delete | .DeleteRemote }
+fn Picking.of_stashes(p: Picking) -> bool { p is .Apply | .Pop | .Drop | .Look | .Shelves }
+
+const CHECK: u32 = 0xe06c
+const SERVER: u32 = 0xe153
+const BRANCH: u32 = 0xe0e2
+const PLUS: u32 = 0xe13d
+const COMMIT: u32 = 0xe0e3
+const SHELF: u32 = 0xe2cc
+
+/// Which branches the list shows.
+@derive(Copy, Eq)
+pub enum Only { All, Here, Remote }
+
+/// What git can do, by name. False when `c` is something else.
+fn App.run_git(mut a: App, c: Cmd) -> bool {
+    let s = a.source.state
+    let changes: Vec<bolt.repo.Row> = [r.clone() for r in s.rows if r.group is .Changes]
+    let own: Option<Listed> = if a.source.pick is .Some(p) { if s.rows.view_of().find_index({ r => r.group == p.0 && r.path == p.1 }) is .Some(i) { .Some(Listed { group: p.0, row: .Some(i) }) } else { .None } } else { .None }
+    match c {
+        .Source => if a.side_open && a.view is .Git && a.seat is .Git { a.seat = .Text } else { a.show_view(.Git) }
+        .GitRefresh => { a.want_source(); a.want_git() }
+        .GitOpen => if own is .Some(l) { a.open_row(a.rows_of(l)[0], true, true) }
+        .GitStage => if own is .Some(l) { a.stage(a.rows_of(l)) }
+        .GitUnstage => if own is .Some(l) { if l.group is .Staged { a.tell_git(.Unstage([r.path.clone() for r in a.rows_of(l)])) } }
+        .GitDiscard => if own is .Some(l) { if l.group is .Changes { a.ask_discard(a.rows_of(l)) } }
+        .GitStageAll => a.stage(changes)
+        .GitUnstageAll => { let staged: Vec<str> = [r.path.clone() for r in s.rows if r.group is .Staged]; if !staged.is_empty() { a.tell_git(.Unstage(staged)) } }
+        .GitDiscardAll => a.ask_discard(changes)
+        .GitCommit => a.commit(false, .Nothing)
+        .GitAmend => a.commit(true, .Nothing)
+        .GitCommitPush => a.commit(false, .Push)
+        .GitCommitSync => a.commit(false, .Sync)
+        .GitUndo => a.tell_git(.Undo { sure: false })
+        .GitFetch => a.tell_git(.Fetch)
+        .GitPull => a.tell_git(.Pull { rebase: false })
+        .GitRebase => a.tell_git(.Pull { rebase: true })
+        .GitPush => a.tell_git(.Push { force: false })
+        .GitForce => a.doubt("Force Push", "You are about to force push your changes, this can be destructive and could inadvertently overwrite changes made by others. Are you sure to continue?", "OK", .Push { force: true })
+        .GitSync => a.tell_git(.Sync)
+        .GitCheckout => a.choose_from(.Checkout)
+        .GitMerge => a.choose_from(.Merge)
+        .GitCreate => a.choose_from(.Name(""))
+        .GitCreateFrom => a.choose_from(.From)
+        .GitRename => if !s.branch.is_empty() { a.choose_from(.Rename) }
+        .GitDelete => a.choose_from(.Delete)
+        .GitDeleteRemote => a.choose_from(.DeleteRemote)
+        .GitStash => a.choose_from(.Shelf(.Tracked))
+        .GitStashAll => a.choose_from(.Shelf(.Everything))
+        .GitStashStaged => a.choose_from(.Shelf(.Staged))
+        .GitApply => a.tell_git(.Apply(0))
+        .GitPop => a.tell_git(.Pop(0))
+        .GitApplyOne => a.choose_from(.Apply)
+        .GitPopOne => a.choose_from(.Pop)
+        .GitDrop => a.choose_from(.Drop)
+        .GitDropAll => { a.wants_all = true; a.look_stashes() }
+        .GitClone => a.choose_from(.Url)
+        .GitStashView => a.choose_from(.Look)
+        .GitHistory => if !a.files.is_empty() { a.choose_from(.History) }
+        .GitPage => if a.page() is .Some(p) { a.effects.push(.Browse(p)) }
+        .GitMore => a.open_under(a.head_buttons()[3].1, [.Some(.GitPull), .Some(.GitPush), .Some(.GitClone), .Some(.GitCheckout), .Some(.GitFetch), .None, .Some(.MoreCommit), .Some(.MoreChanges), .Some(.MorePull), .Some(.MoreBranch), .Some(.MoreStash)])
+        .MoreCommit | .MoreChanges | .MorePull | .MoreBranch | .MoreStash => a.submenu(c)
+        _ => return a.run_match(c)
+    }
+    true
+}
+
+/// Run by its name, from the palette, it opens on its own.
+fn App.submenu(mut a: App, c: Cmd) { if a.nested(c) is .Some(items) { a.open_context(a.at_x, a.at_y, items, "") } }
+
+fn App.look_stashes(mut a: App) { a.source.looking = true; a.reads.push(.Stashes(a.root.clone())) }
+
+/// Opens the finder on what `p` needs.
+fn App.choose_from(mut a: App, p: Picking) {
+    if a.source.state.root.is_empty() && !(p is .Url | .Folder(_)) { return }
+    a.source.picking = p.clone()
+    let low: Option<f32> = if a.finder.open { a.finder.low } else { .None }
+    a.open_finder("")
+    // From one tab to the other it stays where it is.
+    if p is .Checkout | .Shelves { a.finder.low = low; a.finder.tabs = true }
+    let branch = a.source.state.branch.clone()
+    if p.of_refs() || p.of_stashes() {
+        a.finder.fixed = .Some(.Refs)
+        if p.of_refs() { a.source.looking = true; a.reads.push(.Refs(a.root.clone())) } else { a.look_stashes() }
+    } else if p is .History {
+        let (_, _, path) = unghost(a.subject() ?? "")
+        a.finder.fixed = .Some(.Refs)
+        a.source.past.clear()
+        a.source.looking = true
+        a.studies.push(.History { dir: a.root.clone(), path })
+    } else if p is .Touched(rev) {
+        a.finder.fixed = .Some(.Refs)
+        a.source.touched.clear()
+        a.source.looking = true
+        a.studies.push(.Touched { dir: a.root.clone(), rev: rev.clone() })
+    } else { a.finder.fixed = .Some(.Words) }
+    a.finder.hint = match p {
+        .Checkout => "Switch or type to create a branch…"
+        .Merge => "Select a branch to merge into \"$branch\""
+        .From => "Select a ref to create the branch from"
+        .Delete => "Select a branch to delete"
+        .DeleteRemote => "Select a remote branch to delete"
+        .Apply => "Pick a stash to apply"
+        .Pop => "Pick a stash to pop"
+        .Drop => "Pick a stash to drop"
+        .Shelves => "Select a stash…"
+        .Look => "Pick a stash to view"
+        .History => "Pick a commit to see what it changed in this file"
+        .Touched(_) => "Pick a file to see what changed"
+        .Name(base) => "Branch name (from \"${if base.is_empty() { if branch.is_empty() { "HEAD" } else { branch.clone() } } else { base.clone() }}\")"
+        .Rename => "New branch name"
+        .Shelf(_) => "Optionally provide a stash message"
+        .Url => "Repository URL"
+        .Folder(_) => "Folder to clone into"
+    }
+    if p is .Rename { a.finder.fill(branch) }
+    if p is .Folder(url) {
+        let name = std.path.file_name(url.trim()) ?? "repository"
+        if name.ends_with(".git") { name = name[0..name.len() - 4].clone() }
+        a.finder.fill("${if a.root.is_empty() { "" } else { std.path.parent(a.root) ?? "" }}/$name")
+    }
+    a.refresh_finder()
+}
+
+/// The branches on offer, by their place in `refs`: the ones here first. To go to one, a branch of a remote that has its own here is left
+/// out, and the first is the branch of now.
+fn App.offered_refs(a: App) -> Vec<u64> {
+    let s = a.source.state
+    let going = a.source.picking is .Checkout
+    let followed: Set<str> = Set.new()
+    for r in a.source.refs { if !r.remote { let _ = followed.insert(r.upstream.clone()) } }
+    let out: Vec<u64> = []
+    for far in [false, true] { for i in 0..a.source.refs.len() {
+        let r = a.source.refs[i]
+        let own = !r.remote && r.name == s.branch
+        let fits = match a.source.picking {
+            .Merge => !own
+            .Delete => !r.remote && !own
+            .DeleteRemote => r.remote && r.name != s.upstream
+            .Checkout => (match a.source.only { .Here => !r.remote, .Remote => r.remote, .All => true }) && !(r.remote && followed.contains(r.name))
+            _ => true
+        }
+        if !fits || r.remote != far { continue }
+        if going && own { let _ = try out.insert(0, i) } else { out.push(i) }
+    } }
+    out
+}
+
+/// The branch new ones usually start from, when a remote says which.
+fn App.main_ref(a: App) -> str { if a.source.refs.view_of().find_index({ r => r.main }) is .Some(i) { a.source.refs[i].name.clone() } else { "" } }
+
+/// What is typed is the name of a branch that isn't there.
+fn App.names_new(a: App) -> bool { let name = a.typed_name(); !name.is_empty() && !a.source.refs.view_of().any({ r => r.name == name }) }
+
+/// The branch as it is to be called: spaces become dashes.
+fn App.typed_name(a: App) -> str { std.text.join([w.clone() for w in a.finder.field.value.trim().split(" ") if !w.is_empty()], "-") }
+
+/// The lines of the finder for what is being picked.
+fn App.picking_lines(a: App) -> Vec<bolt.finder.Command> {
+    let p = a.source.picking
+    let out: Vec<bolt.finder.Command> = []
+    if p.of_refs() {
+        for i in a.source.offered {
+            let r = a.source.refs[i]
+            let own = !r.remote && r.name == a.source.state.branch
+            let n = "${if r.behind > 0 { "${r.behind}↓ " } else { "" }}${if r.ahead > 0 { "${r.ahead}↑" } else { "" }}"
+            out.push(bolt.finder.Command { label: r.name.clone(), keys: "", tag: n.trim(), sub: "${r.author} • ${r.date} • ${r.subject}", head: if r.remote { "Remote Branches" } else { "Local Branches" }, sign: if own { CHECK } else if r.remote { SERVER } else { BRANCH }, lit: own })
+        }
+        if p is .Checkout && a.names_new() { out.push(bolt.finder.Command { label: "Create Branch: \"${a.typed_name()}\"…", keys: "", sub: "Based off ${if a.source.state.branch.is_empty() { "the current commit" } else { a.source.state.branch.clone() }}", sign: PLUS, always: true }) }
+    } else if p is .History {
+        for x in a.source.past { out.push(bolt.finder.Command { label: x.subject.clone(), keys: "", sub: "${x.short} • ${x.author} • ${x.date}", sign: COMMIT }) }
+    } else if p is .Touched(_) {
+        for r in a.source.touched { out.push(bolt.finder.Command { label: std.path.file_name(r.rel) ?? r.rel.clone(), keys: match r.kind { .Added => "added", .Deleted => "deleted", _ => "" }, detail: std.path.parent(r.rel) ?? "", from_start: true }) }
+    } else if p.of_stashes() {
+        for i in 0..a.source.stashes.len() { let s = a.source.stashes[i]; out.push(bolt.finder.Command { label: "#$i: ${s.message}", keys: "", sub: "${if s.branch.is_empty() { "" } else { "${s.branch} • " }}${s.date}", sign: SHELF }) }
+    } else {
+        let name = a.typed_name()
+        let taken = a.source.refs.view_of().any({ r => !r.remote && r.name == name })
+        let label = match p {
+            .Name(base) => if name.is_empty() { "Type a name for the branch" } else if taken { "Branch \"$name\" already exists" } else { "Create branch \"$name\" from \"${if base.is_empty() { if a.source.state.branch.is_empty() { "HEAD" } else { a.source.state.branch.clone() } } else { base.clone() }}\"" }
+            .Rename => "Rename \"${a.source.state.branch}\" to \"$name\""
+            .Shelf(_) => "Stash"
+            .Url => "Clone from URL"
+            _ => "Clone here"
+        }
+        out.push(bolt.finder.Command { label, keys: "↩" })
+    }
+    out
+}
+
+/// One Enter away from what others use: VS Code doesn't ask, we do.
+fn App.ask_delete_remote(mut a: App, name: str) { a.doubt("Delete Remote Branch", "Are you sure you want to delete the remote branch \"$name\"? It is deleted for everybody.", "Delete Branch", .DeleteRemote(name.clone())) }
+
+fn App.ask_drop(mut a: App, at: u64) { if at < a.source.stashes.len() { a.doubt("Drop Stash", "Are you sure you want to drop the stash: ${a.source.stashes[at].message}?", "Yes", .Drop(at)) } }
+
+/// The line `at` of what is being picked was taken.
+fn App.picked(mut a: App, at: u64) {
+    let p = a.source.picking.clone()
+    if p.of_refs() {
+        let all = a.source.offered.clone()
+        if at >= all.len() { a.tell_git(.Create { name: a.typed_name(), base: "" }); return }
+        let i = all[at]
+        let r = a.source.refs[i].clone()
+        match p {
+            .Merge => a.tell_git(.Merge(r.name))
+            .From => { a.choose_from(.Name(r.name)); return }
+            .Delete => a.tell_git(.Delete { name: r.name, force: false })
+            .DeleteRemote => a.ask_delete_remote(r.name)
+            _ => if r.remote || r.name != a.source.state.branch { a.tell_git(.Checkout(r)) }
+        }
+        return
+    }
+    let typed = a.finder.field.value.trim()
+    match p {
+        .Apply | .Shelves => a.tell_git(.Apply(at))
+        .Pop => a.tell_git(.Pop(at))
+        .Drop => a.ask_drop(at)
+        .Name(base) => { let name = a.typed_name(); if !name.is_empty() && !a.source.refs.view_of().any({ r => !r.remote && r.name == name }) { a.tell_git(.Create { name, base }) } }
+        .Rename => { let name = a.typed_name(); if !name.is_empty() && name != a.source.state.branch { a.tell_git(.Rename(name)) } }
+        .Look => a.choose_from(.Touched("stash@{$at}"))
+        .History => { let x = a.source.past[at].clone(); a.effects.push(.Open { path: ghost("${x.oid}^", x.oid, x.path), keep: false, line: 0, col: 0 }) }
+        .Touched(rev) => { let r = a.source.touched[at].clone(); a.effects.push(.Open { path: ghost("$rev^", if r.kind is .Deleted { "none" } else { rev.clone() }, r.path), keep: false, line: 0, col: 0 }) }
+        .Shelf(what) => a.tell_git(.Stash { message: typed, what })
+        .Url => if !typed.is_empty() { a.choose_from(.Folder(typed)) }
+        .Folder(url) => if typed.starts_with("/") { a.tell_git(.Clone { url, path: typed }) }
+        _ => ()
+    }
+}
+
+pub fn App.take_refs(mut a: App, move list: Vec<bolt.repo.Ref>) {
+    a.source.refs = move list
+    a.source.looking = false
+    if a.finder.open && a.finder.kind() is .Refs | .Words { a.renew_finder() }
+}
+
+pub fn App.take_stashes(mut a: App, move list: Vec<bolt.repo.Stash>) {
+    a.source.stashes = move list
+    a.source.looking = false
+    let n = a.source.stashes.len()
+    if std.mem.replace(mut a.wants_all, false) {
+        if n == 0 { a.tell("This repository has no stashes.") } else { a.doubt("Drop All Stashes", "Are you sure you want to drop ALL stashes? There ${if n == 1 { "is 1 stash that" } else { "are $n stashes that" }} will be subject to pruning, and MAY BE IMPOSSIBLE TO RECOVER.", "Yes", .DropAll) }
+        return
+    }
+    if a.finder.open && a.finder.kind() is .Refs { a.renew_finder() }
+}
+
+pub fn App.take_history(mut a: App, move list: Vec<bolt.repo.Past>) {
+    a.source.past = move list
+    a.source.looking = false
+    if a.finder.open && a.finder.kind() is .Refs { a.renew_finder() }
+}
+
+pub fn App.take_touched(mut a: App, rev: str, move list: Vec<bolt.repo.Row>) {
+    if a.source.picking != .Touched(rev.clone()) { return }
+    a.source.touched = move list
+    a.source.looking = false
+    if a.finder.open && a.finder.kind() is .Refs { a.renew_finder() }
+}

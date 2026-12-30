@@ -1,0 +1,473 @@
+/// The explorer: which folders are open, the lines this gives, the line picked.
+namespace bolt.tree
+
+pub const ROW_H: f32 = 24.5
+/// At most this many folders stay in sight at the top.
+const PINS: u64 = 7
+
+/// `state` is how it stands in git. `input`: its name is being typed.
+pub struct Row { pub at: bolt.scout.Entry, pub depth: u64, pub open: bool, pub state: u8 = 0, pub input: bool = false }
+
+@derive(Copy, Eq)
+pub enum Naming { File, Folder, Rename }
+
+/// A name being typed: for something new in `dir`, or for `from`.
+pub struct Edit { pub what: Naming, pub dir: str, pub from: str = "", pub field: ui.TextField, pub wrong: str = "", pub warning: bool = false }
+
+pub struct Tree {
+    pub root: str = ""
+    pub rows: Vec<Row> = []
+    pub pick: Option<u64> = .None
+    /// The lines picked together, by their paths, when they are more than one; `anchor` is where a range starts.
+    marks: Vec<str> = []
+    anchor: str = ""
+    pub hover: Option<u64> = .None
+    pub top: f32 = 0.0
+    /// How far the names are scrolled to the left, and how wide the widest line is: below zero it is to be measured again.
+    pub left: f32 = 0.0
+    pub wide: f32 = -1.0
+    /// Folders to read.
+    pub asks: Vec<str> = []
+    pub edit: Option<Edit> = .None
+    /// The folder a dragged line would go to.
+    pub drop: Option<str> = .None
+    states: Map<str, u8> = Map.new()
+    known: Map<str, Vec<bolt.scout.Entry>> = Map.new()
+    /// Known folders that a link leads to, and where they are.
+    links: Vec<(str, str)> = []
+    open: Set<str> = Set.new()
+    /// Folders to open with all that is in them, once they are read.
+    spread: Set<str> = Set.new()
+    /// The file to pick once its folder is known.
+    sought: str = ""
+}
+
+pub fn Tree.new(root: str) -> Tree { Tree { root: root.clone(), asks: if root.is_empty() { [] } else { [root.clone()] } } }
+
+/// Reads again the folders whose lines may differ after `path` changed: the one it is in, and the one above that shows,
+/// because a folder's own line tells whether it is empty or part of a chain.
+pub fn Tree.touch(mut t: Tree, path: str) {
+    let left: u64 = 2
+    let dir = path.clone()
+    while left > 0 && dir.len() > t.root.len() {
+        dir = std.path.parent(dir) ?? return
+        if t.known.contains(dir) {
+            t.ask(dir)
+            left -= 1
+        }
+    }
+}
+
+pub fn Tree.note_link(mut t: Tree, dir: str, real: str) {
+    t.links.retain { l => l.0 != dir }
+    if real != dir { t.links.push((dir.clone(), real.clone())) }
+}
+
+/// What changed in a folder changed for the links to it too.
+pub fn Tree.touch_links(mut t: Tree, path: str) {
+    let dir = std.path.parent(path) ?? return
+    let shown: Vec<str> = [l.0.clone() for l in t.links if l.1 == dir]
+    for s in shown { t.touch("$s/x") }
+}
+
+/// Where the open folders are that lie in `node_modules` or outside of the project.
+pub fn Tree.far(t: Tree) -> Vec<str> {
+    let out: Vec<str> = []
+    for dir in t.open.items_view() {
+        let real = dir.clone()
+        for l in t.links { if l.0 == dir { real = l.1.clone() } }
+        if ("$real/".contains("/node_modules/") || !real.starts_with("${t.root}/")) && !out.contains(real) { out.push(real) }
+    }
+    out
+}
+
+/// The folders out of the project that were opened through a link.
+pub fn Tree.unfolded(t: Tree) -> Vec<str> { [l.0.clone() for l in t.links if !l.1.starts_with("${t.root}/")] }
+
+/// Reads everything known again.
+pub fn Tree.refresh(mut t: Tree) { for dir in t.known.keys_view().to_vec() { t.ask(dir) } }
+
+priv fn Tree.ask(mut t: Tree, dir: str) { if !t.asks.contains(dir) { t.asks.push(dir.clone()) } }
+
+/// Takes the content of a folder.
+pub fn Tree.hear(mut t: Tree, dir: str, move entries: Vec<bolt.scout.Entry>, h: f32) {
+    let spread = t.spread.remove(dir)
+    if !spread { if t.known.get_view(dir) is .Some(old) { if old == entries { t.find(h); return } } }
+    let _ = t.known.insert(dir.clone(), move entries)
+    if spread { t.spread_in(dir) }
+    t.lay()
+    t.scroll(t.top, h)
+    t.find(h)
+}
+
+pub fn Tree.set_states(mut t: Tree, marks: Vec<bolt.scout.Mark>) {
+    let states: Map<str, u8> = Map.new()
+    for m in marks { let _ = states.insert(m.path.clone(), m.state) }
+    t.states = move states
+    t.lay()
+}
+
+priv fn Tree.lay(mut t: Tree) {
+    let picked = if t.pick is .Some(i) { t.rows[i].at.path.clone() } else { "" }
+    let rows: Vec<Row> = []
+    t.fill(t.root, 0, 0, mut rows)
+    t.rows = move rows
+    t.wide = -1.0
+    t.hover = .None
+    t.pick = if picked.is_empty() { .None } else { t.index(picked) }
+    if !t.marks.is_empty() { let shown: Vec<str> = [m.clone() for m in t.marks if t.index(m).is_some()]; t.marks = move shown }
+}
+
+priv fn Tree.fill(t: Tree, dir: str, depth: u64, above: u8, mut out: Vec<Row>) {
+    let renamed = ""
+    if t.edit is .Some(e) {
+        if e.what is .Rename { renamed = e.from.clone() } else if e.dir == dir { out.push(Row { at: bolt.scout.Entry { path: "", label: "", dir: e.what is .Folder, empty: true }, depth, open: false, input: true }) }
+    }
+    let .Some(entries) = t.known.get_view(dir) else { return }
+    let host: u64 = 0
+    let shown = false
+    for e in entries {
+        let state = if above == bolt.scout.IGNORED { above } else { t.state_of(e.path, dir) }
+        let input = e.path == renamed
+        if e.inner {
+            // A closed file shows the state of those under it too.
+            if shown { out.push(Row { at: e.clone(), depth: depth + 1, open: false, state, input }) } else if state > out[host].state && state > bolt.scout.IGNORED { out[host].state = state }
+            continue
+        }
+        let open = (e.dir || e.kids > 0) && t.open.contains(e.path)
+        shown = open
+        host = out.len()
+        out.push(Row { at: e.clone(), depth, open, state, input })
+        if open && e.dir { t.fill(e.path, depth + 1, state, mut out) }
+    }
+}
+
+pub fn Tree.ignores(t: Tree, path: str) -> bool { t.state_of(path, t.root) == bolt.scout.IGNORED }
+
+/// Git names an ignored folder once: a chain may start with it.
+priv fn Tree.state_of(t: Tree, path: str, dir: str) -> u8 {
+    let up = path.clone()
+    while up.len() > dir.len() {
+        if t.states.lookup(up) == .Some(bolt.scout.IGNORED) { return bolt.scout.IGNORED }
+        up = std.path.parent(up) ?? break
+    }
+    t.states.lookup(path) ?? 0
+}
+
+pub fn Tree.index(t: Tree, path: str) -> Option<u64> { t.rows.view_of().find_index({ r => r.at.path == path }) }
+
+/// Opens or closes a folder, or a file with others under it. An opened folder is read again.
+pub fn Tree.toggle(mut t: Tree, i: u64) {
+    let path = t.rows[i].at.path.clone()
+    if t.rows[i].open { let _ = t.open.remove(path) } else {
+        if !t.rows[i].at.dir && t.rows[i].at.kids == 0 { return }
+        if t.rows[i].at.dir { t.asks.push(path.clone()) }
+        let _ = t.open.insert(move path)
+    }
+    t.lay()
+}
+
+/// The folders that are open, and opening them again: the outer ones first.
+pub fn Tree.opened(t: Tree) -> Vec<str> { t.open.items_view().to_vec() }
+
+pub fn Tree.reopen(mut t: Tree, paths: Vec<str>) {
+    for p in paths {
+        if !p.starts_with("${t.root}/") { continue }
+        t.ask(p)
+        let _ = t.open.insert(p.clone())
+    }
+}
+
+pub fn Tree.close_all(mut t: Tree) {
+    t.open.clear()
+    t.top = 0.0
+    t.lay()
+}
+
+/// How long a path "Expand All" follows, and how many folders it opens: a link can lead to where it is.
+const DEEPEST: u64 = 40
+const MOST_OPEN: u64 = 5000
+
+/// Opens `dir` and every folder in it, but not what git ignores.
+pub fn Tree.expand(mut t: Tree, dir: str) {
+    if dir != t.root { let _ = t.open.insert(dir.clone()) }
+    if t.known.contains(dir) { t.spread_in(dir) } else { let _ = t.spread.insert(dir.clone()); t.ask(dir) }
+    t.lay()
+}
+
+priv fn Tree.spread_in(mut t: Tree, dir: str) {
+    let inner: Vec<str> = if t.known.get_view(dir) is .Some(entries) { [e.path.clone() for e in entries if e.dir && !e.empty && t.state_of(e.path, dir) != bolt.scout.IGNORED && !e.path[t.root.len()..e.path.len()].contains("/node_modules")] } else { [] }
+    for p in inner {
+        if t.open.len() >= MOST_OPEN || p.split("/").len() > DEEPEST { return }
+        let _ = t.open.insert(p.clone())
+        if t.known.contains(p) { t.spread_in(p) } else { let _ = t.spread.insert(p.clone()); t.ask(p) }
+    }
+}
+
+/// Closes `dir` and every folder in it.
+pub fn Tree.fold(mut t: Tree, dir: str) {
+    for p in t.opened() { if bolt.app.under(p, dir) { let _ = t.open.remove(p) } }
+    t.lay()
+}
+
+/// The two files picked last, the first one first.
+pub fn Tree.pair(t: Tree) -> Option<(str, str)> {
+    let files: Vec<str> = [m.clone() for m in t.marks if if t.index(m) is .Some(i) { !t.rows[i].at.dir } else { false }]
+    let n = files.len()
+    if n < 2 { .None } else { .Some((files[n - 2].clone(), files[n - 1].clone())) }
+}
+
+/// Where something new goes when line `i` is picked.
+pub fn Tree.dir_of(t: Tree, i: Option<u64>) -> str {
+    let .Some(k) = i else { return t.root.clone() }
+    if t.rows[k].at.dir { t.rows[k].at.path.clone() } else { std.path.parent(t.rows[k].at.path) ?? t.root.clone() }
+}
+
+/// Starts typing a name: for something new next to the pick, or for the pick itself.
+pub fn Tree.begin(mut t: Tree, what: Naming, h: f32) {
+    if t.root.is_empty() { return }
+    let field = ui.TextField {}
+    let from = ""
+    let dir = t.dir_of(t.pick)
+    if what is .Rename {
+        let .Some(i) = t.pick else { return }
+        from = t.rows[i].at.path.clone()
+        dir = std.path.parent(from) ?? return
+        let name = std.path.file_name(from) ?? return
+        field.set(name)
+        // Without the extension, as VS Code does.
+        let end = name.len()
+        if !t.rows[i].at.dir { for k in 1..name.len() { if name.byte(k) == '.' { end = k } } }
+        field.select(0, end)
+    } else if dir != t.root {
+        if !t.known.contains(dir) { t.ask(dir) }
+        let _ = t.open.insert(dir.clone())
+    }
+    t.edit = .Some(Edit { what, dir, from, field: move field })
+    t.lay()
+    if t.input_row() is .Some(i) {
+        let pick = t.pick
+        t.go(i, h)
+        t.pick = pick
+    }
+}
+
+pub fn Tree.input_row(t: Tree) -> Option<u64> { t.rows.view_of().find_index({ r => r.input }) }
+
+pub fn Tree.end_edit(mut t: Tree) { t.edit = .None; t.lay() }
+
+/// Tells why the name can't be used, before anything was typed too.
+pub fn Tree.show_wrong(mut t: Tree) {
+    let .Some(e) = std.mem.take(mut t.edit) else { return }
+    let (wrong, warning) = t.judge(e)
+    e.wrong = move wrong
+    e.warning = warning
+    t.edit = .Some(move e)
+}
+
+pub fn Tree.typed(mut t: Tree, change: ui.FieldChange) {
+    let .Some(e) = std.mem.take(mut t.edit) else { return }
+    let _ = e.field.apply_change(change)
+    let (wrong, warning) = t.judge(e)
+    e.wrong = move wrong
+    e.warning = warning
+    t.edit = .Some(move e)
+}
+
+/// VS Code's rules for a name, and its words. A warning doesn't stop.
+priv fn Tree.judge(t: Tree, e: Edit) -> (str, bool) {
+    let name = e.field.value
+    if name.trim().is_empty() { return ("A file or folder name must be provided.", false) }
+    if name.starts_with("/") { return ("A file or folder name cannot start with a slash.", false) }
+    let same = e.what is .Rename && name.lower() == (std.path.file_name(e.from) ?? "").lower()
+    if !same { if t.known.get_view(e.dir) is .Some(entries) {
+        for x in entries {
+            let own = if x.dir { x.label.split("/")[0].clone() } else { x.label.clone() }
+            if own == name { return ("A file or folder $name already exists at this location. Please choose a different name.", false) }
+        }
+    } }
+    let whole = if name.ends_with("/") { name[0..name.len() - 1].clone() } else { name.clone() }
+    for part in whole.split("/") {
+        if part.is_empty() || part == "." || part == ".." || part.len() > 255 { return ("The name $name is not valid as a file or folder name. Please choose a different name.", false) }
+        if part.trim() != part { return ("Leading or trailing whitespace detected in file or folder name.", true) }
+    }
+    ("", false)
+}
+
+/// What the typed name asks for; `None` when it can't be used or changes nothing.
+pub fn Tree.wanted(t: Tree) -> Option<bolt.scout.Op> {
+    let .Some(e) = t.edit else { return .None }
+    let (wrong, warning) = t.judge(e)
+    if !wrong.is_empty() && !warning { return .None }
+    let name = e.field.value
+    let to = "${e.dir}/${if name.ends_with("/") { name[0..name.len() - 1].clone() } else { name.clone() }}"
+    if !(e.what is .Rename) { return .Some(.Create { path: to, dir: e.what is .Folder }) }
+    if to == e.from { .None } else { .Some(.Move { from: e.from.clone(), to, over: false }) }
+}
+
+/// Keeps the folders open that moved with `from`.
+pub fn Tree.moved(mut t: Tree, from: str, to: str) {
+    let old: Vec<str> = []
+    t.open.for_each() { p => if p == from || p.starts_with("$from/") { old.push(p.clone()) } }
+    for p in old {
+        let _ = t.open.remove(p)
+        let now = "$to${p[from.len()..p.len()]}"
+        if p != from || t.known.contains(p) { t.ask(now) }
+        let _ = t.open.insert(move now)
+    }
+}
+
+/// Picks `path`, opening what hides it; when its folder isn't known yet, as soon as it is.
+pub fn Tree.reveal(mut t: Tree, path: str, h: f32) {
+    if t.root.is_empty() || !path.starts_with("${t.root}/") { return }
+    let dir = std.path.parent(path) ?? return
+    while dir.len() > t.root.len() {
+        if !t.known.contains(dir) { t.asks.push(dir.clone()) }
+        let _ = t.open.insert(dir.clone())
+        dir = std.path.parent(dir) ?? break
+    }
+    t.sought = path.clone()
+    t.lay()
+    t.find(h)
+}
+
+priv fn Tree.find(mut t: Tree, h: f32) {
+    if t.sought.is_empty() { return }
+    if t.index(t.sought).is_none() {
+        let host = ""
+        if t.known.get_view(std.path.parent(t.sought) ?? "") is .Some(entries) {
+            for e in entries {
+                if !e.inner { host = e.path.clone() } else if e.path == t.sought { let _ = t.open.insert(host.clone()) }
+            }
+        }
+        t.lay()
+    }
+    if t.index(t.sought) is .Some(i) { t.sought = ""; t.go(i, h) }
+}
+
+/// Picks line `i` and brings it into sight, below the pinned folders.
+pub fn Tree.go(mut t: Tree, i: u64, h: f32) {
+    t.marks.clear()
+    t.anchor = t.rows[i].at.path.clone()
+    t.see(i, h)
+}
+
+/// Makes line `i` the pick without touching what is picked with it.
+priv fn Tree.see(mut t: Tree, i: u64, h: f32) {
+    t.pick = .Some(i)
+    let y = i.to_f32() * ROW_H
+    let pinned = std.num.min(t.rows[i].depth, PINS).to_f32() * ROW_H
+    if y - pinned < t.top { t.scroll(y - pinned, h) } else if y + ROW_H > t.top + h { t.scroll(y + ROW_H - h, h) }
+}
+
+pub fn Tree.scroll(mut t: Tree, top: f32, h: f32) { t.top = std.num.clamp(top, 0.0, std.num.max(t.rows.len().to_f32() * ROW_H - h, 0.0)) }
+
+/// The folder or file that line `i` is under.
+pub fn Tree.parent(t: Tree, i: u64) -> Option<u64> {
+    let k = i
+    while k > 0 {
+        k -= 1
+        if t.rows[k].depth < t.rows[i].depth { return .Some(k) }
+    }
+    .None
+}
+
+/// The open folders of the lines in sight that have scrolled away, the outermost first.
+pub fn Tree.pins(t: Tree) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for k in 0..PINS {
+        let i = ((t.top + k.to_f32() * ROW_H) / ROW_H).to_u64()
+        if i >= t.rows.len() || t.rows[i].depth < k { break }
+        while t.rows[i].depth > k { i = t.parent(i) ?? return out }
+        if !t.rows[i].open || i.to_f32() * ROW_H >= t.top + k.to_f32() * ROW_H { break }
+        out.push(i)
+    }
+    out
+}
+
+/// The line at `y` from the top of the list.
+pub fn Tree.at(t: Tree, y: f32) -> Option<u64> {
+    if y < 0.0 { return .None }
+    let slot = (y / ROW_H).to_u64()
+    let pins = t.pins()
+    if slot < pins.len() { return .Some(pins[slot]) }
+    let i = ((y + t.top) / ROW_H).to_u64()
+    if i < t.rows.len() { .Some(i) } else { .None }
+}
+
+/// Moves the pick with the keyboard. True when the picked file has to be opened.
+pub fn Tree.key(mut t: Tree, key: ui.KeyIn, h: f32) -> bool {
+    if t.rows.is_empty() { return false }
+    let last = t.rows.len() - 1
+    let .Some(i) = t.pick else { t.go(0, h); return false }
+    let page = std.num.max((h / ROW_H).to_u64(), 2) - 1
+    match key {
+        .Up => t.go(if i > 0 { i - 1 } else { 0 }, h)
+        .Down => t.go(std.num.min(i + 1, last), h)
+        .Home => t.go(0, h)
+        .End => t.go(last, h)
+        .PageUp => t.go(if i > page { i - page } else { 0 }, h)
+        .PageDown => t.go(std.num.min(i + page, last), h)
+        .Right => if t.rows[i].open { if i < last && t.rows[i + 1].depth > t.rows[i].depth { t.go(i + 1, h) } } else { t.toggle(i) }
+        .Left => if t.rows[i].open { t.toggle(i) } else if t.parent(i) is .Some(up) {
+            if !t.rows[up].at.dir { t.toggle(up) }
+            t.go(up, h)
+        }
+        .Space => if t.rows[i].at.dir { t.toggle(i) } else { return true }
+        _ => ()
+    }
+    false
+}
+
+/// Picks everything from where the range starts to line `i`.
+pub fn Tree.extend(mut t: Tree, i: u64, h: f32) {
+    let from = t.index(t.anchor) ?? (t.pick ?? i)
+    t.marks = [t.rows[k].at.path.clone() for k in std.num.min(from, i)..std.num.max(from, i) + 1 if !t.rows[k].input]
+    t.see(i, h)
+}
+
+/// Adds line `i` to what is picked, or takes it out.
+pub fn Tree.mark(mut t: Tree, i: u64, h: f32) {
+    let path = t.rows[i].at.path.clone()
+    if t.marks.is_empty() { if t.pick is .Some(k) { t.marks.push(t.rows[k].at.path.clone()) } }
+    let had = t.marks.contains(path)
+    if had { t.marks.retain { m => m != path } } else { t.marks.push(path.clone()) }
+    t.anchor = path
+    if !had { t.see(i, h); return }
+    t.pick = if t.marks.is_empty() { .None } else { t.index(t.marks[t.marks.len() - 1]) }
+}
+
+pub fn Tree.mark_all(mut t: Tree) { t.marks = [r.at.path.clone() for r in t.rows if !r.input] }
+
+pub fn Tree.unmark(mut t: Tree) { t.marks.clear() }
+
+/// What is picked is about to go: picks the next one beside it, else the one before, else what they are in.
+pub fn Tree.step_aside(mut t: Tree, h: f32) {
+    let gone = t.picks()
+    if gone.is_empty() { return }
+    let i = t.index(gone[gone.len() - 1]) ?? return
+    let depth = t.rows[i].depth
+    let to: Option<u64> = .None
+    for k in i + 1..t.rows.len() {
+        if t.rows[k].depth < depth { break }
+        if t.rows[k].depth == depth { to = .Some(k); break }
+    }
+    let k = i
+    while to.is_none() && k > 0 {
+        k -= 1
+        if t.rows[k].depth <= depth && !gone.contains(t.rows[k].at.path) { to = .Some(k) }
+    }
+    if to is .Some(k) { t.go(k, h) } else { t.unmark(); t.pick = .None }
+}
+
+/// Several lines are picked, and `i` is one of them.
+pub fn Tree.is_marked(t: Tree, i: u64) -> bool { t.marks.len() > 1 && t.marks.contains(t.rows[i].at.path) }
+
+pub fn Tree.many(t: Tree) -> bool { t.marks.len() > 1 }
+
+/// The paths picked, from the top. What is inside a folder that is picked too goes with it.
+pub fn Tree.picks(t: Tree) -> Vec<str> {
+    if t.marks.len() < 2 { return if t.pick is .Some(i) { [t.rows[i].at.path.clone()] } else { [] } }
+    let marks = t.marks
+    [r.at.path.clone() for r in t.rows if marks.contains(r.at.path) && !marks.view_of().any({ m => r.at.path.len() > m.len() && r.at.path.starts_with("$m/") })]
+}

@@ -1,0 +1,48 @@
+namespace bolt.grid_tests
+
+const ALL: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 1200.0, h: 800.0 }
+
+fn seen(g: bolt.grid.Grid) -> str {
+    let order: Vec<u64> = []
+    g.panes(mut order)
+    std.text.join([{ let r = g.rect(ALL, p) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }; "$p:${r.x.to_u64()},${r.y.to_u64()},${r.w.to_u64()},${r.h.to_u64()}" } for p in order], " ")
+}
+
+test "panes split, shrink and close like VS Code's" {
+    let g = bolt.grid.Grid {}
+    assert g.split(0, .Right, 1)
+    assert seen(g) == "0:0,0,600,800 1:600,0,600,800"
+    // All alike: the new one is like the others.
+    assert g.split(1, .Right, 2)
+    assert seen(g) == "0:0,0,400,800 1:400,0,400,800 2:800,0,400,800"
+    assert g.split(1, .Down, 3)
+    assert seen(g) == "0:0,0,400,800 1:400,0,400,400 3:400,400,400,400 2:800,0,400,800"
+    // The third edge is the one inside the column.
+    assert g.pull(ALL, 2, .Some((0.0, 200.0))).is_none()
+    assert g.pull(ALL, 0, .Some((200.0, 0.0))).is_none()
+    assert seen(g) == "0:0,0,200,800 1:200,0,600,200 3:200,200,600,600 2:800,0,400,800"
+    // Not alike any more: half of the one that is split.
+    assert g.split(2, .Left, 4)
+    assert seen(g) == "0:0,0,200,800 1:200,0,600,200 3:200,200,600,600 4:800,0,200,800 2:1000,0,200,800"
+    g.remove(1)
+    assert seen(g) == "0:0,0,200,800 2:200,0,600,800 3:800,0,200,800 1:1000,0,200,800"
+    assert g.pull(ALL, 0, .Some((0.0, 0.0))).is_none()
+    assert seen(g).starts_with("0:0,0,80,800")
+    assert g.pull(ALL, 1, .None).is_none()
+    assert seen(g) == "0:0,0,300,800 2:300,0,300,800 3:600,0,300,800 1:900,0,300,800"
+}
+
+test "a row left alone in a column joins the row around it" {
+    let g = bolt.grid.Grid {}
+    let _ = g.split(0, .Right, 1)
+    let _ = g.split(1, .Down, 2)
+    let _ = g.split(2, .Right, 3)
+    g.remove(1)
+    assert seen(g) == "0:0,0,600,800 1:600,0,300,800 2:900,0,300,800"
+    let edges: Vec<bolt.grid.Edge> = []
+    g.edges(ALL, mut edges)
+    assert edges.len() == 2
+    g.remove(0)
+    g.remove(0)
+    assert seen(g) == "0:0,0,1200,800"
+}

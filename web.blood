@@ -1,0 +1,83 @@
+/// Takes images from the web for the pages, a few at a time, on threads that start with the first one. macOS's `curl` does it: it has the
+/// certificates of the Mac, and `pkg/tls` says it isn't for production yet.
+namespace bolt.web
+
+/// How many at a time.
+pub const HANDS: u64 = 4
+const MOST: u64 = 20_000_000
+const SECONDS: u64 = 20
+
+/// `pid` is the program at work: zero is none, and -1 says to stop.
+linear struct Hand { pid: std.sync.Shared<std.sync.Atomic<i32>>, thread: Option<std.sys.Thread<()>> }
+
+/// The window's end of the threads.
+pub linear struct Web { asks: std.sync.Channel<str>, hands: Vec<Hand> }
+
+linear struct Job { env: Vec<str>, pid: std.sync.Shared<std.sync.Atomic<i32>>, queue: std.sync.Receiver<str>, post: bolt.mail.Post<bolt.mail.News> }
+
+pub fn Web.new() -> Web { Web { asks: std.sync.Channel.unbounded<str>(), hands: Vec.new_linear() } }
+
+/// The answer comes by mail.
+pub fn Web.ask(mut w: Web, mail: bolt.mail.Mail<bolt.mail.News>, env: Vec<str>, url: str) needs { std.os.Libc, std.sys.ProcSys, std.sys.Threads } {
+    let _ = w.asks.send(url.clone())
+    if w.hands.len() == HANDS { return }
+    let post = mail.post() catch { std.os.Errno { .. } => return }
+    let pid = std.sync.Shared.new_atomic(0i32)
+    let queue = w.asks.with_receiver { rx => rx.share() }
+    let job = Job { env: env.clone(), pid: pid.share(), queue: move queue, post: move post }
+    let thread = bolt.program.thread(move job, { move j => run(move j) }, { move j => drop_job(move j) })
+    w.hands.push_linear(Hand { pid: move pid, thread: move thread })
+}
+
+fn run(move j: Job) needs { std.os.Libc, std.sys.ProcSys } {
+    loop {
+        let url = j.queue.recv() catch { std.sync.ChannelClosed { .. } => break }
+        let told = j.pid.with { p => p.load(.Relaxed) }
+        if told < 0 { break }
+        if !j.post.send(.Fetched { url: url.clone(), data: fetch(url, j.env, j.pid) }) { break }
+    }
+    drop_job(move j)
+}
+
+fn drop_job(move j: Job) needs { std.os.Libc } {
+    let Job { env: _, pid, queue, post } = move j
+    std.sync.Shared.release_atomic(move pid)
+    std.sync.Receiver.release(move queue)
+    bolt.mail.Post.close(move post)
+}
+
+/// Nothing when it can't be had, is too large or takes too long.
+fn fetch(url: str, env: Vec<str>, slot: std.sync.Shared<std.sync.Atomic<i32>>) -> Vec<u8> needs { std.os.Libc, std.sys.ProcSys } {
+    // `-q`: the user's own settings for `curl` are for other uses. `-g`: brackets in an address are only brackets.
+    let args: Vec<str> = ["-q", "-gfsSL", "--proto", "=http,https", "--max-redirs", "5", "--connect-timeout", "5", "--max-time", "$SECONDS", "--max-filesize", "$MOST", "--url", url.clone()]
+    let c = bolt.program.spawn("/usr/bin/curl", args, env, "/") catch { std.os.Errno { .. } => return [] }
+    let (pid, input, output) = c.parts()
+    let _ = try std.os.close(move input)
+    // Told to stop while it was starting.
+    let (_, going) = slot.with { p => p.compare_exchange(0, pid, .AcqRel, .Acquire) }
+    if !going { let _ = std.sys.ProcSys.kill(0 - pid, std.sys.SIGKILL) }
+    let all: Vec<u8> = []
+    loop {
+        let n = all.read_from_fd_upto(output, 65536) catch { std.os.Errno { .. } => 0 }
+        if n == 0 { break }
+    }
+    let _ = try std.os.close(move output)
+    let _ = slot.with { p => p.compare_exchange(pid, 0, .AcqRel, .Acquire) }
+    let st = std.sys.SpawnStatus { value: 0 }
+    let _ = try std.sys.ProcSys.wait(pid, mut st, 0)
+    if st.value == 0 { all } else { [] }
+}
+
+/// What is under way is stopped.
+pub fn Web.close(move w: Web) needs { std.sys.ProcSys } {
+    let Web { asks, hands } = move w
+    asks.close()
+    Vec.drain_with(move hands) { move h =>
+        let Hand { pid, thread } = move h
+        let running = pid.with { p => p.swap(-1, .AcqRel) }
+        if running > 0 { let _ = std.sys.ProcSys.kill(0 - running, std.sys.SIGKILL) }
+        if move thread is .Some(t) { std.sys.Thread.join(move t) }
+        std.sync.Shared.release_atomic(move pid)
+    }
+    std.sync.Channel.release(move asks)
+}

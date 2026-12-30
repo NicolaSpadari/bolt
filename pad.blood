@@ -1,0 +1,88 @@
+/// A small text of a few lines that wraps, such as the message of a commit: the kit's fields have one line only.
+namespace bolt.pad
+
+fn blank() -> bolt.doc.Doc { bolt.doc.Doc.new([]) }
+
+pub struct Pad { pub doc: bolt.doc.Doc = blank() }
+
+/// What a key did. `Copy` and `Paste` are left to who has the clipboard.
+pub enum Did { Nothing, Done, Copy(str), Paste }
+
+pub fn Pad.text(p: Pad) -> str { std.text.from_utf8_lossy(p.doc.text.bytes.view_of()) }
+
+/// Another text, with the caret at its end.
+pub fn Pad.set(mut p: Pad, text: str) {
+    p.doc = bolt.doc.Doc.new(std.bytes.of_str(text))
+    p.doc.carets = [bolt.doc.Caret.at(p.doc.text.len())]
+}
+
+/// The rows on screen when `cols` characters fit in one: where each starts and ends. A row breaks after a space when it has one.
+pub fn Pad.rows(p: Pad, cols: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let d = p.doc
+    for line in 0..d.text.lines() {
+        let from = d.text.line_start(line)
+        let left: u64 = 0
+        let gap: Option<(u64, u64)> = .None
+        d.cells(line) { at, len, col, w =>
+            if col + w > left + cols && at > from {
+                let (cut, at_col) = gap ?? (at, col)
+                out.push((from, cut))
+                from = cut
+                left = at_col
+                gap = .None
+            }
+            if d.text.bytes[at] == ' ' { gap = .Some((at + len, col + w)) }
+            true
+        }
+        out.push((from, d.text.line_end(line)))
+    }
+    out
+}
+
+/// The row and the column of a place in the text.
+pub fn Pad.place(p: Pad, rows: Vec<(u64, u64)>, at: u64) -> (u64, u64) {
+    let r = rows.len() - 1
+    while r > 0 && rows[r].0 > at { r -= 1 }
+    (r, p.doc.col_of(at) - p.doc.col_of(rows[r].0))
+}
+
+pub fn Pad.at(p: Pad, rows: Vec<(u64, u64)>, row: u64, col: u64) -> u64 {
+    let (from, to) = rows[std.num.min(row, rows.len() - 1)]
+    std.num.min(p.doc.at_col(p.doc.text.line_of(from), p.doc.col_of(from) + col), to)
+}
+
+pub fn Pad.key(mut p: Pad, key: ui.KeyIn, mods: ui.Mods, cols: u64, now: u64) -> Did {
+    match key {
+        .Up | .Down => {
+            let c = p.doc.main()
+            let rows = p.rows(cols)
+            let (row, col) = p.place(rows, c.head)
+            let goal = c.goal ?? col
+            let head = if mods.cmd { if key is .Up { 0 } else { p.doc.text.len() } } else if key is .Up { if row == 0 { 0 } else { p.at(rows, row - 1, goal) } } else if row + 1 >= rows.len() { p.doc.text.len() } else { p.at(rows, row + 1, goal) }
+            p.doc.carets = [bolt.doc.Caret { anchor: if mods.shift { c.anchor } else { head }, head, goal: .Some(goal) }]
+        }
+        .Left => p.doc.move_by(if mods.cmd { .LineStart } else if mods.opt { .WordLeft } else { .Left }, mods.shift)
+        .Right => p.doc.move_by(if mods.cmd { .LineEnd } else if mods.opt { .WordRight } else { .Right }, mods.shift)
+        .Home => p.doc.move_by(.LineStart, mods.shift)
+        .End => p.doc.move_by(.LineEnd, mods.shift)
+        .Enter => p.doc.insert("\n", now)
+        .Space => { if mods.cmd || mods.ctrl { return .Nothing }; p.doc.insert(" ", now) }
+        .Backspace => p.doc.delete(if mods.cmd { .LineStart } else if mods.opt { .WordLeft } else { .Left }, now)
+        .Delete => p.doc.delete(if mods.opt { .WordRight } else { .Right }, now)
+        .Char { ch } => {
+            if !mods.cmd { return .Nothing }
+            match ch {
+                'a' => p.doc.select_all()
+                'c' => if !p.doc.main().is_empty() { return .Copy(p.doc.selected()) }
+                'x' => if !p.doc.main().is_empty() { let s = p.doc.selected(); p.doc.insert("", 0); return .Copy(move s) }
+                'v' => return .Paste
+                'z' | 'Z' => { let _ = if mods.shift { p.doc.redo() } else { p.doc.undo() } }
+                _ => return .Nothing
+            }
+        }
+        _ => return .Nothing
+    }
+    p.doc.splices.clear()
+    .Done
+}

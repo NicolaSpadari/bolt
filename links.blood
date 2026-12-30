@@ -1,0 +1,64 @@
+/// What comes from outside to be opened: files and folders from the Finder and the Dock, links, `script/bolt`.
+namespace bolt.desk
+
+/// A file and a place in it, counted from one; zero is none.
+@derive(Eq)
+pub struct Target { pub path: str, pub line: u64 = 0, pub col: u64 = 0 }
+
+/// The links have VS Code's form: `bolt://file/PATH:LINE:COL`. A path is taken as it is.
+pub fn target(url: str) -> Option<Target> {
+    if url.starts_with("/") { return .Some(Target { path: url.clone() }) }
+    let start = "bolt://file/"
+    if !url.lower().starts_with(start) { return .None }
+    let rest = url[start.len() - 1..url.find("?") ?? url.len()].clone()
+    let numbers: Vec<u64> = []
+    // The signs of the path are written with a `%`, so the last colons are ours.
+    while numbers.len() < 2 {
+        let parts = rest.split(":")
+        if parts.len() < 2 { break }
+        let last = parts[parts.len() - 1].clone()
+        numbers.push(std.num.parse_u64(last) ?? break)
+        rest = rest[0..rest.len() - last.len() - 1].clone()
+    }
+    let path = std.path.normalize(bolt.lsp.path_of("file://$rest"))
+    let n = numbers.len()
+    .Some(Target { path, line: if n > 0 { numbers[n - 1] } else { 0 }, col: if n > 1 { numbers[0] } else { 0 } })
+}
+
+/// The folder of the app's own files, when it runs from a bundle.
+pub fn resources() -> Option<str> needs { Menus } {
+    let room: Vec<u8> = Vec.filled(4096, 0)
+    let n = Menus.resources(mut room)
+    if n == 0 { return .None }
+    .Some(std.text.from_utf8_slice(room.view_of()[0..n]) ?? return .None)
+}
+
+/// Takes all there is to open.
+pub fn Desk.receive(mut d: Desk) needs { Menus, std.sys.Fs } {
+    let room: Vec<u8> = Vec.filled(16384, 0)
+    loop {
+        let n = Menus.opened(mut room)
+        if n == 0 { return }
+        if d.place(std.text.from_utf8_slice(room.view_of()[0..n]) ?? "") is .Some(i) { Menus.raise(std.bytes.of_str(title(d.apps[i]))) }
+    }
+}
+
+/// Opens a file in the window of its project, else in the one in front; a folder as a project. Answers the window a file goes to.
+fn Desk.place(mut d: Desk, url: str) -> Option<u64> needs { std.sys.Fs } {
+    let front = d.at_front()
+    let .Some(t) = target(url) else { d.apps[front].warn("Can't open $url"); return .None }
+    let path = std.path.resolve(t.path) ?? t.path.clone()
+    let disk = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => { d.apps[front].warn("${t.path} is not there"); return .None } }
+    if disk.kind is .Dir { d.apps[front].effects.push(.Folder(path)); return .None }
+    // Devices and pipes could be read for ever.
+    if !(disk.kind is .File) { d.apps[front].warn("${t.path} is not a file"); return .None }
+    let best = front
+    let deep: u64 = 0
+    for i in 0..d.apps.len() {
+        let root = d.apps[i].root
+        if !root.is_empty() && bolt.app.under(path, root) && root.len() > deep { best = i; deep = root.len() }
+    }
+    d.apps[best].effects.push(.Open { path, keep: true, line: t.line, col: t.col })
+    d.front = d.apps[best].win
+    .Some(best)
+}

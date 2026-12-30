@@ -1,0 +1,303 @@
+/// The explorer's menu and keys, and files dragged out of it or in from the Finder.
+namespace bolt.explorer_tests
+
+fn start(dir: str) -> bolt.app.App needs { std.sys.Fs, std.sys.Process, std.os.Libc, bolt.syntax.Sitter } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$dir/src/deep/er")?
+    std.sys.Fs.make_dir_all("$dir/node_modules/x")?
+    for f in ["a.ts", "b.ts", "src/c.ts", "src/deep/er/d.ts", "src/deep/e.ts", "node_modules/x/y.js"] { bolt.files_tests.put("$dir/$f", "// $f\n")? }
+    let a = bolt.files_tests.app(dir)
+    a.w = 1200.0
+    a.h = 800.0
+    a
+}
+
+fn send(mut a: bolt.app.App, move kind: ui.InputKind, mods: ui.Mods) needs { std.sys.Fs, std.sys.Process, std.os.Libc, bolt.syntax.Sitter } {
+    bolt.app.update(mut a, .Input(ui.InputEvent { kind: move kind, x: 0.0, y: 0.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, mods, time_ns: 0 }))
+}
+
+fn names(a: bolt.app.App) -> str { std.text.join([r.at.label.clone() for r in a.tree.rows], " ") }
+
+fn menu(a: bolt.app.App) -> str {
+    let c = a.context ?? return "none"
+    std.text.join([if l.rule { "-" } else { l.label.clone() } for l in a.menu_lines(c)], ", ")
+}
+
+/// Drags the line called `name` to a point, and lets go.
+fn drag(mut a: bolt.app.App, name: str, x: f32, y: f32) needs { std.sys.Fs, std.sys.Process, std.os.Libc, bolt.syntax.Sitter } {
+    let from = bolt.files_tests.line(a, name)
+    bolt.files_tests.mouse(mut a, .Down { button: .Left, clicks: 1 }, 100.0, from)
+    bolt.files_tests.mouse(mut a, .Move, x, y)
+    bolt.files_tests.mouse(mut a, .Up { button: .Left }, x, y)
+}
+
+test "a line of the explorer is dropped before a tab, in a pane, at its side, and in a terminal" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = start(dir)?
+            let out: Vec<str> = []
+            let r = a.area()
+            // Nothing is open: there is one place.
+            drag(mut a, "a.ts", r.x + 3.0, r.y + 300.0)
+            out.push(bolt.files_tests.tabs(a))
+            drag(mut a, "b.ts", a.frame().tabs.x + 2.0, r.y + 10.0)
+            out.push(bolt.files_tests.tabs(a))
+            // To the right, though it is open here; it stays where it was too.
+            drag(mut a, "a.ts", r.x + r.w - 4.0, r.y + 300.0)
+            out.push(bolt.files_tests.tabs(a))
+            // A folder opens nowhere.
+            drag(mut a, "src", r.x + r.w / 2.0, r.y + 300.0)
+            out.push("${bolt.files_tests.tabs(a)} ${a.ask.is_none()} ${a.tab_goal.is_none()}")
+            a.run(.ToggleTerminal)
+            a.terms.asks.clear()
+            let t = a.term_rects()[0]
+            std.sys.Fs.rename("$dir/b.ts", "$dir/b 'c.ts")?
+            a.tree.refresh()
+            bolt.files_tests.listen(mut a)
+            drag(mut a, "b 'c.ts", t.x + 50.0, t.y + 50.0)
+            out.push("${bolt.terminal_tests.sent(mut a).replace(dir, "")} ${a.seat is .Terminal}")
+            // Let go with Escape, nothing happens.
+            let y = bolt.files_tests.line(a, "a.ts")
+            bolt.files_tests.mouse(mut a, .Down { button: .Left, clicks: 1 }, 100.0, y)
+            bolt.files_tests.mouse(mut a, .Move, r.x + 300.0, r.y + 200.0)
+            let aimed = a.tab_goal.is_some()
+            bolt.files_tests.key(mut a, .Escape)
+            out.push("$aimed ${a.tab_goal.is_none()} ${a.drag is .Idle}")
+            out
+        }?
+        assert got == ["a.ts*", "b.ts* a.ts", "b.ts* a.ts | >a.ts*", "b.ts* a.ts | >a.ts* true true", " '/b '\\''c.ts'  true", "true true true"]
+    }
+}
+
+test "files from the Finder are copied by the explorer, opened by a pane, written in a terminal" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            std.sys.Fs.make_dir_all("$dir/out/more")?
+            std.sys.Fs.make_dir_all("$dir/in")?
+            bolt.files_tests.put("$dir/out/one.ts", "1")?
+            let a = start("$dir/in")?
+            let out: Vec<str> = []
+            let files: Vec<str> = ["$dir/out/one.ts", "$dir/out/more"]
+            let y = bolt.files_tests.line(a, "src")
+            a.drag_over(files, 100.0, y)
+            out.push("${a.tree.drop == .Some("$dir/in/src")}")
+            a.drag_end(files, [files[1].clone()], 100.0, y)
+            bolt.files_tests.listen(mut a)
+            out.push("${bolt.files_tests.has("$dir/in/src/one.ts")} ${bolt.files_tests.has("$dir/in/src/more")} ${bolt.files_tests.has(files[0])} ${a.tree.drop.is_none()}")
+            // Again: it asks for each, and what was there is in the Trash until it is taken back.
+            bolt.files_tests.put("$dir/out/one.ts", "2")?
+            a.drag_end(files, [files[1].clone()], 100.0, bolt.files_tests.line(a, "src"))
+            bolt.files_tests.listen(mut a)
+            out.push("${a.pending.len()} ${a.ask is .Some(.Replace)} ${a.ops_question(.Replace).1.contains("'one.ts'")} ${bolt.app_tests.read("$dir/in/src/one.ts")}")
+            bolt.app.update(mut a, .Answer(.Yes))
+            bolt.app.update(mut a, .Answer(.No))
+            bolt.files_tests.listen(mut a)
+            out.push("${a.ask.is_none()} ${bolt.app_tests.read("$dir/in/src/one.ts")} ${bolt.files_tests.has("$dir/in/src/more")}")
+            a.undo_files(true)
+            bolt.files_tests.listen(mut a)
+            out.push(bolt.app_tests.read("$dir/in/src/one.ts"))
+            let r = a.area()
+            a.drag_over(files, r.x + 300.0, r.y + 300.0)
+            out.push("${a.tab_goal.is_some()}")
+            a.drag_away()
+            out.push("${a.tab_goal.is_some()}")
+            a.drag_end(files, [files[1].clone()], r.x + 300.0, r.y + 300.0)
+            out.push("${a.effects.view_of().any({ e => e is .Folder(_) })}")
+            bolt.files_tests.listen(mut a)
+            out.push(bolt.files_tests.tabs(a))
+            a.run(.ToggleTerminal)
+            let t = a.term_rects()[0]
+            a.terms.asks.clear()
+            a.drag_end(files, [files[1].clone()], t.x + 50.0, t.y + 50.0)
+            out.push(bolt.terminal_tests.sent(mut a).replace(dir, ""))
+            out
+        }?
+        assert got == ["true", "true true true true", "2 true true 1", "true 2 true", "1", "true", "false", "true", "one.ts*", " /out/one.ts /out/more "]
+    }
+}
+
+fn row(dir: str, name: str, group: bolt.repo.Group, kind: bolt.repo.Kind) -> bolt.repo.Row { bolt.repo.Row { path: "$dir/$name", rel: name.clone(), group, kind } }
+
+test "the keys and the menu of the explorer" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = start(dir)?
+            a.source.state.root = dir.clone()
+            let out: Vec<str> = [names(a)]
+            bolt.files_tests.pick(mut a, "src")
+            send(mut a, .Key { key: .Right, repeat: false }, ui.Mods { cmd: true })
+            bolt.files_tests.listen(mut a)
+            out.push(names(a))
+            send(mut a, .Key { key: .Left, repeat: false }, ui.Mods { cmd: true })
+            out.push(names(a))
+            a.run(.Unfurl)
+            bolt.files_tests.listen(mut a)
+            a.run(.Furl)
+            out.push(names(a))
+            for opt in [false, true] {
+                send(mut a, .Key { key: .Char { ch: 'n' }, repeat: false }, ui.Mods { cmd: true, opt })
+                out.push(if a.tree.edit is .Some(e) { "${e.what is .File} ${e.dir.replace(dir, "")}" } else { "none" })
+                a.tree.end_edit()
+            }
+            bolt.files_tests.pick(mut a, "a.ts")
+            send(mut a, .Key { key: .Char { ch: 'd' }, repeat: false }, ui.Mods { cmd: true })
+            bolt.files_tests.listen(mut a)
+            // The copy is open, with its name ready to be typed over.
+            out.push("${bolt.files_tests.has("$dir/a copy.ts")} ${bolt.files_tests.tabs(a)} ${if a.tree.edit is .Some(e) { "${e.field.value} ${e.field.selected()}" } else { "" }}")
+            a.tree.end_edit()
+            let h = a.frame().side.h
+            a.tree.go(a.tree.index("$dir/b.ts") ?? 0, h)
+            a.tree.mark(a.tree.index("$dir/a.ts") ?? 0, h)
+            a.seat = .Side
+            a.side_menu(100.0, 100.0)
+            out.push(menu(a))
+            a.context = .None
+            // What the last commit has can come back: not a file it doesn't know, nor one that is new in the index.
+            a.source.state.rows = [row(dir, "a.ts", .Staged, .Modified), row(dir, "a.ts", .Changes, .Modified), row(dir, "b.ts", .Changes, .Untracked)]
+            a.run(.Restore)
+            out.push("${a.offered().view_of().any({ c => c is .Restore })} ${if a.source.doubt is .Some(d) { d.yes.clone() } else { "" }} ${a.ask is .Some(.Git)}")
+            bolt.app.update(mut a, .Answer(.Yes))
+            for x in std.mem.take(mut a.acts) { if x is .Do(_, .Restore(paths)) { out.push(std.text.join(paths, " ").replace(dir, "")) } }
+            a.source.state.rows = [row(dir, "a.ts", .Staged, .Added), row(dir, "a.ts", .Changes, .Modified)]
+            a.run(.Restore)
+            out.push("${a.offered().view_of().any({ c => c is .Restore })} ${a.ask.is_none()}")
+            send(mut a, .Text { text: "∂" }, ui.Mods {})
+            bolt.files_tests.listen(mut a)
+            out.push("${a.files[a.here()].name} ${bolt.app_tests.text(a).trim()} ${a.files[a.here()].match_.old.is_some()}")
+            a.tree.unmark()
+            bolt.files_tests.pick(mut a, "src")
+            a.side_menu(100.0, 100.0)
+            out.push(menu(a))
+            a.context = .None
+            for _ in 0..2 { a.run(.Ignore); bolt.files_tests.listen(mut a) }
+            out.push(std.json.encode(bolt.app_tests.read("$dir/.gitignore")))
+            send(mut a, .Key { key: .Char { ch: 'f' }, repeat: false }, ui.Mods { cmd: true, opt: true, shift: true })
+            out.push("${a.view is .Search} ${a.hunt.include.value} ${a.hunt.details}")
+            a.run(.Explorer)
+            bolt.files_tests.pick(mut a, "src")
+            a.run(.OpenTerminal)
+            for x in a.terms.asks { if x is .Start { cwd, .. } { out.push(cwd.replace(dir, "")) } }
+            a.tree.pick = .None
+            a.seat = .Side
+            a.side_menu(100.0, 700.0)
+            out.push(menu(a))
+            out
+        }?
+        assert got == [
+            "node_modules/x src a.ts b.ts", "node_modules/x src deep er d.ts e.ts c.ts a.ts b.ts", "node_modules/x src a.ts b.ts", "node_modules/x src a.ts b.ts", "true /src", "false /src", "true a copy.ts* a copy.ts a copy"
+            "New File…, New Folder…, -, Reveal in Finder, Open in Default App, Quick Look, Open in Terminal, -, Compare Marked Files, -, Cut, Copy, Duplicate, Paste, Undo, Redo, -, Copy Path, Copy Relative Path, -, Add to .gitignore, Add to .git/info/exclude, View History, Open File Permalink, Copy File Permalink, -, Rename…, Delete", "true Restore File true", "/a.ts", "false true", "b.ts ↔ a.ts // a.ts true"
+            "New File…, New Folder…, -, Reveal in Finder, Open in Default App, Open in Terminal, -, Find in Folder…, -, Cut, Copy, Duplicate, Paste, Undo, Redo, -, Copy Path, Copy Relative Path, -, Add to .gitignore, Add to .git/info/exclude, -, Rename…, Delete, -, Expand All, Collapse All", "\"src/\\n\"", "true ./src true", "/src"
+            "New File…, New Folder…, -, Open in Terminal, -, Find in Folder…, -, Paste, Undo, Redo, -, Expand All, Collapse All",
+        ]
+    }
+}
+
+test "the explorer scrolls sideways as far as its longest name, and its thumbs are dragged" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            for i in 0..60 { bolt.files_tests.put("$dir/file$i.ts", "")? }
+            let a = start(dir)?
+            a.settle()
+            let out: Vec<str> = ["${a.side_bars().len()} ${a.side_bars()[0].1}"]
+            bolt.files_tests.put("$dir/a-name-that-is-much-longer-than-the-explorer-is-wide.ts", "")?
+            a.tree.refresh()
+            bolt.files_tests.listen(mut a)
+            a.settle()
+            out.push("${a.side_bars().len()}")
+            let s = a.frame().side
+            bolt.files_tests.mouse(mut a, .Wheel { dx: 5000.0, dy: 2.0, precise: true }, 100.0, 300.0)
+            out.push("${a.tree.left == a.tree.wide - s.w} ${a.tree.top}")
+            let b = a.side_bars()[1].0
+            bolt.files_tests.mouse(mut a, .Down { button: .Left, clicks: 1 }, b.x + 5.0, b.y + 3.0)
+            bolt.files_tests.mouse(mut a, .Move, s.x - 300.0, b.y)
+            bolt.files_tests.mouse(mut a, .Up { button: .Left }, s.x - 300.0, b.y)
+            out.push("${a.tree.left} ${a.drag is .Idle} ${a.files.is_empty()}")
+            let b = a.side_bars()[0].0
+            bolt.files_tests.mouse(mut a, .Down { button: .Left, clicks: 1 }, b.x + 3.0, b.y + 5.0)
+            bolt.files_tests.mouse(mut a, .Move, b.x, 5000.0)
+            bolt.files_tests.mouse(mut a, .Up { button: .Left }, b.x, 5000.0)
+            out.push("${a.tree.top == a.tree.rows.len().to_f32() * bolt.tree.ROW_H - s.h}")
+            out
+        }?
+        assert got == ["1 true", "2", "true 0.0", "0.0 true true", "true"]
+    }
+}
+
+test "deleting picks the neighbour: asked with the key alone, at once with command, but not when changes would be lost" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = start(dir)?
+            bolt.files_tests.put("$dir/c.ts", "")?
+            a.tree.refresh()
+            bolt.files_tests.listen(mut a)
+            let out: Vec<str> = []
+            let h = a.frame().side.h
+            a.open("$dir/a.ts")?
+            a.open("$dir/b.ts")?
+            a.files[a.here()].doc.insert("my ", 0)
+            bolt.files_tests.pick(mut a, "a.ts")
+            send(mut a, .Key { key: .Backspace, repeat: false }, ui.Mods {})
+            out.push("${a.ask == .Some(.Trash)} ${picked(a)}")
+            bolt.app.update(mut a, .Answer(.Cancel))
+            // Its tab closes, and the one that shows then is another's.
+            bolt.files_tests.key(mut a, .Backspace, true)
+            out.push("${a.ask.is_none()} ${picked(a)} ${names(a)}")
+            bolt.files_tests.key(mut a, .Backspace, true)
+            out.push("${a.ask == .Some(.Trash)} ${bolt.files_tests.has("$dir/b.ts")}")
+            bolt.app.update(mut a, .Answer(.Cancel))
+            // The last one: the one before it. The only one in a folder: the folder.
+            bolt.files_tests.pick(mut a, "c.ts")
+            send(mut a, .Key { key: .Delete, repeat: false }, ui.Mods {})
+            bolt.app.update(mut a, .Answer(.Yes))
+            bolt.files_tests.listen(mut a)
+            out.push(picked(a))
+            bolt.files_tests.pick(mut a, "src")
+            a.tree.toggle(a.tree.pick ?? 0)
+            bolt.files_tests.listen(mut a)
+            bolt.files_tests.pick(mut a, "c.ts")
+            a.tree.mark(a.tree.index("$dir/src/deep") ?? 0, h)
+            a.seat = .Side
+            bolt.files_tests.key(mut a, .Backspace, true)
+            out.push("${picked(a)} ${names(a)}")
+            for _ in 0..3 { a.undo_files(true); bolt.files_tests.listen(mut a) }
+            out.push("${bolt.files_tests.has("$dir/a.ts")} ${bolt.files_tests.has("$dir/c.ts")}")
+            out
+        }?
+        assert got == ["true a.ts", "true b.ts node_modules/x src b.ts c.ts", "true true", "b.ts", "src node_modules/x src b.ts", "true true"]
+    }
+}
+
+fn picked(a: bolt.app.App) -> str { if a.tree.pick is .Some(i) { a.tree.rows[i].at.label.clone() } else { "nothing" } }
+
+test "a drag that leaves the window is the system's, and comes back as a move; files copied in the Finder are pasted" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            std.sys.Fs.make_dir_all("$dir/in")?
+            bolt.files_tests.put("$dir/one.ts", "1")?
+            let a = start("$dir/in")?
+            let out: Vec<str> = []
+            let y = bolt.files_tests.line(a, "a.ts")
+            bolt.files_tests.mouse(mut a, .Down { button: .Left, clicks: 1 }, 100.0, y)
+            bolt.files_tests.mouse(mut a, .Move, 500.0, y)
+            bolt.app.update(mut a, .Input(ui.InputEvent { kind: .Move, x: -3.0, y, rect: ui.Rect { x: 0.0, y: 0.0, w: 1200.0, h: 800.0 }, mods: ui.Mods {}, time_ns: 0 }))
+            for e in std.mem.take(mut a.effects) { if e is .DragOut(paths) { out.push(std.text.join(paths, "|").replace(dir, "")) } }
+            out.push("${a.drag is .Idle} ${a.tab_goal.is_none()}")
+            let files: Vec<str> = ["$dir/in/a.ts"]
+            out.push("${a.drag_home(files, 100.0, bolt.files_tests.line(a, "src"))} ${a.ask == .Some(.Move)}")
+            bolt.app.update(mut a, .Answer(.Yes))
+            bolt.files_tests.listen(mut a)
+            out.push("${bolt.files_tests.has("$dir/in/src/a.ts")} ${a.drag_home(["$dir/one.ts"], 100.0, 100.0)}")
+            bolt.files_tests.pick(mut a, "src")
+            out.push("${a.is_off(.Paste, "")}")
+            a.outside = true
+            a.run(.Paste)
+            out.push("${a.is_off(.Paste, "")} ${a.effects.view_of().any({ e => e is .PasteFiles })}")
+            a.effects.clear()
+            a.paste_outside(["$dir/one.ts"])
+            bolt.files_tests.listen(mut a)
+            // It needs no other name: it just opens.
+            out.push("${bolt.files_tests.has("$dir/in/src/one.ts")} ${bolt.files_tests.tabs(a)} ${a.tree.edit.is_none()} ${a.seat is .Text}")
+            out
+        }?
+        assert got == ["/in/a.ts", "true true", "true true", "true false", "true", "false true", "true one.ts* true true"]
+    }
+}

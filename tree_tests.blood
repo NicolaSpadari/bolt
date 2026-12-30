@@ -1,0 +1,139 @@
+namespace bolt.tree_tests
+
+fn lore() -> bolt.scout.Lore needs { std.sys.Fs } { bolt.scout.Lore.load("assets/explorer") }
+
+fn file(path: str) -> bolt.scout.Entry { bolt.scout.Entry { path: path.clone(), label: std.path.file_name(path) ?? "" } }
+fn folder(path: str) -> bolt.scout.Entry { bolt.scout.Entry { dir: true, ..file(path) } }
+
+fn shown(t: bolt.tree.Tree) -> str { std.text.join(["${r.depth}${if r.open { "-" } else { "+" }}${r.at.label}" for r in t.rows], " ") }
+
+/// /p: src (a.vue, deep (x)), package.json over package-lock.json
+fn sample() -> bolt.tree.Tree {
+    let t = bolt.tree.Tree.new("/p")
+    t.hear("/p", [folder("/p/src"), bolt.scout.Entry { kids: 1, ..file("/p/package.json") }, bolt.scout.Entry { inner: true, ..file("/p/package-lock.json") }], 1000.0)
+    t
+}
+
+test "numbers sort by value, case does not count" {
+    let v: Vec<str> = ["b10", "B2", "a", "b1", "b02x"]
+    v.sort_by { a, b => bolt.scout.natural(a, b) }
+    assert v == ["a", "b1", "B2", "b02x", "b10"]
+}
+
+test "globs" {
+    assert bolt.scout.matches("*.spec.*", "a.spec.ts")
+    assert bolt.scout.matches("a*", "a")
+    assert !bolt.scout.matches("*.ts", "a.tsx")
+    assert bolt.scout.matches("*ab*ab", "xababab")
+}
+
+test "related files nest one level under the first that claims them" {
+    provide { std.sys.Host } {
+        let files: Vec<str> = ["package.json", "pnpm-lock.yaml", "eslint.config.mjs", "nuxt.config.ts", "a.ts", "a.test.ts", "main.vue"]
+        let over = lore().nest(files)
+        let named: Vec<str> = [if o is .Some(k) { files[k].clone() } else { "-" } for o in over]
+        assert named[0] == "-"
+        assert named[1] == "package.json"
+        assert named[4] == "-"
+        assert named[6] == "-"
+        for n in named { assert n == "-" || named[files.find_index({ f => f == n }) ?? 0] == "-" }
+    }
+}
+
+test "icons go from the whole name to the shortest ending" {
+    provide { std.sys.Host } {
+        let l = lore()
+        assert l.file_icon("App.VUE") == l.file_icon("x.vue")
+        assert l.file_icon("a.d.ts") != l.file_icon("a.ts")
+        assert l.file_icon("package.json") != l.file_icon("other.json")
+        assert l.file_icon("nothing.zzz") == l.file_icon("zzz")
+    }
+}
+
+test "folders open when their content comes, and keep the pick" {
+    let t = sample()
+    assert shown(t) == "0+src 0+package.json"
+    t.asks.clear()
+    t.toggle(0)
+    assert t.asks == ["/p/src"]
+    t.go(1, 1000.0)
+    t.hear("/p/src", [folder("/p/src/deep"), file("/p/src/a.vue")], 1000.0)
+    assert shown(t) == "0-src 1+deep 1+a.vue 0+package.json"
+    assert t.pick == .Some(3)
+    t.toggle(3)
+    assert shown(t) == "0-src 1+deep 1+a.vue 0-package.json 1+package-lock.json"
+}
+
+test "revealing opens what hides the file" {
+    let t = sample()
+    t.reveal("/p/package-lock.json", 1000.0)
+    assert t.pick == .Some(2)
+    t.reveal("/p/src/deep/x", 1000.0)
+    t.hear("/p/src/deep", [file("/p/src/deep/x")], 1000.0)
+    assert t.pick == .Some(2)
+    t.hear("/p/src", [folder("/p/src/deep"), file("/p/src/a.vue")], 1000.0)
+    assert shown(t).starts_with("0-src 1-deep 2+x 1+a.vue")
+    assert t.pick == .Some(2)
+}
+
+test "the keyboard walks, opens and closes" {
+    let t = sample()
+    let _ = t.key(.Down, 1000.0)
+    assert t.pick == .Some(0)
+    let _ = t.key(.Right, 1000.0)
+    t.hear("/p/src", [file("/p/src/a.vue")], 1000.0)
+    let _ = t.key(.Right, 1000.0)
+    assert t.pick == .Some(1)
+    assert t.key(.Space, 1000.0)
+    let _ = t.key(.Left, 1000.0)
+    assert t.pick == .Some(0)
+    let _ = t.key(.Left, 1000.0)
+    assert shown(t) == "0+src 0+package.json"
+    let _ = t.key(.End, 1000.0)
+    let _ = t.key(.Right, 1000.0)
+    let _ = t.key(.Down, 1000.0)
+    let _ = t.key(.Left, 1000.0)
+    assert shown(t) == "0+src 0+package.json"
+    assert t.pick == .Some(1)
+}
+
+test "open folders stay in sight while their content scrolls" {
+    let t = sample()
+    t.toggle(0)
+    t.hear("/p/src", [file("/p/src/f$i") for i in 0..50], 100.0)
+    assert t.pins().is_empty()
+    t.scroll(200.0, 100.0)
+    assert t.pins() == [0]
+    assert t.at(3.0) == .Some(0)
+    assert t.at(30.0) == .Some(9)
+    t.go(3, 100.0)
+    assert t.at(30.0) == .Some(3)
+}
+
+test "reading a folder folds chains and hides what git keeps" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("bolt")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        for d in [".git", "a/b/c", "none", "Zed"] { std.sys.Fs.make_dir_all("$dir/$d")? }
+        for f in ["a/b/c/x.ts", "Zed/y", "f10", "f9"] { std.sys.Fs.write("$dir/$f", [])? }
+        let got: Vec<str> = ["${if e.empty { "0" } else { "" }}${e.label}" for e in lore().read(dir)]
+        assert got == ["a/b/c", "0none", "Zed", "f9", "f10"]
+    }
+}
+
+test "a change reads again the folder it is in and the one above that shows" {
+    let t = sample()
+    t.toggle(0)
+    t.hear("/p/src", [file("/p/src/a.vue")], 1000.0)
+    t.asks.clear()
+    t.touch("/p/src/b.vue")
+    assert t.asks == ["/p/src", "/p"]
+    t.asks.clear()
+    t.touch("/p/dist/a/b/c.js")
+    assert t.asks == ["/p"]
+    t.go(1, 1000.0)
+    t.hear("/p/src", [file("/p/src/a.vue"), file("/p/src/b.vue")], 1000.0)
+    assert shown(t) == "0-src 1+a.vue 1+b.vue 0+package.json"
+    assert t.pick == .Some(1)
+}

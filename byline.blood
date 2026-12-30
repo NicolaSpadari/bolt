@@ -1,0 +1,245 @@
+/// The commit that wrote a line, shown over the author at its end: who, when, all it says, and where to go from there. Measures and rules
+/// are Bolt's. And the address of a line on the web.
+namespace bolt.app
+
+const BYLINE_W: f32 = 450.0
+pub const BYLINE_HEAD: f32 = 32.0
+pub const BYLINE_FOOT: f32 = 32.0
+/// How high the message gets before it scrolls.
+const BYLINE_MOST: f32 = 290.0
+
+/// `due` is when to ask, `leave` when to close; zero is never. `x` is where the pointer was.
+pub struct Byline {
+    pub open: bool = false
+    oid: str = ""
+    /// The line of the column it is about; without it, the author after the line of the caret.
+    line: Option<u64> = .None
+    x: f32 = 0.0
+    due: u64 = 0
+    leave: u64 = 0
+    paras: Vec<bolt.hover.Para> = []
+    laid: bool = false
+    pub lines: Vec<bolt.hover.Line> = []
+    pub h: f32 = 0.0
+    pub top: f32 = 0.0
+    pub copied: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum Lead { Pull, Files, Copy, Web }
+
+/// The author after the line of the caret, in the pane of `f`: where it is, and what it says.
+pub fn App.blamed(a: App, f: Frame) -> Option<(ui.Rect, str)> {
+    let d = a.files[a.here()].doc
+    if d.carets.len() > 1 || !d.main().is_empty() { return .None }
+    let line = d.text.line_of(d.main().head)
+    if d.text.line_start(line) == d.text.line_end(line) { return .None }
+    let said = a.blame_of(line)?
+    let (x, y) = a.point(f, d.text.line_end(line))
+    .Some((ui.Rect { x: x + a.cell * 6.0, y, w: 22.5 + std.text.str_width(said).to_f32() * a.cell, h: a.settings.line_height }, said))
+}
+
+/// The same on the window, when it can be seen.
+fn App.blame_rect(a: App) -> Option<ui.Rect> {
+    if a.files.is_empty() || a.on_page(a.pane) || a.files[a.here()].picture.is_some() { return .None }
+    let f = a.frame()
+    let (r, _) = a.blamed(f)?
+    if r.y + r.h <= f.text.y || r.y >= f.text.y + f.text.h || r.x >= f.text.x + f.text.w - BAR_W { .None } else { .Some(r) }
+}
+
+/// What the commit on show is of.
+fn App.byline_from(a: App) -> Option<ui.Rect> { if a.byline.line is .Some(l) { if a.files.is_empty() { .None } else { .Some(a.blame_cell(a.frame(), l)) } } else { a.blame_rect() } }
+
+fn App.on_blame(a: App, x: f32, y: f32) -> bool { if a.blame_rect() is .Some(r) { inside(r, x, y) && inside(a.frame().text, x, y) } else { false } }
+
+fn App.told_of(a: App, oid: str) -> Option<bolt.repo.Told> { let i = a.source.told.view_of().find_index({ t => t.oid == oid })?; .Some(a.source.told[i].clone()) }
+
+/// The commit on show.
+pub fn App.byline_of(a: App) -> Option<bolt.repo.Told> { a.told_of(a.byline.oid) }
+
+/// Above the line when there is room, else below.
+pub fn App.byline_box(a: App) -> Option<ui.Rect> {
+    if !a.byline.open || !a.byline.laid || a.finder.open { return .None }
+    let line = a.byline_from()?
+    let w = BYLINE_W + HOVER_PAD * 2.0
+    let h = BYLINE_HEAD + std.num.min(a.byline.h, BYLINE_MOST) + 11.25 + BYLINE_FOOT
+    let x = std.num.max(std.num.min(a.byline.x, a.w - w - 8.0), 4.0)
+    .Some(ui.Rect { x: std.f32.round(x), y: std.f32.round(if line.y - h >= TITLE_H { line.y - h } else { line.y + line.h }), w, h })
+}
+
+/// `https://host/owner/repo` and how its host calls things.
+fn App.commit_page(a: App, oid: str) -> Option<str> {
+    let base = a.page()?
+    .Some(if base.contains("gitlab") { "$base/-/commit/$oid" } else if base.contains("bitbucket") { "$base/commits/$oid" } else { "$base/commit/$oid" })
+}
+
+/// The pull request that the first line of a message names at its end: `(#12)`, `(!12)` on GitLab.
+pub fn pull_of(message: str, base: str) -> Option<(str, str)> {
+    let first = message.lines().get_cloned(0)?.trim_end()
+    let lab = base.contains("gitlab")
+    if !first.ends_with(")") { return .None }
+    let mark = if lab { "(!" } else { "(#" }
+    let at = first.find(mark) catch { NotFound { .. } => return .None }
+    while (try first.find_from(mark, at + 1)) is .Ok(next) { at = next }
+    let n = first[at + 2..first.len() - 1].clone()
+    if n.is_empty() || std.bytes.of_str(n).view_of().any({ c => c < '0' || c > '9' }) { return .None }
+    .Some((n.clone(), if lab { "$base/-/merge_requests/$n" } else if base.contains("bitbucket") { "$base/pull-requests/$n" } else { "$base/pull/$n" }))
+}
+
+/// The buttons under the message, from the right: what each does, where, what it says, its icon and its tooltip.
+pub fn App.byline_buttons(a: App) -> Vec<(Lead, ui.Rect, str, u32, str)> {
+    let r = a.byline_box() ?? return []
+    let t = a.byline_of() ?? return []
+    let out: Vec<(Lead, ui.Rect, str, u32, str)> = []
+    let x = r.x + r.w - HOVER_PAD
+    let y = r.y + r.h - BYLINE_FOOT + (BYLINE_FOOT - PRESS) / 2.0
+    let all: Vec<(Lead, str, u32, str)> = [(.Copy, "", if a.byline.copied { CHECK } else { 0xe09e }, if a.byline.copied { "Copied!" } else { "Copy SHA" }), (.Files, t.oid[0..std.num.min(t.oid.len(), 7)].clone(), COMMIT, "Show the Files It Changed")]
+    if a.page() is .Some(base) {
+        let _ = try all.insert(0, (.Web, "", 0xe0b9, "Open Commit in Browser"))
+        if pull_of(t.message, base) is .Some((n, _)) { all.push((.Pull, "#$n", 0xe0e5, "Open Pull Request in Browser")) }
+    }
+    for (what, text, icon, tip) in all {
+        let w = if text.is_empty() { PRESS } else { a.label_w(text) + 26.0 }
+        x -= w
+        out.push((what, ui.Rect { x, y, w, h: PRESS }, text.clone(), icon, tip.clone()))
+        x -= 8.5
+    }
+    out
+}
+
+pub fn App.byline_over(a: App) -> Option<(Lead, ui.Rect, str)> {
+    for b in a.byline_buttons() { if inside(b.1, a.px, a.py) { return .Some((b.0, b.1, b.4.clone())) } }
+    .None
+}
+
+/// Where the message is.
+pub fn byline_text(r: ui.Rect) -> ui.Rect { ui.Rect { x: r.x + HOVER_PAD, y: r.y + BYLINE_HEAD + 5.63, w: r.w - HOVER_PAD * 2.0, h: r.h - BYLINE_HEAD - BYLINE_FOOT - 11.25 } }
+
+pub fn App.byline_link(a: App, x: f32, y: f32) -> str {
+    let t = byline_text(a.byline_box() ?? return "")
+    if inside(t, x, y) { bolt.hover.link_at(a.byline.lines, x - t.x, y - t.y + a.byline.top) } else { "" }
+}
+
+/// Follows the pointer to the author and to the box, takes what is pressed there. True when it keeps the event.
+fn App.on_byline(mut a: App, ev: ui.InputEvent) -> bool {
+    if !a.byline.open && a.byline.due == 0 && !(ev.kind is .Move | .Down { .. }) { return false }
+    let now = std.perf.now_ns()
+    let within = if a.byline_box() is .Some(r) { inside(r, ev.x, ev.y) } else { false }
+    match ev.kind {
+        .Move => {
+            if !(a.drag is .Idle) || a.context.is_some() || a.menu.open || a.renaming.is_some() { return false }
+            if within { a.byline.leave = 0; a.hover = Hover {}; return true }
+            let entry = a.blamed_at(ev.x, ev.y)
+            if entry.is_some() || a.on_blame(ev.x, ev.y) {
+                // Another line: its own.
+                if entry != a.byline.line { a.byline = Byline { line: entry } }
+                a.byline.leave = 0
+                if !a.byline.open && (entry.is_none() || a.byline.due == 0) { a.byline.x = ev.x; a.byline.due = now + REST_NS }
+                a.hover = Hover {}
+                return true
+            }
+            if a.byline.open { if a.byline.leave == 0 { a.byline.leave = now + REST_NS } } else { a.byline.due = 0 }
+            false
+        }
+        .Down { button, .. } => {
+            if within {
+                if button is .Left { a.press_byline(ev.x, ev.y) }
+                return true
+            }
+            if a.blamed_at(ev.x, ev.y) is .Some(l) {
+                a.byline = Byline {}
+                if button is .Left { if a.commit_of(l) is .Some(c) { a.choose_from(.Touched(c.oid)) } }
+                return true
+            }
+            if button is .Left && a.on_blame(ev.x, ev.y) { if !a.byline.open { a.byline.x = ev.x; a.byline.due = 1 }; return true }
+            a.byline = Byline {}
+            false
+        }
+        .Wheel { dy, .. } => {
+            if within { a.byline.top = std.num.clamp(a.byline.top + dy, 0.0, std.num.max(a.byline.h - BYLINE_MOST, 0.0)); return true }
+            a.byline = Byline {}
+            false
+        }
+        .Key { key, .. } => { let was = a.byline.open; a.byline = Byline {}; was && key is .Escape }
+        .Text { .. } | .Leave => { a.byline = Byline {}; false }
+        _ => within
+    }
+}
+
+fn App.press_byline(mut a: App, x: f32, y: f32) {
+    let url = a.byline_link(x, y)
+    if !url.is_empty() { a.follow_link(url); return }
+    let (what, _, _) = a.byline_over() ?? return
+    let t = a.byline_of() ?? return
+    match what {
+        .Copy => { a.effects.push(.Copy(t.oid.clone())); a.byline.copied = true }
+        .Files => { a.byline = Byline {}; a.choose_from(.Touched(t.oid)) }
+        .Web => if a.commit_page(t.oid) is .Some(url) { a.effects.push(.Browse(url)) }
+        .Pull => if pull_of(t.message, a.page() ?? "") is .Some((_, url)) { a.effects.push(.Browse(url)) }
+    }
+}
+
+/// Opens and closes it when it is time. Every turn.
+pub fn App.tick_byline(mut a: App) {
+    let now = std.perf.now_ns()
+    if a.byline.leave > 0 && now >= a.byline.leave { a.byline = Byline {} }
+    if a.byline.due == 0 || now < a.byline.due { return }
+    a.byline.due = 0
+    if a.files.is_empty() { return }
+    let d = a.files[a.here()].doc
+    let c = a.commit_of(a.byline.line ?? d.text.line_of(d.main().head)) ?? return
+    a.byline.open = true
+    a.byline.oid = c.oid.clone()
+    if a.told_of(c.oid).is_none() { a.studies.push(.Told { dir: a.source.state.root.clone(), oid: c.oid }) }
+}
+
+pub fn App.next_byline(a: App) -> Option<u64> { if a.byline.leave > 0 { .Some(a.byline.leave) } else if a.byline.due > 0 { .Some(a.byline.due) } else { .None } }
+
+pub fn App.take_told(mut a: App, move of: bolt.repo.Told) { if a.told_of(of.oid).is_none() { a.source.told.push(move of) } }
+
+pub fn App.byline_waits(a: App) -> bool { a.byline.open && !a.byline.laid && a.byline_of().is_some() }
+
+/// Answers what `lay_byline` needs, see `widths_of`.
+pub fn App.read_byline(mut a: App) -> Vec<(str, f32, u8)> needs { bolt.syntax.Sitter, std.sys.Fs } {
+    let t = a.byline_of() ?? return []
+    a.byline.paras = a.read_said(if t.message.is_empty() { "<no commit message>" } else { t.message })
+    widths_of(a.byline.paras)
+}
+
+pub fn App.lay_byline(mut a: App, widths: Vec<f32>) {
+    let lines: Vec<bolt.hover.Line> = []
+    let (_, h) = lay_paras(a.byline.paras, BYLINE_W, a.cell, a.settings.line_height, widths, mut lines)
+    a.byline.lines = move lines
+    a.byline.h = h
+    a.byline.laid = true
+}
+
+// ---- a line on the web ----
+
+/// The file is in the repository of the project.
+fn App.in_repo(a: App, path: str) -> bool { !a.source.state.root.is_empty() && path != a.source.state.root && under(path, a.source.state.root) }
+
+/// Where a file is on the web, as it is in the last commit.
+pub fn App.file_page(a: App, path: str) -> Option<str> {
+    if a.source.state.oid.is_empty() || !a.in_repo(path) { return .None }
+    let base = a.page()?
+    let rel = ""
+    std.enc.push_percent(mut rel, path[a.source.state.root.len() + 1..path.len()], .Path)
+    .Some("$base/${if base.contains("bitbucket") { "src" } else if base.contains("gitlab") { "-/blob" } else { "blob" }}/${a.source.state.oid}/$rel")
+}
+
+/// Where the selected lines are on the web, as they are in the last commit: of the active file.
+pub fn App.permalink(a: App) -> Option<str> {
+    if a.files.is_empty() { return .None }
+    let t = a.files[a.here()]
+    let (_, _, path) = unghost(t.path)
+    let page = a.file_page(path)?
+    let c = t.doc.main()
+    let there: Vec<u64> = [{ let kept = old_at(t.match_.hunks, t.doc.text.line_of(b)); old_at(t.match_.staged, kept) + 1 } for b in [c.lo(), c.hi()]]
+    let (from, to) = (there[0], there[1])
+    if page.contains("/src/") && (a.page() ?? "").contains("bitbucket") { return .Some("$page#lines-$from${if to > from { ":$to" } else { "" }}") }
+    .Some("$page${if page.ends_with(".md") { "?plain=1" } else { "" }}#L$from${if to == from { "" } else if page.contains("/-/blob/") { "-$to" } else { "-L$to" }}")
+}
+
+/// The old line that line `line` was, or the one where the change it is in begins.
+fn old_at(all: Vec<Hunk>, line: u64) -> u64 { old_line_of(all, line) ?? { for h in all { if line >= h.from && line < h.to { return h.old } }; line } }

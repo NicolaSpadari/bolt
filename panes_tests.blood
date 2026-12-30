@@ -1,0 +1,79 @@
+/// Splitting, and one file in two panes.
+namespace bolt.panes_tests
+
+test "a tab dropped at a side splits, in the middle it moves" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            for n in ["a", "b", "c"] { bolt.files_tests.put("$dir/$n", n)? }
+            let a = bolt.files_tests.app(dir)
+            a.side_open = false
+            for n in ["a", "b", "c"] { a.open("$dir/$n")? }
+            for t in mut a.files { t.w = 100.0 }
+            let out: Vec<str> = []
+            let y = bolt.app.TITLE_H + 10.0
+            // From the end of the bar of the first pane to the points, each time.
+            let stops: Vec<(f32, f32)> = [(1190.0, 400.0), (900.0, 790.0), (900.0, 300.0), (60.0, y)]
+            for to in stops {
+                let f = a.frame()
+                let x = a.tab_left(f, a.panes[a.pane].active) + 10.0
+                bolt.files_tests.mouse(mut a, .Down { button: .Left, clicks: 1 }, x, f.tabs.y + 10.0)
+                bolt.files_tests.mouse(mut a, .Move, to.0, to.1)
+                bolt.files_tests.mouse(mut a, .Up { button: .Left }, to.0, to.1)
+                out.push(bolt.files_tests.tabs(a))
+            }
+            // The last pane with a tab stays, the others go with theirs.
+            while !a.files.is_empty() { bolt.files_tests.key(mut a, .Char { ch: 'w' }, true); out.push(bolt.files_tests.tabs(a)) }
+            out
+        }?
+        assert got == ["a b* | >c*", "a b* | >c*", "a b* | >c*", "c* a b", "a b*", "a*", ""]
+    }
+}
+
+test "one file in two panes: one text, two carets, one question" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            bolt.files_tests.put("$dir/a", "one\ntwo\nthree\n")?
+            let a = bolt.files_tests.app(dir)
+            a.open("$dir/a")?
+            a.files[0].doc.carets = [bolt.doc.Caret.at(8)]
+            bolt.files_tests.key(mut a, .Char { ch: '\\' }, true)
+            let split = "${bolt.files_tests.tabs(a)} ${a.files.len()} ${a.files[0].doc.main().head}"
+            a.files[0].doc.carets = [bolt.doc.Caret.at(0)]
+            a.paste("new\n")
+            a.settle()
+            bolt.files_tests.key(mut a, .Char { ch: '1' }, true)
+            let first = "${a.pane} ${a.files[0].doc.main().head}"
+            a.paste("X")
+            a.settle()
+            bolt.files_tests.key(mut a, .Char { ch: '2' }, true)
+            let second = "${a.pane} ${a.files[0].doc.main().head} ${std.text.from_utf8_slice(a.files[0].doc.text.bytes.view_of()) ?? ""}"
+            // The other pane still shows the changes: nothing to ask.
+            bolt.files_tests.key(mut a, .Char { ch: 'w' }, true)
+            let closed = "${bolt.files_tests.tabs(a)} ${a.ask.is_none()} ${a.files[0].doc.main().head}"
+            bolt.files_tests.key(mut a, .Char { ch: 'w' }, true)
+            [split, first, second, closed, "${a.ask.is_some()} ${a.panes.len()}"]
+        }?
+        assert got == ["a* | >a* 1 8", "0 12", "1 4 new\none\ntwo\nXthree\n", "a* true 13", "true 1"]
+    }
+}
+
+test "next and previous go through all the panes, and a deleted file leaves each of them" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            for n in ["a", "b"] { bolt.files_tests.put("$dir/$n", n)? }
+            let a = bolt.files_tests.app(dir)
+            for n in ["a", "b"] { a.open("$dir/$n")? }
+            bolt.app.update(mut a, .Run(.SplitDown))
+            bolt.app.update(mut a, .Run(.NextTab))
+            let next = bolt.files_tests.tabs(a)
+            bolt.app.update(mut a, .Run(.PreviousTab))
+            let back = bolt.files_tests.tabs(a)
+            bolt.app.update(mut a, .Run(.PreviousTab))
+            bolt.app.update(mut a, .Run(.ToNextPane))
+            let moved = bolt.files_tests.tabs(a)
+            a.did(.Trash { path: "$dir/b" }, .Fine, [])
+            [next, back, moved, bolt.files_tests.tabs(a)]
+        }?
+        assert got == [">a* b | b*", "a* b | >b*", "a* | >b*", "a*"]
+    }
+}

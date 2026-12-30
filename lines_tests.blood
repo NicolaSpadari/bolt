@@ -1,0 +1,95 @@
+/// In these texts `|` is a caret, and `^` where its selection starts.
+namespace bolt.lines_tests
+
+fn entered(s: str, lang: str = "typescript", note: bool = false) -> str {
+    let d = bolt.edit_tests.doc(s)
+    d.enter(bolt.doc.Place { lang: lang.clone(), quiet: [note for _ in d.carets], notes: [note for _ in d.carets] })
+    bolt.edit_tests.shown(d)
+}
+
+test "Enter goes on with a comment" {
+    assert entered("\t// a|") == "\t// a\n\t// |"
+    assert entered("// a| b") == "// a\n// | b"
+    assert entered("|// a") == "\n|// a"
+    assert entered("a // b|") == "a // b\n|"
+    assert entered("# a|", "yaml") == "# a\n# |"
+    assert entered("^// a|") == "\n|"
+}
+
+test "Enter goes on with JSDoc, and closes what it opens" {
+    assert entered("\t/**| */", "typescript", true) == "\t/**\n\t * |\n\t */"
+    assert entered("/**|*/", "typescript", true) == "/**\n * |\n */"
+    assert entered("/** a|", "typescript", true) == "/** a\n * |"
+    assert entered(" * a|", "typescript", true) == " * a\n * |"
+    assert entered("a\n * b|", "typescript", false) == "a\n * b\n |"
+    assert entered("  /**\n   * a\n   */|") == "  /**\n   * a\n   */\n  |"
+    assert bolt.edit_tests.typed("|", "/**\n") == "/**\n| */"
+}
+
+test "Enter goes on with a list, and an empty item ends it" {
+    let md = "markdown"
+    assert entered("- a|", md) == "- a\n- |"
+    assert entered("* a|b", md) == "* a\n* |b"
+    assert entered("- [x] a|", md) == "- [x] a\n- [ ] |"
+    assert entered("9. a|", md) == "9. a\n10. |"
+    assert entered("- a\n- |", md) == "- a\n|"
+    assert entered("- a\n  - |", md) == "- a\n- |"
+    assert entered("1. a\n\t2. |", md) == "1. a\n1. |"
+    assert entered("|- a", md) == "\n|- a"
+    assert entered("a - b|", md) == "a - b\n|"
+}
+
+test "Enter takes the indentation along, and leaves none on an empty line" {
+    assert entered("\ta\n\t|") == "\ta\n\n\t|"
+    assert entered("\t|a") == "\n\t|a"
+}
+
+/// A window on one file with the colors of the theme, which say what is a comment.
+fn window(dir: str, name: str, text: str) -> bolt.app.App needs { std.sys.Fs, std.sys.Process, std.os.Libc, bolt.syntax.Sitter } fails { std.sys.IoError, bolt.theme.Bad } {
+    let theme = bolt.theme.load(std.sys.Fs.read("assets/themes/bolt_dark.json")?)?
+    let engine = bolt.syntax.Engine.new("assets/languages", theme.names)
+    let a = bolt.app.App { settings: bolt.settings.Settings { autosave: false }, theme: move theme, engine: move engine }
+    a.start(dir)
+    a.asks.clear()
+    let marked = bolt.edit_tests.doc(text)
+    bolt.files_tests.put("$dir/$name", std.text.from_utf8_lossy(marked.text.bytes))?
+    a.open("$dir/$name")?
+    a.files[0].doc.carets = marked.carets.clone()
+    a.settle()
+    a
+}
+
+fn press(mut a: bolt.app.App, k: ui.KeyIn, mods: ui.Mods = ui.Mods {}) needs { bolt.syntax.Sitter, std.sys.Fs } {
+    bolt.app.update(mut a, .Input(ui.InputEvent { kind: .Key { key: k, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, mods, time_ns: 0 }))
+}
+
+/// Types as the system sends it: the space bar is a key.
+fn write(mut a: bolt.app.App, text: str) needs { bolt.syntax.Sitter, std.sys.Fs } {
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c == ' ' { press(mut a, .Space) } else if c == '\n' { press(mut a, .Enter) } else { bolt.app.update(mut a, .Input(ui.InputEvent { kind: .Text { text: text[i..i + 1].clone() }, x: 0.0, y: 0.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, mods: ui.Mods {}, time_ns: 0 })) }
+    }
+}
+
+test "JSDoc written in the script of a Vue file" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = window(dir, "a.vue", "<script setup lang=\"ts\">\n|\nconst a = 1\n</script>\n")?
+            write(mut a, "/**\nWhat it is.\n\n@x")
+            let doc = bolt.edit_tests.shown(a.files[0].doc)
+            [doc]
+        }?
+        assert got == ["<script setup lang=\"ts\">\n/**\n * What it is.\n * \n * @x|\n */\nconst a = 1\n</script>\n"]
+    }
+}
+
+test "a list written in Markdown" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = window(dir, "a.md", "|")?
+            write(mut a, "- one\ntwo\n\nend")
+            [bolt.edit_tests.shown(a.files[0].doc)]
+        }?
+        assert got == ["- one\n- two\nend|"]
+    }
+}

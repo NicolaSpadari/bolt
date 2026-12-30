@@ -1,0 +1,9 @@
+#!/bin/sh
+# Git runs this to ask for a name, a password or a yes: macOS shows the question, and the answer goes back on the output.
+hidden="with hidden answer"
+case "$1" in *sername*|*yes/no*) hidden="" ;; esac
+exec /usr/bin/osascript - "$1" <<END
+on run argv
+	return text returned of (display dialog (item 1 of argv) with title "Bolt: Git" default answer "" $hidden)
+end run
+END

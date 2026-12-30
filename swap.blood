@@ -1,0 +1,141 @@
+/// Pieces of a line drawn as something else, the text of a label for its key, an icon for its name, and what servers add to it: a sample of
+/// a color before its text, the type of a name after it, the name of a parameter before its value. Columns of the text and columns on
+/// screen meet here and nowhere else; a line without swaps costs one search in their list.
+namespace bolt.swap
+
+/// A missing label stays as it is written, in another color.
+@derive(Copy, Eq)
+pub enum Look { Value, Missing, Icon, Color, Type, Param }
+
+/// It stands before its bytes, which show too, and is there whoever has the caret.
+pub fn Look.added(l: Look) -> bool { l is .Color | .Type | .Param }
+
+/// The bytes `from..to`, all in one line, show as `text` in `w` columns; for an icon `text` is its name among the drawn ones.
+/// `key` and `whole` are for the hover.
+/// What is added comes from `server`: a type and a parameter have no bytes, the `text` of a color is as a theme writes it.
+pub struct Swap { pub from: u64, pub to: u64, pub look: Look, pub w: u64 = 0, pub text: str = "", pub key: str = "", pub whole: str = "", pub server: u64 = 0 }
+
+/// What stands in a cell: a character, the swap with this number, a character of a missing key, or of a name after its icon.
+@derive(Copy, Eq)
+pub enum Part { Text, Swap(u64), Missing, Name }
+
+/// Where a byte inside of a swap counts to be: at its start or at its end.
+@derive(Copy, Eq)
+pub enum Edge { Start, End }
+
+/// The first swap that ends after `at`.
+fn after(swaps: [Swap], at: u64) -> u64 { std.slice.partition_point(swaps) { s => s.to <= at } }
+
+/// The swaps of a line are from the first number to before the second.
+pub fn on(d: bolt.doc.Doc, swaps: [Swap], line: u64) -> (u64, u64) {
+    if swaps.len == 0 { return (0, 0) }
+    let start = d.text.line_start(line)
+    let k = std.slice.partition_point(swaps) { s => s.to <= start && s.from < start }
+    let end = d.text.line_end(line)
+    let to = k
+    while to < swaps.len && (swaps[to].from < end || swaps[to].from == end && swaps[to].look.added()) { to += 1 }
+    (k, to)
+}
+
+/// Visits what shows on a line as (byte, length, column, width, part) until `f` answers false. On a `bare` line, one with a caret, labels
+/// show their key and icons stand before their name, as a cell without bytes.
+pub fn cells(d: bolt.doc.Doc, swaps: [Swap], bare: bool, line: u64, f: (u64, u64, u64, u64, Part) -> bool from {}) {
+    let (k, last) = on(d, swaps, line)
+    if k == last { d.cells(line) { at, len, col, w => f(at, len, col, w, .Text) }; return }
+    let more: u64 = 0
+    let less: u64 = 0
+    let skip: u64 = 0
+    let end: u64 = 0
+    let going = true
+    d.cells(line) { at, len, col, w =>
+        if at < skip { less += w; return true }
+        while k < last && (swaps[k].look.added() && swaps[k].from <= at || swaps[k].to <= at) {
+            if swaps[k].look.added() {
+                going = f(swaps[k].from, 0, col + more - less, swaps[k].w, .Swap(k))
+                if !going { return false }
+                more += swaps[k].w
+            }
+            k += 1
+        }
+        if k == last || swaps[k].from > at { going = f(at, len, col + more - less, w, .Text) } else {
+            let s = swaps[k]
+            if s.look is .Missing || s.look is .Value && bare { going = f(at, len, col + more - less, w, if s.look is .Missing { .Missing } else { .Text }) } else {
+                if s.from == at {
+                    going = f(at, if bare { 0 } else { s.to - at }, col + more - less, s.w, .Swap(k))
+                    if !going { return false }
+                    more += s.w
+                    if !bare { skip = s.to; less += w }
+                }
+                if at >= skip { going = f(at, len, col + more - less, w, if bare { .Name } else { .Text }) }
+            }
+        }
+        end = col + w + more - less
+        going
+    }
+    // What is added after the last character.
+    while going && k < last {
+        if swaps[k].look.added() { going = f(swaps[k].from, 0, end, swaps[k].w, .Swap(k)); end += swaps[k].w }
+        k += 1
+    }
+}
+
+/// The column on screen of byte `at`. Inside of a swap it is that of its `edge`.
+pub fn col_of(d: bolt.doc.Doc, swaps: [Swap], bare: bool, at: u64, edge: Edge = .Start) -> u64 {
+    let col: u64 = 0
+    cells(d, swaps, bare, d.text.line_of(at)) { from, len, c, w, part =>
+        if from > at || from == at && len > 0 { return false }
+        // What is typed at the end of a name comes before its type.
+        if from == at { if part is .Swap(k) { if swaps[k].look is .Type { return false } } }
+        let inside = len > 0 && from + len > at
+        col = if inside && edge is .Start { c } else { c + w }
+        !inside
+    }
+    col
+}
+
+/// The byte nearest to a column on screen: of a swap, its start or its end.
+pub fn at_col(d: bolt.doc.Doc, swaps: [Swap], bare: bool, line: u64, col: u64) -> u64 {
+    let at = d.text.line_end(line)
+    cells(d, swaps, bare, line) { from, _, c, w, _ =>
+        if col < c + (w + 1) / 2 { at = from; return false }
+        true
+    }
+    at
+}
+
+/// The byte that shows at a column, if there is one.
+pub fn under(d: bolt.doc.Doc, swaps: [Swap], bare: bool, line: u64, col: u64) -> Option<u64> {
+    let at: Option<u64> = .None
+    cells(d, swaps, bare, line) { from, _, c, w, part =>
+        if col < c + w { at = if part is .Swap(k) && (swaps[k].look is .Type | .Param) { .None } else { .Some(from) }; return false }
+        true
+    }
+    at
+}
+
+/// The swaps after an edit. The ones it touched go, until the next scan; a color stays before what is left of its text.
+pub fn follow(mut swaps: Vec<Swap>, from: u64, to: u64, end: u64) {
+    swaps.retain { s => from >= s.to || to <= s.from || s.look is .Color && !(from <= s.from && to >= s.to) }
+    for s in mut swaps {
+        // The value typed after the name of its parameter.
+        if s.look is .Param && from == s.from && to == s.from { continue }
+        if s.from >= to { s.from = s.from - to + end; s.to = s.to - to + end } else if s.to > from {
+            s.from = if s.from <= from { s.from } else { end }
+            s.to = if s.to >= to { s.to - to + end } else { from }
+        }
+    }
+}
+
+/// All of them in their order. What would be added inside of a label or of an icon is left out.
+pub fn weave(shown: Vec<Swap>, added: Vec<Swap>) -> Vec<Swap> {
+    let out: Vec<Swap> = []
+    let k: u64 = 0
+    let sorted = added.clone()
+    sorted.sort_by { x, y => if x.from != y.from { x.from.cmp(y.from) } else { x.to.cmp(y.to) } }
+    for x in sorted {
+        while k < shown.len() && shown[k].from < x.from { out.push(shown[k].clone()); k += 1 }
+        if out.is_empty() || out[out.len() - 1].to <= x.from { out.push(x.clone()) }
+    }
+    while k < shown.len() { if out.is_empty() || out[out.len() - 1].to <= shown[k].from { out.push(shown[k].clone()) }; k += 1 }
+    out
+}

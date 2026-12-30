@@ -1,0 +1,402 @@
+/// A whole Markdown text as a page: read into blocks, then laid out in lines. The margins are those of VS Code's preview.
+namespace bolt.page
+
+const STEP: f32 = 28.0
+const QUOTE: f32 = 15.0
+const CODE_PAD: f32 = 16.0
+const CELL_X: f32 = 10.0
+const CELL_Y: f32 = 5.0
+
+@derive(Copy, Eq)
+pub enum Kind { Text, Code, Rule, Table }
+
+/// `rows` are the lines of some code, or the cells of a table, one row after the other. `bars` are the quotes it is in, by where they
+/// start. `line` is where it begins in the text, `above` and `below` the room around it.
+pub struct Block {
+    pub kind: Kind
+    pub pieces: Vec<bolt.hover.Piece> = []
+    pub rows: Vec<Vec<bolt.hover.Piece>> = []
+    pub code: str = ""
+    pub lang: str = ""
+    pub aligns: Vec<md.Align> = []
+    pub level: u8 = 0
+    pub x: f32 = 0.0
+    pub bars: Vec<f32> = []
+    pub mark: str = ""
+    pub task: Option<bool> = .None
+    pub line: u64 = 0
+    pub above: f32 = 0.0
+    pub below: f32 = 16.0
+}
+
+/// What is drawn behind the words. `Tick` is the box of a task, and whether it is done.
+@derive(Copy, Eq)
+pub enum Shape { Code, Chip, Bar, Line, Strong, Tick(bool) }
+
+pub struct Shot { pub path: str, pub at: ui.Rect, pub url: str = "" }
+
+/// `anchors` are where the lines of the text are: the line and how far down. `plain` is all that can be searched and copied, and line `k` starts at
+/// `starts[k]` of it. `heads` are the names that links give to the headings.
+pub struct Sheet {
+    pub lines: Vec<bolt.hover.Line> = []
+    pub shapes: Vec<(Shape, ui.Rect)> = []
+    pub shots: Vec<Shot> = []
+    pub anchors: Vec<(u64, f32)> = []
+    pub heads: Vec<(str, f32)> = []
+    pub plain: str = ""
+    pub starts: Vec<u64> = []
+    pub h: f32 = 0.0
+}
+
+pub fn read(source: str) -> Vec<Block> {
+    let out: Vec<Block> = []
+    let text = bolt.text.Text.new(std.bytes.of_str(source))
+    // What stands before the text between two lines of dashes is YAML.
+    let skip: u64 = 0
+    if source.starts_with("---\n") { if (try source.find_from("\n---\n", 3)) is .Ok(end) {
+        skip = end + 5
+        if end > 4 { out.push(Block { kind: .Code, code: source[4..end].clone(), lang: "yaml" }) }
+    } }
+    let lists: Vec<Option<u64>> = []
+    let bars: Vec<f32> = []
+    let x: f32 = 0.0
+    let mark = ""
+    let task: Option<bool> = .None
+    md.parse_events(source[skip..source.len()].clone(), .Gfm) { batch, mut inlines =>
+        for i in 0..batch.events.len {
+            let new = Block { kind: .Text, x, bars: bars.clone(), line: text.line_of(std.num.min(skip + batch.sources[i].start, text.len())) }
+            match batch.events[i] {
+                .Quote { count } => for _ in 0..count { bars.push(x); x += QUOTE }
+                .EndQuote { count } => for _ in 0..count { if bars.try_pop() is .Some(b) { x = b } }
+                .Item { kind, position, task: state } => {
+                    if position is .First { .. } { lists.push(if kind is .Ordered { start } { .Some(start) } else { .None }); x += STEP } else if lists.try_pop() is .Some(last) { lists.push(if last is .Some(n) { .Some(n + 1) } else { .None }) }
+                    mark = if lists[lists.len() - 1] is .Some(n) { "$n." } else { "•" }
+                    task = match state { .None => .None, .Checked => .Some(true), .Unchecked => .Some(false) }
+                }
+                .EndItem => mark = ""
+                .EndList { count, .. } => {
+                    for _ in 0..count { let _ = lists.try_pop(); x -= STEP }
+                    mark = ""
+                    if lists.is_empty() && !out.is_empty() { let k = out.len() - 1; out[k].below = std.num.max(out[k].below, 10.0) }
+                }
+                .Heading { level, text: span } => {
+                    new.level = level.to_u8()
+                    new.pieces = bolt.hover.prose(mut inlines, batch.text[span.start..span.end], true, new.level)
+                    new.above = if level == 1 { 0.0 } else { 24.0 }
+                }
+                .Para { text: span, .. } => {
+                    new.pieces = bolt.hover.prose(mut inlines, batch.text[span.start..span.end], false)
+                    if !lists.is_empty() { new.below = if md.is_tight_para(batch.events, i) { 0.0 } else { 10.0 } }
+                }
+                .Rule => new.kind = .Rule
+                .Code { info, text: span } => {
+                    new.kind = .Code
+                    new.code = said(batch.text[span.start..span.end]).trim_end().clone()
+                    // As VS Code does, the language ends where the first space, colon or brace is.
+                    let lang = said(batch.text[info.start..info.end]).trim().clone()
+                    let end: u64 = 0
+                    while end < lang.len() && !" {:,".contains(lang[end..lang.floor_char_boundary(end + 1)].clone()) { end += 1 }
+                    new.lang = lang[0..lang.floor_char_boundary(end)].clone()
+                }
+                .Raw { text: span } => {
+                    let raw = said(batch.text[span.start..span.end])
+                    if raw.starts_with("<script") || raw.starts_with("<style") { continue }
+                    new.pieces = trimmed(bolt.hover.prose(mut inlines, batch.text[span.start..span.end], raw.lower().contains("<h1") || raw.lower().contains("<h2")))
+                }
+                .Table { text: span, layout } => {
+                    let all = batch.text[span.start..span.end]
+                    new.kind = .Table
+                    new.below = 10.0
+                    for c in batch.columns[layout.start..layout.end] {
+                        new.aligns.push(c.align)
+                        new.rows.push(bolt.hover.cell(mut inlines, all[c.cell.start..c.cell.end], true))
+                    }
+                    let n = new.aligns.len()
+                    for row in said(all[std.num.min(layout.body, all.len)..all.len]).split("\n") {
+                        if row.trim().is_empty() { continue }
+                        let bytes = std.bytes.of_str(row)
+                        let spans: Vec<md.Span> = []
+                        md.split_table_row(bytes, mut spans)
+                        for k in 0..n { new.rows.push(if k < spans.len() { bolt.hover.cell(mut inlines, bytes.view_of()[spans[k].start..spans[k].end], false) } else { [] }) }
+                    }
+                }
+            }
+            let drawn = match batch.events[i] { .Quote { .. } | .EndQuote { .. } | .Item { .. } | .EndItem | .EndList { .. } => false, .Raw { .. } => !new.pieces.is_empty(), _ => true }
+            if !drawn { continue }
+            new.mark = std.mem.take(mut mark)
+            new.task = std.mem.take(mut task)
+            out.push(move new)
+        }
+    }
+    out
+}
+
+fn said(b: [u8]) -> str { std.text.from_utf8_slice(b) ?? "" }
+
+/// Without the blank pieces that tags on lines of their own leave.
+fn trimmed(all: Vec<bolt.hover.Piece>) -> Vec<bolt.hover.Piece> {
+    let out: Vec<bolt.hover.Piece> = []
+    for p in all {
+        let blank = p.image.is_empty() && p.text.trim().is_empty()
+        if blank && (out.is_empty() || out[out.len() - 1].text.trim().is_empty() && out[out.len() - 1].image.is_empty()) { continue }
+        out.push(p.clone())
+    }
+    while !out.is_empty() && out[out.len() - 1].text.trim().is_empty() && out[out.len() - 1].image.is_empty() { let _ = out.try_pop() }
+    out
+}
+
+/// How large the words of a piece are, when plain ones are `base`.
+pub fn size_of(p: bolt.hover.Piece, base: f32) -> f32 { base * (match p.level { 1 => 2.0, 2 => 1.5, 3 => 1.25, 5 => 0.875, 6 => 0.85, _ => 1.0 }) }
+
+/// All the pieces of a block, its number or dot too.
+pub fn Block.each(b: Block, f: bolt.hover.Piece -> () from {}) {
+    if !b.mark.is_empty() && b.task.is_none() { f(sign(b)) }
+    for p in b.pieces { f(p) }
+    for row in b.rows { for p in row { f(p) } }
+}
+
+fn sign(b: Block) -> bolt.hover.Piece { bolt.hover.Piece { text: "${b.mark} " } }
+
+/// The sizes of a page: the text, a line of it, a line of code.
+@derive(Copy)
+pub struct Sizes { pub base: f32, pub line: f32, pub code: f32 }
+
+/// Lays the blocks in `w`. The text ends at line `end`. `measure` gives the stops of a word, `picture` answers how large an image is once it is known.
+pub fn lay(blocks: Vec<Block>, end: u64, w: f32, s: Sizes, measure: bolt.hover.Piece -> Vec<f32>, picture: str -> Option<(f32, f32)>) -> Sheet {
+    let out = Sheet {}
+    let y: f32 = 0.0
+    let left: f32 = 0.0
+    for b in blocks {
+        if !out.lines.is_empty() || !out.shapes.is_empty() || !out.shots.is_empty() { y += std.num.max(left, b.above) }
+        let from = y
+        let room = std.num.max(w - b.x, 60.0)
+        out.anchors.push((b.line, y))
+        match b.kind {
+            .Rule => { out.shapes.push((.Line, ui.Rect { x: b.x, y, w: room, h: 1.0 })); y += 1.0 }
+            .Code => {
+                let paras: Vec<bolt.hover.Para> = [bolt.hover.Para { pieces: r.clone(), code: true } for r in b.rows]
+                let lines: Vec<bolt.hover.Line> = []
+                let (_, h) = bolt.hover.lay(paras, std.num.max(room - CODE_PAD * 2.0, 40.0), s.code, s.code, measure, mut lines)
+                out.shapes.push((.Code, ui.Rect { x: b.x, y, w: room, h: h + CODE_PAD * 2.0 }))
+                out.add(lines, b.x + CODE_PAD, y + CODE_PAD)
+                y += h + CODE_PAD * 2.0
+            }
+            .Table => y = table(b, room, y, s, measure, mut out)
+            .Text => {
+                let line = if b.level > 0 { std.f32.round(size_of(bolt.hover.Piece { text: "", level: b.level }, s.base) * 1.25) } else { s.line }
+                if b.task is .Some(done) { out.shapes.push((.Tick(done), ui.Rect { x: b.x - 21.0, y: y + (line - 13.0) / 2.0, w: 13.0, h: 13.0 })) } else if !b.mark.is_empty() {
+                    let bit = bolt.hover.Bit { x: 0.0, piece: sign(b), stops: measure(sign(b)) }
+                    let wide = bit.w()
+                    out.add([bolt.hover.Line { y: 0.0, h: line, bits: [move bit], goes_on: true }], b.x - 4.0 - wide, y)
+                }
+                if b.level > 0 { out.heads.push((slug(b.pieces), y)) }
+                y = words(b.pieces, b.x, room, y, line, measure, picture, mut out)
+                if b.level == 1 || b.level == 2 {
+                    y += std.f32.round(size_of(bolt.hover.Piece { text: "", level: b.level }, s.base) * 0.3)
+                    out.shapes.push((.Line, ui.Rect { x: b.x, y, w: room, h: 1.0 }))
+                    y += 1.0
+                }
+            }
+        }
+        for x in b.bars { out.shapes.push((.Bar, ui.Rect { x, y: from, w: 5.0, h: y - from + (if b.below < 16.0 { b.below } else { 0.0 }) })) }
+        left = b.below
+    }
+    out.h = y
+    out.anchors.push((end, y))
+    for k in 0..out.lines.len() {
+        out.starts.push(out.plain.len())
+        for b in out.lines[k].bits { out.plain.push(b.piece.text) }
+        // The next cell of a table is beside this one, not under it.
+        if !out.lines[k].goes_on { out.plain.push(if k + 1 < out.lines.len() && out.lines[k + 1].y < out.lines[k].y + out.lines[k].h { "\t" } else { "\n" }) }
+    }
+    out
+}
+
+/// Moves lines to their place on the page.
+fn Sheet.add(mut s: Sheet, lines: Vec<bolt.hover.Line>, x: f32, y: f32) {
+    for l in lines {
+        let bits: Vec<bolt.hover.Bit> = [bolt.hover.Bit { x: b.x + x, piece: b.piece.clone(), stops: b.stops.clone() } for b in l.bits]
+        s.lines.push(bolt.hover.Line { y: l.y + y, h: l.h, rule: l.rule, bits: move bits, goes_on: l.goes_on })
+    }
+}
+
+pub fn on_web(url: str) -> bool { url.starts_with("https://") || url.starts_with("http://") }
+
+/// Between two images side by side.
+const GAP: f32 = 4.0
+
+/// Words, and the images among them, on lines of their own: side by side as far as they fit, as badges are. One of the web that isn't
+/// there is a link to it. Answers where it ends.
+fn words(pieces: Vec<bolt.hover.Piece>, x: f32, w: f32, y: f32, line: f32, measure: bolt.hover.Piece -> Vec<f32>, picture: str -> Option<(f32, f32)>, mut out: Sheet) -> f32 {
+    let at = y
+    let run: Vec<bolt.hover.Piece> = []
+    // The images of the line under way: how far they go, and the highest.
+    let (across, high): (f32, f32) = (0.0, 0.0)
+    for k in 0..pieces.len() + 1 {
+        let size: Option<(f32, f32)> = if k < pieces.len() && !pieces[k].image.is_empty() { picture(pieces[k].image) } else { .None }
+        if k < pieces.len() && size.is_none() {
+            let p = pieces[k].clone()
+            if on_web(p.image) { p.ink = .Link; if p.url.is_empty() { p.url = p.image.clone() } }
+            run.push(move p)
+            continue
+        }
+        if run.view_of().any({ p => p.text == "\n" || !p.text.trim().is_empty() }) {
+            at += high
+            across = 0.0
+            high = 0.0
+            let lines: Vec<bolt.hover.Line> = []
+            let (_, h) = bolt.hover.lay([bolt.hover.Para { pieces: std.mem.take(mut run) }], w, line, line, measure, mut lines)
+            out.add(lines, x, at)
+            for l in lines { for b in l.bits { if b.piece.code { out.shapes.push((.Chip, ui.Rect { x: x + b.x - 2.0, y: at + l.y + 2.0, w: b.w() + 4.0, h: l.h - 4.0 })) } } }
+            at += h
+        }
+        run.clear()
+        if size is .Some((pw, ph)) {
+            let p = pieces[k]
+            let wide = std.num.min(if p.wide > 0.0 { p.wide } else { pw }, w)
+            let h = std.f32.round(ph * wide / std.num.max(pw, 1.0))
+            if across > 0.0 && across + GAP + wide > w { at += high; across = 0.0; high = 0.0 }
+            let left = if across > 0.0 { across + GAP } else { 0.0 }
+            out.shots.push(Shot { path: p.image.clone(), at: ui.Rect { x: x + left, y: at, w: wide, h }, url: p.url.clone() })
+            across = left + wide
+            high = std.num.max(high, h)
+        }
+    }
+    at + high
+}
+
+/// The columns are as wide as they need; when that is too much, the wide ones give in first.
+pub fn columns(needs: Vec<f32>, room: f32) -> Vec<f32> {
+    let out = needs.clone()
+    let whole: f32 = 0.0
+    for n in needs { whole += n }
+    if whole <= room { return out }
+    let left = room
+    let open = needs.len()
+    let fixed: Vec<bool> = [false for _ in needs]
+    loop {
+        let share = left / std.num.max(open, 1).to_f32()
+        let more = false
+        for k in 0..needs.len() { if !fixed[k] && needs[k] <= share { fixed[k] = true; left -= needs[k]; open -= 1; more = true } }
+        if more && open > 0 { continue }
+        for k in 0..needs.len() { if !fixed[k] { out[k] = std.num.max(share, 40.0) } }
+        return out
+    }
+}
+
+fn table(b: Block, room: f32, y: f32, s: Sizes, measure: bolt.hover.Piece -> Vec<f32>, mut out: Sheet) -> f32 {
+    let n = b.aligns.len()
+    if n == 0 { return y }
+    let needs: Vec<f32> = [CELL_X * 2.0 for _ in b.aligns]
+    for k in 0..b.rows.len() {
+        let wide: f32 = 1.0
+        for p in b.rows[k] { for w in bolt.hover.words(p.text) { wide += bolt.hover.Bit { x: 0.0, piece: p.clone(), stops: measure(bolt.hover.Piece { text: w.clone(), ..p.clone() }) }.w() } }
+        needs[k % n] = std.num.max(needs[k % n], wide + CELL_X * 2.0)
+    }
+    let wide = columns(needs, room)
+    let whole: f32 = 0.0
+    for c in wide { whole += c }
+    let at = y
+    for r in 0..b.rows.len() / n {
+        let h = s.line
+        let x = b.x
+        for c in 0..n {
+            let lines: Vec<bolt.hover.Line> = []
+            let (_, high) = bolt.hover.lay([bolt.hover.Para { pieces: b.rows[r * n + c].clone() }], wide[c] - CELL_X * 2.0, s.line, s.line, measure, mut lines)
+            for l in lines {
+                let last = if l.bits.is_empty() { 0.0 } else { l.bits[l.bits.len() - 1].x + l.bits[l.bits.len() - 1].w() }
+                let free = std.num.max(wide[c] - CELL_X * 2.0 - last, 0.0)
+                let push = match b.aligns[c] { .Right => free, .Center => free / 2.0, _ => 0.0 }
+                out.add([l.clone()], x + CELL_X + push, at + CELL_Y)
+            }
+            h = std.num.max(h, high)
+            x += wide[c]
+        }
+        at += h + CELL_Y * 2.0
+        if (r + 1) * n < b.rows.len() || r == 0 { out.shapes.push((if r == 0 { .Strong } else { .Line }, ui.Rect { x: b.x, y: at, w: whole, h: 1.0 })); at += 1.0 }
+    }
+    at
+}
+
+/// The name of a heading in a link, as GitHub makes it: small letters, dashes for spaces, no other signs.
+pub fn slug(pieces: Vec<bolt.hover.Piece>) -> str {
+    let out = ""
+    let all = std.text.join([p.text.clone() for p in pieces], "").trim().lower()
+    for c in all.chars() { if c == ' ' || c == '-' { out.push("-") } else if c == '_' || c > 127 || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' { std.text.push_char(mut out, std.text.Char(c)) } }
+    out
+}
+
+/// How far down a line of the text is; between two known lines it is in proportion, as in VS Code.
+pub fn Sheet.y_of(s: Sheet, line: f32) -> f32 {
+    if line <= 0.0 || s.anchors.is_empty() { return 0.0 }
+    let was: (f32, f32) = (0.0, 0.0)
+    for a in s.anchors {
+        let l = a.0.to_f32()
+        if l > line { return was.1 + (line - was.0) / (l - was.0) * (a.1 - was.1) }
+        // Of the blocks that begin on one line the first counts.
+        if l > was.0 { was = (l, a.1) }
+    }
+    was.1
+}
+
+/// The line of the text that is `y` down: the other way round.
+pub fn Sheet.line_at(s: Sheet, y: f32) -> f32 {
+    if y <= 0.0 { return 0.0 }
+    let was: (f32, f32) = (0.0, 0.0)
+    for a in s.anchors {
+        let l = a.0.to_f32()
+        if l <= was.0 { continue }
+        if a.1 > y { return was.0 + (y - was.1) / std.num.max(a.1 - was.1, 1.0) * (l - was.0) }
+        was = (l, a.1)
+    }
+    was.0
+}
+
+/// The line that holds byte `at` of `plain`.
+pub fn Sheet.line_of(s: Sheet, at: u64) -> u64 { std.slice.partition_point(s.starts.view_of()) { x => x <= at } - 1 }
+
+/// The byte of `plain` nearest to a point.
+pub fn Sheet.at(s: Sheet, x: f32, y: f32) -> u64 {
+    if s.lines.is_empty() { return 0 }
+    let k: u64 = 0
+    let near: f32 = -1.0
+    for i in 0..s.lines.len() {
+        let l = s.lines[i]
+        if l.y > y { continue }
+        if y >= l.y + l.h || l.bits.is_empty() { if near < 0.0 { k = i }; continue }
+        // Of the cells of a row, the one under the point.
+        let last = l.bits[l.bits.len() - 1]
+        let far = std.num.max(std.num.max(l.bits[0].x - x, x - last.x - last.w()), 0.0)
+        if near < 0.0 || far < near { near = far; k = i }
+    }
+    let left = bolt.hover.spot([s.lines[k].clone()], x, y).n
+    let at = s.starts[k]
+    while left > 0 { at += std.text.decode_char(s.plain, at).len; left -= 1 }
+    at
+}
+
+fn Sheet.on_words(s: Sheet, x: f32, y: f32) -> bool { s.lines.view_of().any({ l => y >= l.y && y < l.y + l.h && l.bits.view_of().any({ b => x >= b.x && x < b.x + b.w() }) }) }
+
+/// Where the part of `plain` from `lo` to `hi` is on line `k`: the left edge and the width.
+pub fn Sheet.span(s: Sheet, k: u64, lo: u64, hi: u64) -> Option<(f32, f32)> {
+    let l = s.lines[k]
+    let from = s.starts[k]
+    let end = from
+    for b in l.bits { end += b.piece.text.len() }
+    if hi <= from || lo > end || lo >= hi { return .None }
+    let left = if lo <= from { if l.bits.is_empty() { 0.0 } else { l.bits[0].x } } else { l.reach(count(s.plain[from..lo])) }
+    // The end of a paragraph shows when it is taken too.
+    let right = if hi > end { std.num.max(l.reach(l.length()), left) + (if l.goes_on { 0.0 } else { 4.0 }) } else { l.reach(count(s.plain[from..hi])) }
+    .Some((left, right - left))
+}
+
+fn count(s: str) -> u64 { let n: u64 = 0; for _ in s.chars() { n += 1 }; n }
+
+/// The paragraph, the line of code or the cell around byte `at` of `plain`.
+pub fn Sheet.paragraph(s: Sheet, at: u64) -> (u64, u64) {
+    let lo = at
+    let hi = at
+    while lo > 0 && s.plain.byte(lo - 1) != '\n' && s.plain.byte(lo - 1) != '\t' { lo -= 1 }
+    while hi < s.plain.len() && s.plain.byte(hi) != '\n' && s.plain.byte(hi) != '\t' { hi += 1 }
+    (lo, hi)
+}

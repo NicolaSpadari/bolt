@@ -1,0 +1,77 @@
+/// Images larger and smaller, and the code font too.
+namespace bolt.app
+
+const ZOOM_STEP: f32 = 1.25
+const ZOOM_LEAST: f32 = 0.05
+const ZOOM_MOST: f32 = 20.0
+
+/// `way`: 1 larger, -1 smaller, 0 as it was. In an image it is the image, elsewhere the text.
+fn App.zoom(mut a: App, way: f32) {
+    if !a.files.is_empty() { if a.files[a.here()].picture is .Some(_) && !a.on_prefs(a.pane) {
+        let r = a.frame().text
+        if way != 0.0 { a.zoom_picture(a.pane, if way > 0.0 { ZOOM_STEP } else { 1.0 / ZOOM_STEP }, r.x + r.w / 2.0, r.y + r.h / 2.0); return }
+        let i = a.panes[a.pane].active
+        a.panes[a.pane].tabs[i].zoom = 0.0
+        a.panes[a.pane].tabs[i].top = 0.0
+        a.panes[a.pane].tabs[i].left = 0.0
+        return
+    } }
+    a.grow = if way == 0.0 { 0.0 } else { std.num.clamp(a.grow + way, -8.0, 40.0) }
+    a.effects.push(.Configure)
+}
+
+/// How large the image of pane `p` is drawn: one is its own size.
+pub fn App.picture_scale(a: App, p: u64) -> f32 {
+    let t = a.panes[p].tabs[a.panes[p].active]
+    if t.zoom > 0.0 { return t.zoom }
+    let .Some(i) = a.files[t.file].picture else { return 1.0 }
+    let r = a.frame_of(p).text
+    std.num.max(std.num.min(std.num.min((r.w - 40.0) / i.w.to_f32(), (r.h - 40.0) / i.h.to_f32()), 1.0), ZOOM_LEAST)
+}
+
+/// Where the image is on screen. `top` and `left` of its tab are how far it was moved from the middle.
+pub fn App.picture_box(a: App, p: u64) -> ui.Rect {
+    let t = a.panes[p].tabs[a.panes[p].active]
+    let .Some(i) = a.files[t.file].picture else { return ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+    let r = a.frame_of(p).text
+    let scale = a.picture_scale(p)
+    let w = i.w.to_f32() * scale
+    let h = i.h.to_f32() * scale
+    ui.Rect { x: std.f32.round(r.x + (r.w - w) / 2.0 - t.left), y: std.f32.round(r.y + (r.h - h) / 2.0 - t.top), w, h }
+}
+
+/// Changes the size and keeps what is under the point where it is.
+fn App.zoom_picture(mut a: App, p: u64, by: f32, x: f32, y: f32) {
+    let was = a.picture_scale(p)
+    let now = std.num.clamp(was * by, ZOOM_LEAST, ZOOM_MOST)
+    let r = a.frame_of(p).text
+    let k = a.panes[p].active
+    let dx = x - (r.x + r.w / 2.0)
+    let dy = y - (r.y + r.h / 2.0)
+    a.panes[p].tabs[k].left = (a.panes[p].tabs[k].left + dx) * now / was - dx
+    a.panes[p].tabs[k].top = (a.panes[p].tabs[k].top + dy) * now / was - dy
+    a.panes[p].tabs[k].zoom = now
+    a.hold_picture(p)
+}
+
+/// An image that fits stays in the middle; a larger one can't be moved past its edges.
+fn App.hold_picture(mut a: App, p: u64) {
+    let r = a.frame_of(p).text
+    let b = a.picture_box(p)
+    let k = a.panes[p].active
+    let x = std.num.max((b.w - r.w) / 2.0 + 20.0, 0.0)
+    let y = std.num.max((b.h - r.h) / 2.0 + 20.0, 0.0)
+    a.panes[p].tabs[k].left = if b.w <= r.w { 0.0 } else { std.num.clamp(a.panes[p].tabs[k].left, 0.0 - x, x) }
+    a.panes[p].tabs[k].top = if b.h <= r.h { 0.0 } else { std.num.clamp(a.panes[p].tabs[k].top, 0.0 - y, y) }
+}
+
+/// The wheel moves an image, with Cmd it changes its size. False when the pane shows text.
+fn App.picture_wheel(mut a: App, p: u64, dx: f32, dy: f32, ev: ui.InputEvent) -> bool {
+    if a.files[a.panes[p].tabs[a.panes[p].active].file].picture.is_none() { return false }
+    if ev.mods.cmd { a.zoom_picture(p, if dy < 0.0 { 1.0 - std.num.max(dy, -50.0) * 0.005 } else { 1.0 / (1.0 + std.num.min(dy, 50.0) * 0.005) }, ev.x, ev.y); return true }
+    let k = a.panes[p].active
+    a.panes[p].tabs[k].left += dx
+    a.panes[p].tabs[k].top += dy
+    a.hold_picture(p)
+    true
+}

@@ -1,0 +1,185 @@
+/// Labels and icons in the panes: when a text is read, which lines show it as it is written, and the columns everybody else asks for.
+/// They are never kept in a session.
+namespace bolt.app
+
+const SCAN_NS: u64 = 150_000_000
+const SCAN_MOST: u64 = 2_000_000
+/// The window has room for 256 images: the rest is for the ones in the tabs.
+const HUNG_MOST: u64 = 200
+
+/// Of a file. `asked` is the version of the text sent to the thread, `due` when to send the next one; `stamp` grows with every answer.
+pub struct Tags { pub swaps: Vec<bolt.swap.Swap> = [], asked: Option<u64> = .None, due: u64 = 0, stamp: u64 = 0 }
+
+/// An icon, and the image the window has made of it.
+struct Hung { px: u64, pixels: Vec<u8>, image: Option<ui.ImageId> = .None }
+
+@derive(Eq)
+struct Using { i18n: bolt.label.Settings = bolt.label.Settings {}, iconify: bool = true, px: u64 = 0 }
+
+/// `held` are the carets as they were when the button of the mouse went down: until it is up, nothing moves under the pointer.
+pub struct Labels { pub asks: Vec<bolt.clerk.Ask> = [], art: Map<str, Hung> = Map.new(), hung: u64 = 0, held: Vec<bolt.doc.Caret> = [], using: Using = Using {} }
+
+// ---- columns ----
+
+fn App.swaps_of(a: App, p: u64) -> u64 { a.panes[p].tabs[a.panes[p].active].file }
+
+/// A line with a caret or something selected shows what is written.
+fn App.bare(a: App, p: u64, line: u64) -> bool {
+    let d = a.files[a.swaps_of(p)].doc
+    let (from, end) = (d.text.line_start(line), d.text.line_end(line))
+    if p != a.pane { a.panes[p].tabs[a.panes[p].active].carets.view_of().any({ c => c.hi() >= from && c.lo() <= end }) } else if a.drag is .Text(_) { a.labels.held.view_of().any({ c => c.hi() >= from && c.lo() <= end }) } else { d.carets.view_of().any({ c => c.hi() >= from && c.lo() <= end }) }
+}
+
+/// Visits what shows on a line of pane `p`, see `bolt.swap.cells`.
+pub fn App.cells(a: App, p: u64, line: u64, f: (u64, u64, u64, u64, bolt.swap.Part) -> bool from {}) {
+    let t = a.files[a.swaps_of(p)]
+    let (k, last) = bolt.swap.on(t.doc, t.tags.swaps, line)
+    bolt.swap.cells(t.doc, t.tags.swaps, k < last && a.bare(p, line), line, f)
+}
+
+/// The column on screen of a byte; inside of a label, that of its `edge`.
+pub fn App.col_of(a: App, p: u64, at: u64, edge: bolt.swap.Edge = .Start) -> u64 {
+    let t = a.files[a.swaps_of(p)]
+    if t.tags.swaps.is_empty() { return t.doc.col_of(at) }
+    let line = t.doc.text.line_of(at)
+    let (k, last) = bolt.swap.on(t.doc, t.tags.swaps, line)
+    if k == last { t.doc.col_of(at) } else { bolt.swap.col_of(t.doc, t.tags.swaps, a.bare(p, line), at, edge) }
+}
+
+fn App.at_col(a: App, p: u64, line: u64, col: u64) -> u64 {
+    let t = a.files[a.swaps_of(p)]
+    let (k, last) = bolt.swap.on(t.doc, t.tags.swaps, line)
+    if k == last { t.doc.at_col(line, col) } else { bolt.swap.at_col(t.doc, t.tags.swaps, a.bare(p, line), line, col) }
+}
+
+/// The byte that shows at a column, if there is one.
+fn App.under(a: App, p: u64, line: u64, col: u64) -> Option<u64> {
+    let t = a.files[a.swaps_of(p)]
+    let (k, last) = bolt.swap.on(t.doc, t.tags.swaps, line)
+    bolt.swap.under(t.doc, t.tags.swaps, k < last && a.bare(p, line), line, col)
+}
+
+// ---- reading ----
+
+/// The file `f` has to be read again.
+fn App.unread(a: App, f: u64) -> bool {
+    let t = a.files[f]
+    (a.settings.i18n.enabled || a.settings.iconify) && t.tags.asked != .Some(t.doc.version) && t.picture.is_none() && !t.is_ghost() && !t.is_new() && t.doc.text.len() <= SCAN_MOST
+}
+
+/// Sends the texts on screen to be read, when it is time.
+fn App.want_labels(mut a: App) {
+    // Twice the size on screen, for the pixels of a Retina display.
+    let px = std.f32.round(a.settings.font_size * 2.0).to_u64()
+    let using = Using { i18n: a.settings.i18n.clone(), iconify: a.settings.iconify, px }
+    if using != a.labels.using {
+        a.labels.using = move using
+        for t in mut a.files {
+            let kept = std.mem.take(mut t.tags.swaps)
+            kept.retain { s => s.look.added() }
+            t.tags = Tags { swaps: move kept, stamp: t.tags.stamp + 1 }
+        }
+    }
+    let now = std.perf.now_ns()
+    for p in a.panes {
+        let f = p.tabs[p.active].file
+        if !a.unread(f) || a.files[f].tags.due > now { continue }
+        let t = a.files[f]
+        a.labels.asks.push(bolt.clerk.Ask { path: t.path.clone(), version: t.doc.version, text: t.doc.text.bytes.clone(), i18n: a.settings.i18n.clone(), iconify: a.settings.iconify, px, color: hex(a.theme.get("editor.foreground")) })
+        a.files[f].tags.asked = .Some(t.doc.version)
+    }
+}
+
+/// When `want_labels` has something to do.
+pub fn App.next_labels(a: App) -> Option<u64> {
+    let least: Option<u64> = .None
+    if a.files.is_empty() { return least }
+    for p in a.panes { let f = p.tabs[p.active].file; if a.unread(f) { least = .Some(std.num.min(least ?? std.u64.MAX, a.files[f].tags.due)) } }
+    least
+}
+
+/// As a theme writes it.
+fn hex(c: ui.Color) -> str {
+    let n: u64 = 0
+    for x in [c.r, c.g, c.b] { n = n * 256 + std.f32.round((if x <= 0.0031308 { x * 12.92 } else { 1.055 * std.f32.pow(x, 1.0 / 2.4) - 0.055 }) * 255.0).to_u64() }
+    let out = "#"
+    for i in 0..6 { out.push("0123456789abcdef"[(n >> (20 - i * 4)) % 16..(n >> (20 - i * 4)) % 16 + 1]) }
+    out
+}
+
+/// The edits of file `t` move what was found in it.
+fn App.follow_labels(mut a: App, t: u64) {
+    a.files[t].tags.due = std.perf.now_ns() + SCAN_NS
+    if a.files[t].tags.swaps.is_empty() { return }
+    for s in a.files[t].doc.splices { bolt.swap.follow(mut a.files[t].tags.swaps, s.edit.start.to_u64(), s.edit.old_end.to_u64(), s.edit.new_end.to_u64()) }
+}
+
+pub fn App.take_labels(mut a: App, path: str, version: u64, move swaps: Vec<bolt.swap.Swap>, move art: Vec<bolt.iconify.Art>) {
+    for x in move art { let _ = a.labels.art.insert(x.name.clone(), Hung { px: x.px, pixels: x.pixels.clone() }) }
+    let i = a.files.view_of().find_index({ t => t.path == path }) ?? return
+    // Of an older text: the newer one is on its way.
+    if a.files[i].doc.version == version { a.files[i].tags.swaps = bolt.swap.weave(swaps, [s.clone() for s in a.files[i].tags.swaps if s.look.added()]); a.files[i].tags.stamp += 1 }
+}
+
+// ---- hover ----
+
+/// The label or the missing key at byte `at` of file `f`.
+fn App.label_at(a: App, f: u64, at: u64) -> Option<u64> {
+    let swaps = a.files[f].tags.swaps
+    let k = bolt.swap.after(swaps, at)
+    if k < swaps.len() && swaps[k].from <= at && swaps[k].look is .Value | .Missing { .Some(k) } else { .None }
+}
+
+/// Puts the key and the whole text of the label under the pointer in the hover.
+fn App.tell_label(mut a: App, f: u64) {
+    let k = a.label_at(f, a.hover.at) ?? return
+    let s = a.files[f].tags.swaps[k]
+    let found = !(s.look is .Missing)
+    a.hover.problems.push(bolt.hover.Para { pieces: [bolt.hover.Piece { text: s.key.clone(), ink: .Muted }] })
+    a.hover.problems.push(bolt.hover.Para { pieces: [bolt.hover.Piece { text: if found { s.whole.clone() } else { "No label in \"${a.settings.i18n.locale}\"" }, ink: if found { .Text } else { .Warning } }] })
+}
+
+// ---- icons ----
+
+/// The icons on screen, and a screen above and below.
+fn App.near_icons(a: App) -> Vec<str> {
+    let out: Vec<str> = []
+    if a.files.is_empty() { return out }
+    for p in 0..a.panes.len() {
+        let t = a.files[a.swaps_of(p)]
+        if t.tags.swaps.is_empty() { continue }
+        let (first, last) = a.visible(a.frame_of(p))
+        let page = last - first + 1
+        let end = t.doc.text.line_end(std.num.min(last + page, t.doc.text.lines() - 1))
+        let k = bolt.swap.after(t.tags.swaps, t.doc.text.line_start(first - std.num.min(page, first)))
+        while k < t.tags.swaps.len() && t.tags.swaps[k].from < end {
+            if t.tags.swaps[k].look is .Icon && !out.contains(t.tags.swaps[k].text) { out.push(t.tags.swaps[k].text.clone()) }
+            k += 1
+        }
+    }
+    out
+}
+
+/// Some icon near the screen has no image yet.
+pub fn App.wants_images(a: App) -> bool { a.near_icons().view_of().any({ n => if a.labels.art.get_view(n) is .Some(h) { h.image.is_none() } else { false } }) }
+
+/// Gives the window the icons it lacks. When they would be too many, first it takes back the ones out of sight.
+pub fn App.hang(mut a: App, mut sh: ui.Window) needs { ui.WindowHost } {
+    let near = a.near_icons()
+    if a.labels.hung + near.len() > HUNG_MOST {
+        for name in a.labels.art.keys_view().to_vec() {
+            if near.contains(name) { continue }
+            let h = a.labels.art.lookup(name) ?? continue
+            if h.image is .Some(id) { sh.release_image(id); a.labels.hung -= 1; let _ = a.labels.art.insert(name.clone(), Hung { image: .None, ..h }) }
+        }
+    }
+    for name in near {
+        let h = a.labels.art.lookup(name) ?? continue
+        if h.image.is_some() || a.labels.hung >= HUNG_MOST { continue }
+        a.labels.hung += 1
+        let image = sh.upload_image(h.pixels, h.px, h.px)
+        let _ = a.labels.art.insert(name.clone(), Hung { image: .Some(image), ..h })
+    }
+}
+
+pub fn App.icon_image(a: App, name: str) -> Option<ui.ImageId> { let h = a.labels.art.get_view(name)?; h.image }

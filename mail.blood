@@ -1,0 +1,118 @@
+/// Wakes the window when a thread or another program has something to say.
+namespace bolt.mail
+
+/// Worker-to-UI mail: a channel for the values, one pipe byte for the wake.
+/// `keep` is a sender of its own: a channel closes for good when its last sender goes, and here they come and go.
+pub linear struct Mail<T> { ch: std.sync.Channel<T>, keep: std.sync.Sink<T>, rx: std.os.Fd, tx: std.os.Fd }
+
+/// The sending half, one per worker thread.
+pub linear struct Post<T> { sink: std.sync.Sink<T>, tx: std.os.Fd }
+
+pub fn pipe_pair() -> (std.os.Fd, std.os.Fd) needs { std.os.Libc, std.sys.ProcSys } fails { std.os.Errno } {
+    let p = std.sys.PipePair { read: -1, write: -1 }
+    let _ = std.sys.ProcSys.pipe(mut p)?
+    for fd in [p.read, p.write] { std.sys.close_on_exec(fd)? }
+    (std.os.from_raw(p.read), std.os.from_raw(p.write))
+}
+
+pub fn Mail.open<T: std.Portable>() -> Mail<T> needs { std.os.Libc, std.sys.ProcSys } fails { std.os.Errno } {
+    let (rx, tx) = pipe_pair()?
+    let _ = try { std.os.set_nonblocking(rx)?; std.os.set_nonblocking(tx)? }
+    let ch = std.sync.Channel.unbounded<T>()
+    let keep = ch.sink()
+    Mail { ch: move ch, keep: move keep, rx: move rx, tx: move tx }
+}
+
+pub fn Mail.fd<T: std.Portable>(m: Mail<T>) -> i32 { m.rx.borrow().raw_fd() }
+
+pub fn Mail.post<T: std.Portable>(m: Mail<T>) -> Post<T> needs { std.os.Libc } fails { std.os.Errno } {
+    let raw = std.os.Libc.fcntl(m.tx.borrow().raw_fd(), 67, 3)?
+    Post { sink: m.ch.sink(), tx: std.os.from_raw(raw) }
+}
+
+/// Empties the pipe first, then the channel: a value sent in between leaves a byte behind.
+pub fn Mail.take<T: std.Portable>(m: Mail<T>, mut out: Vec<T>) needs { std.os.Libc } {
+    let junk: [u8; 256] = [0; 256]
+    loop {
+        let n = m.rx.read(mut junk) catch { std.os.Errno { .. } => 0 }
+        if n < 256 { break }
+    }
+    let _ = m.ch.drain(mut out)
+}
+
+pub fn Post.send<T: std.Portable>(p: Post<T>, move item: T) -> bool needs { std.os.Libc } {
+    if p.sink.send(move item) is .Err(_) { return false }
+    let _ = try std.os.Libc.write(p.tx.borrow().raw_fd(), [1u8])
+    true
+}
+
+pub fn Post.close<T: std.Portable>(move p: Post<T>) needs { std.os.Libc } {
+    let Post { sink, tx } = move p
+    std.sync.Sink.release(move sink)
+    let _ = try std.os.close(move tx)
+}
+
+pub fn Mail.close<T: std.Portable>(move m: Mail<T>) needs { std.os.Libc } {
+    let Mail { ch, keep, rx, tx } = move m
+    std.sync.Sink.release(move keep)
+    ch.close()
+    std.sync.Channel.release(move ch)
+    let _ = try std.os.close(move rx)
+    let _ = try std.os.close(move tx)
+}
+
+/// `kind` as in the language server protocol: 1 created, 2 changed, 3 deleted.
+pub struct Change { pub path: str, pub kind: u64 }
+
+pub enum News {
+    /// Messages of the language server `from`.
+    Said { from: u64, messages: Vec<bolt.lsp.Heard> }
+    Gone { from: u64 }
+    /// The content of a folder.
+    /// `real` is where the folder is, when a link leads there.
+    Listed { dir: str, real: str, entries: Vec<bolt.scout.Entry> }
+    /// All the files of the project.
+    Files { list: Vec<bolt.scout.File> }
+    Git { marks: Vec<bolt.scout.Mark> }
+    Repo { state: bolt.repo.State }
+    /// What was asked of git is done, or not, and this is how things are after it.
+    Acted { report: bolt.repo.Report, state: bolt.repo.State }
+    Refs { list: Vec<bolt.repo.Ref> }
+    Stashes { list: Vec<bolt.repo.Stash> }
+    /// A file in the index and in HEAD, or the two sides of a comparison: nothing where it isn't.
+    Sides { key: str, old: Option<Vec<u8>>, new: Option<Vec<u8>> }
+    Blame { path: str, oid: str, commits: Vec<bolt.repo.Commit>, lines: Vec<u32> }
+    History { list: Vec<bolt.repo.Past> }
+    /// The labels and the icons in a text, and the pictures of the icons not sent before.
+    Labelled { path: str, version: u64, swaps: Vec<bolt.swap.Swap>, art: Vec<bolt.iconify.Art> }
+    Touched { rev: str, list: Vec<bolt.repo.Row> }
+    Told { of: bolt.repo.Told }
+    Lines { texts: Vec<str> }
+    /// The beginning of a file, for who looks through a list; nothing when it isn't text.
+    Glimpse { path: str, text: Option<str> }
+    /// The files that `.gitignore` leaves out.
+    Ignored { list: Vec<bolt.scout.File> }
+    /// What can be run from the files of a folder.
+    Tasks { kit: bolt.tasks.Kit }
+    /// Which of the paths tried is a file.
+    Reached { token: u64, found: Option<u64> }
+    /// There is no such application.
+    Unopened { app: str }
+    /// More results of the search `id`; with `end` they are all there.
+    Hits { id: u64, found: Vec<bolt.search.Found>, end: Option<bolt.search.End> }
+    /// Closed files changed, and the ones that could not be.
+    Rewrote { id: u64, done: Vec<bolt.app.Both>, failed: Vec<str> }
+    /// `changed` are the files that stopped it; without any it is done.
+    Swapped { id: u64, back: bool, changed: Vec<str> }
+    /// An image as red, green, blue and alpha bytes; without any when it can't be read. One that moves has another in `rest_ms`. There
+    /// are `scale` pixels to a point.
+    Picture { path: str, w: u64, h: u64, pixels: Vec<u8>, rest_ms: u64, scale: u64 }
+    /// The channels of an image and the bits of a pixel, in words.
+    Colors { path: str, said: str }
+    /// A file of the web; empty when it can't be had.
+    Fetched { url: str, data: Vec<u8> }
+    /// `back` are the operations that take it back.
+    Did { op: bolt.scout.Op, outcome: bolt.scout.Outcome, back: Vec<bolt.scout.Op> }
+    /// `lost`: more changed than what is told here.
+    Changed { changes: Vec<Change>, lost: bool }
+}

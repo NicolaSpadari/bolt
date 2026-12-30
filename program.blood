@@ -1,0 +1,143 @@
+/// Other programs, each with one thread per pipe: a slow one never stops the window.
+namespace bolt.program
+
+/// A child with one thread per pipe. The UI only touches `out` and the mail.
+pub linear struct Program { pid: i32, out: std.sync.Channel<Vec<u8>>, reader: Option<std.sys.Thread<()>>, writer: Option<std.sys.Thread<()>> }
+
+pub linear struct Child { pid: i32, input: std.os.Fd, output: std.os.Fd }
+
+pub fn Child.parts(move c: Child) -> (i32, std.os.Fd, std.os.Fd) {
+    let Child { pid, input, output } = move c
+    (pid, move input, move output)
+}
+
+/// `posix_spawnp` with both pipes in our hands: `std.sys.IoChild` hides its descriptors.
+/// With `both` what it says about errors comes with the rest.
+pub fn spawn(program: str, args: Vec<str>, env: Vec<str>, cwd: str, both: bool = false) -> Child needs { std.os.Libc, std.sys.ProcSys } fails { std.os.Errno } {
+    let (in_read, in_write) = bolt.mail.pipe_pair()?
+    let (out_read, out_write) = bolt.mail.pipe_pair() catch { std.os.Errno { code } => {
+        let _ = try std.os.close(move in_read)
+        let _ = try std.os.close(move in_write)
+        fail std.os.Errno { code }
+    } }
+    let pid = std.sys.SpawnPid { value: 0 }
+    let code: i32 = {
+        let acts = std.sys.SpawnActions { words: [0; 12] }
+        let _ = std.sys.ProcSys.actions_init(mut acts)
+        let _ = std.sys.ProcSys.actions_dup(mut acts, in_read.borrow().raw_fd(), 0)
+        let _ = std.sys.ProcSys.actions_dup(mut acts, out_write.borrow().raw_fd(), 1)
+        if both { let _ = std.sys.ProcSys.actions_dup(mut acts, out_write.borrow().raw_fd(), 2) } else { let _ = std.sys.ProcSys.actions_open(mut acts, 2, "/dev/null", std.os.O_WRONLY, 0) }
+        let _ = try std.sys.ProcSys.actions_dir(mut acts, cwd)
+        let attrs = std.sys.SpawnAttrs { words: [0; 48] }
+        let _ = std.sys.ProcSys.attrs_init(mut attrs)
+        let sigs = std.sys.SigSet { words: [0; 16] }
+        sigs.words[0] = 1 << 12
+        let _ = std.sys.ProcSys.attrs_sigdefault(mut attrs, mut sigs)
+        let _ = std.sys.ProcSys.attrs_pgroup(mut attrs, 0)
+        let cloexec_default: i16 = 0x4000
+        let _ = std.sys.ProcSys.attrs_flags(mut attrs, std.sys.SPAWN_SETPGROUP | std.sys.SPAWN_SETSIGDEF | cloexec_default)
+        let argv: Vec<str> = [program.clone()]
+        for a in args { argv.push(a.clone()) }
+        let rc: i32 = std.sys.ProcSys.spawn_attrs(mut pid, program, .Some(acts), .Some(attrs), argv, env) catch { std.os.Errno { code } => code }
+        let _ = std.sys.ProcSys.actions_destroy(mut acts)
+        let _ = std.sys.ProcSys.attrs_destroy(mut attrs)
+        rc
+    }
+    let _ = try std.os.close(move in_read)
+    let _ = try std.os.close(move out_write)
+    if code != 0 {
+        let _ = try std.os.close(move in_write)
+        let _ = try std.os.close(move out_read)
+        fail std.os.Errno { code }
+    }
+    Child { pid: pid.value, input: move in_write, output: move out_read }
+}
+
+linear struct ReadJob { id: u64, fd: std.os.Fd, post: bolt.mail.Post<bolt.mail.News> }
+linear struct WriteJob { fd: std.os.Fd, queue: std.sync.Receiver<Vec<u8>> }
+
+/// Blocks in `read`, and reads the messages here: they can be megabytes.
+fn read_loop(move j: ReadJob) needs { std.os.Libc } {
+    let ReadJob { id, fd, post } = move j
+    let open = true
+    let inbox = bolt.lsp.Inbox {}
+    while open {
+        let buf: Vec<u8> = []
+        let n = buf.read_from_fd_upto(fd, 65536) catch { std.os.Errno { .. } => 0 }
+        let messages = inbox.take(buf)
+        open = n > 0 && (messages.is_empty() || post.send(.Said { from: id, messages: move messages }))
+    }
+    let _ = post.send(.Gone { from: id })
+    let _ = try std.os.close(move fd)
+    bolt.mail.Post.close(move post)
+}
+
+/// Blocks in `recv`, then in `write`: a server that reads slowly never stops the UI.
+fn write_loop(move j: WriteJob) needs { std.os.Libc } {
+    let WriteJob { fd, queue } = move j
+    let open = true
+    while open {
+        let msg: Vec<u8> = queue.recv() catch { std.sync.ChannelClosed { .. } => break }
+        let at: u64 = 0
+        while open && at < msg.len() {
+            let n = std.os.Libc.write(fd.borrow().raw_fd(), msg[at..msg.len()]) catch { std.os.Errno { .. } => -1 }
+            if n <= 0 { open = false } else { at += n.to_u64() }
+        }
+    }
+    let _ = try std.os.close(move fd)
+    std.sync.Receiver.release(move queue)
+}
+
+fn drop_read(move j: ReadJob) needs { std.os.Libc } {
+    let ReadJob { id: _, fd, post } = move j
+    let _ = try std.os.close(move fd)
+    bolt.mail.Post.close(move post)
+}
+
+fn drop_write(move j: WriteJob) needs { std.os.Libc } {
+    let WriteJob { fd, queue } = move j
+    let _ = try std.os.close(move fd)
+    std.sync.Receiver.release(move queue)
+}
+
+pub fn Program.start(id: u64, mail: bolt.mail.Mail<bolt.mail.News>, program: str, args: Vec<str>, env: Vec<str>, cwd: str) -> Program needs { std.os.Libc, std.sys.ProcSys, std.sys.Threads } fails { std.os.Errno } {
+    let Child { pid, input, output } = spawn(program, args, env, cwd)?
+    let post = mail.post() catch { std.os.Errno { code } => {
+        let _ = try std.os.close(move input)
+        let _ = try std.os.close(move output)
+        fail std.os.Errno { code }
+    } }
+    let out = std.sync.Channel.unbounded<Vec<u8>>()
+    let queue = out.with_receiver { rx => rx.share() }
+    let reader = thread(ReadJob { id, fd: move output, post: move post }, { move j => read_loop(move j) }, { move j => drop_read(move j) })
+    let writer = thread(WriteJob { fd: move input, queue: move queue }, { move j => write_loop(move j) }, { move j => drop_write(move j) })
+    Program { pid, out: move out, reader: move reader, writer: move writer }
+}
+
+pub fn thread<A: ?Discard + std.Portable>(move arg: A, entry: (move A) -> (), drop: (move A) -> ()) -> Option<std.sys.Thread<()>> needs { std.sys.Threads } {
+    let t: std.Result<std.sys.Thread<()>, std.sys.Thread.SpawnError<A>> = std.sys.Thread.spawn(move arg, std.sys.Thread.Options { name: .Some("server") }, entry)
+    match move t {
+        .Ok(h) => .Some(move h)
+        .Err(e) => {
+            let std.sys.Thread.SpawnError { arg, error: _ } = move e
+            drop(move arg)
+            .None
+        }
+    }
+}
+
+pub fn Program.send(s: Program, move msg: Vec<u8>) { let _ = s.out.send(move msg) }
+
+fn Program.kill(s: Program) needs { std.sys.ProcSys } { let _ = std.sys.ProcSys.kill(0 - s.pid, std.sys.SIGKILL) }
+
+pub fn Program.stop(move s: Program) needs { std.sys.ProcSys } {
+    let Program { pid, out, reader, writer } = move s
+    let _ = std.sys.ProcSys.kill(0 - pid, std.sys.SIGKILL)
+    out.close()
+    if move writer is .Some(t) { std.sys.Thread.join(move t) }
+    if move reader is .Some(t) { std.sys.Thread.join(move t) }
+    std.sync.Channel.release(move out)
+    let st = std.sys.SpawnStatus { value: 0 }
+    let _ = try std.sys.ProcSys.wait(pid, mut st, 0)
+}
+

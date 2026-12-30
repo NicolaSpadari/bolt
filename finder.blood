@@ -1,0 +1,338 @@
+/// One line to type in and a list below. As in VS Code, what comes first decides: `>` commands, `:` a line, `@` symbols of the
+/// file, `#` symbols of the project, else files.
+namespace bolt.finder
+
+pub const W: f32 = 510.0
+pub const TOP: f32 = 75.0
+pub const INPUT_H: f32 = 33.75
+pub const ROW_H: f32 = 28.7
+/// A line with a second one under it, the title of a group, and what goes above and below the list when there is any.
+pub const TALL_H: f32 = 47.0
+pub const HEAD_H: f32 = 28.0
+pub const TABS_H: f32 = 32.0
+pub const FOOT_H: f32 = 33.0
+pub const ROWS: u64 = 11
+/// Of a list that hangs from a button.
+const SLIM: f32 = 300.0
+const TALL_MOST: f32 = 360.0
+/// Above and below the lines.
+const LIST_PAD: f32 = 4.25
+const MOST: u64 = 100
+
+/// A detail loses its start when it is long, or its end with `from_start`.
+/// `head` is the title of the group that starts with it, `sub` the line under it, `tag` stands beside the label, `sign` is a one-color icon.
+/// `label_marks` and `detail_marks` are the bytes that match what was typed, `ink` the syntax style of the label.
+pub struct Line { pub label: str, pub detail: str = "", pub keys: str = "", pub icon: u32 = 0, pub at: u64 = 0, pub label_marks: Vec<u64> = [], pub detail_marks: Vec<u64> = [], pub depth: u64 = 0, pub ink: str = "", pub from_start: bool = false, pub head: str = "", pub sub: str = "", pub tag: str = "", pub sign: u32 = 0, pub lit: bool = false, pub used: bool = false }
+
+@derive(Copy, Eq)
+pub enum Kind { Files, Commands, Line, Projects, Places, Symbols, Globals, Refs, Words, Languages, Tabs, Tasks }
+
+/// With `always` it is there whatever is typed. `used`: the ones that were run come first, from 1 on.
+pub struct Command { pub label: str, pub keys: str, pub detail: str = "", pub depth: u64 = 0, pub ink: str = "", pub from_start: bool = false, pub head: str = "", pub sub: str = "", pub tag: str = "", pub sign: u32 = 0, pub lit: bool = false, pub always: bool = false, pub icon: u32 = 0, pub used: u64 = 0 }
+
+pub struct Finder {
+    pub open: bool = false
+    pub field: ui.TextField = ui.TextField {}
+    pub lines: Vec<Line> = []
+    pub pick: u64 = 0
+    /// How far the list is scrolled, in points.
+    pub top: f32 = 0.0
+    /// Where each line starts, under the title of its group, and how high they all are.
+    pub starts: Vec<f32> = []
+    pub whole: f32 = 0.0
+    /// It stands on the status bar, from here on, and doesn't get lower while one types.
+    pub low: Option<f32> = .None
+    /// It hangs from a button, at this corner.
+    pub under: Option<(f32, f32)> = .None
+    /// Narrow, with names only.
+    pub slim: bool = false
+    floor: f32 = 0.0
+    /// What a low window leaves to the list.
+    pub room: f32 = 1000.0
+    /// It has tabs above the field, buttons under the list, the picked file beside it.
+    pub tabs: bool = false
+    pub foot: bool = false
+    pub beside: bool = false
+    /// The files that `.gitignore` leaves out are there too.
+    pub every: bool = false
+    /// It has no field: the keys go to the list. `held`: Control was down when it opened.
+    pub bare: bool = false
+    pub held: bool = false
+    pub files: Vec<bolt.scout.File> = []
+    paths: Vec<str> = []
+    /// The same without capitals.
+    lows: Vec<str> = []
+    /// It lists these, whatever is typed first.
+    pub fixed: Option<Kind> = .None
+    /// What the empty field says, when it isn't the usual.
+    pub hint: str = ""
+    /// The line of the caret, how many there are, and its column.
+    pub line: u64 = 1
+    pub of: u64 = 1
+    pub column: u64 = 1
+    /// The file on screen when it opened, and how it was scrolled.
+    pub from: Option<(str, f32, f32)> = .None
+}
+
+pub fn Finder.kind(f: Finder) -> Kind { if f.fixed is .Some(k) { k } else if f.field.value.starts_with(">") { .Commands } else if f.field.value.starts_with(":") { .Line } else if f.field.value.starts_with("@") { .Symbols } else if f.field.value.starts_with("#") { .Globals } else { .Files } }
+
+pub fn Finder.start(mut f: Finder, text: str) {
+    f.open = true
+    f.fixed = .None
+    f.hint = ""
+    f.low = .None
+    f.under = .None
+    f.slim = false
+    f.floor = 0.0
+    f.tabs = false
+    f.foot = false
+    f.beside = false
+    f.every = false
+    f.bare = false
+    f.held = false
+    f.field = ui.TextField {}
+    f.field.set(text)
+    f.field.select(text.len(), text.len())
+}
+
+/// Starts from a text that can be typed over.
+pub fn Finder.fill(mut f: Finder, text: str) { f.field.set(text); f.field.select_all() }
+
+pub fn Finder.set_files(mut f: Finder, move files: Vec<bolt.scout.File>) {
+    f.paths = [x.rel.clone() for x in files]
+    f.lows = [p.lower() for p in f.paths]
+    f.files = move files
+}
+
+/// The icon of a file of the project; zero while the files are not known.
+pub fn Finder.icon_of(f: Finder, rel: str) -> u32 {
+    if f.paths.view_of().find_index({ p => p == rel }) is .Some(i) { return f.files[i].icon }
+    // One that was deleted looks like its kin.
+    let kin = ".${std.path.extension(rel) ?? ""}"
+    if f.paths.view_of().find_index({ p => p.ends_with(kin) }) is .Some(i) { f.files[i].icon } else { 0 }
+}
+
+/// `name:12:5` is a file, a line and a column, counted from one; zero when not given.
+pub fn split(typed: str) -> (str, u64, u64) {
+    let parts = typed.split(":")
+    let line = if parts.len() > 1 { std.num.parse_u64(parts[1].trim()) ?? 0 } else { 0 }
+    let col = if parts.len() > 2 { std.num.parse_u64(parts[2].trim()) ?? 0 } else { 0 }
+    (parts[0].trim().clone(), line, col)
+}
+
+/// Where `:12:5`, `:+3` or `:-3` goes from the line of the caret: a line and a column counted from one, and how far that is when it was said so.
+pub fn Finder.goal(f: Finder) -> (u64, u64, str) {
+    let (_, line, col) = split(f.field.value)
+    let typed = f.field.value[1..f.field.value.len()].trim()
+    let up = typed.starts_with("-")
+    if !up && !typed.starts_with("+") { return (line, col, "") }
+    let n = std.num.parse_u64(typed[1..typed.len()].trim()) ?? return (0, 0, "")
+    let from = f.line
+    (if up { std.num.max(from, n + 1) - n } else { from + n }, 0, "${if up { "-" } else { "+" }}$n")
+}
+
+/// Lists again. `recent` holds paths inside the project, the newest first.
+pub fn Finder.refresh(mut f: Finder, recent: Vec<str>, commands: Vec<Command>) {
+    f.pick = 0
+    f.top = 0.0
+    f.lines = match f.kind() {
+        .Files => f.list_files(recent)
+        .Projects => f.list_projects(commands)
+        .Commands | .Places | .Symbols | .Globals | .Languages | .Tasks => f.list_commands(commands)
+        .Refs | .Tabs => f.list_plain(commands)
+        .Words => [Line { label: c.label.clone(), keys: c.keys.clone() } for c in commands]
+        .Line => {
+            let (line, col, far) = f.goal()
+            [Line { label: if line == 0 { "Current Line: ${f.line} of ${f.of} (column ${f.column})" } else if !far.is_empty() { "Go to line $line ($far from current)" } else if col > 0 { "Go to line $line, character $col" } else { "Go to line $line" } }]
+        }
+    }
+    f.starts.clear()
+    f.whole = 0.0
+    for l in f.lines {
+        if !l.head.is_empty() { f.whole += HEAD_H + (if f.whole > 0.0 { 4.75 } else { 0.0 }) }
+        f.starts.push(f.whole)
+        f.whole += l.high()
+    }
+    // Going where one is already is of no use.
+    if f.kind() is .Projects && f.lines.len() > 1 { if f.lines[0].lit { f.pick = 1 } }
+    if f.low.is_some() { f.floor = std.num.max(f.floor, std.num.min(f.whole, TALL_MOST)) }
+}
+
+pub fn Line.high(l: Line) -> f32 { if l.sub.is_empty() { ROW_H } else { TALL_H } }
+
+/// How well a path holds all the words: 5 its name is the word, 4 starts with it, 3 has it at the start of a part, 2 inside, 1 it is only in the
+/// folders. The worst word counts.
+fn holds(path: str, words: Vec<str>) -> Option<i64> {
+    let name = std.path.file_name(path) ?? path.clone()
+    let least: i64 = 5
+    for w in words {
+        let n: i64 = if name == w || name.starts_with("$w.") { 5 } else if name.starts_with(w) { 4 } else if name.contains(w) {
+            let part = false
+            let at = name.find(w) ?? 0
+            loop {
+                let before = name.byte(at - 1)
+                if !(before >= 'a' && before <= 'z') { part = true }
+                at = name.find_from(w, at + 1) ?? break
+            }
+            if part { 3 } else { 2 }
+        } else if path.contains(w) { 1 } else { return .None }
+        least = std.num.min(least, n)
+    }
+    .Some(least)
+}
+
+priv fn Finder.list_files(f: Finder, recent: Vec<str>) -> Vec<Line> {
+    let (query, _, _) = split(f.field.value)
+    let needle = std.bytes.of_str(query.replace(" ", ""))
+    let m = fuzzy.Matcher.new(.Smart)
+    let picked: Vec<u64> = []
+    if query.is_empty() {
+        for r in recent { if f.paths.view_of().find_index({ p => p == r }) is .Some(i) { picked.push(i) } }
+        for i in 0..f.paths.len() {
+            if picked.len() >= MOST { break }
+            if !recent.contains(f.paths[i]) { picked.push(i) }
+        }
+    } else {
+        // Who has the words as they are comes before who has their letters here and there; a file opened lately before others alike.
+        let words: Vec<str> = [w.clone() for w in query.lower().split(" ") if !w.is_empty()]
+        let ranked: Vec<(i64, u64)> = []
+        for i in 0..f.lows.len() { if holds(f.lows[i], words) is .Some(n) { ranked.push((n * 1_000_000 + (if recent.contains(f.paths[i]) { 500 } else { 0 }) - (std.path.file_name(f.paths[i]) ?? "").len().to_i64(), i)) } }
+        let whole = ranked.len()
+        for r in m.rank_lines(query, f.paths, 400, .Fuzzy) {
+            let i = r.index
+            if ranked.view_of()[0..whole].any({ x => x.1 == i }) { continue }
+            let name = std.path.file_name(f.paths[i]) ?? ""
+            let score = r.score
+            if m.score_only(needle, std.bytes.of_str(name)) is .Some(s) { score = 100_000 + s * 16 - name.len().to_i64() }
+            if recent.contains(f.paths[i]) { score += 40 }
+            ranked.push((score, i))
+        }
+        let paths = f.paths
+        ranked.sort_by { a, b => if a.0 != b.0 { b.0.cmp(a.0) } else { paths[a.1].len().cmp(paths[b.1].len()) } }
+        for r in ranked { if picked.len() < MOST { picked.push(r.1) } }
+    }
+    let out: Vec<Line> = []
+    for i in picked {
+        let path = f.paths[i].clone()
+        let label = std.path.file_name(path) ?? path.clone()
+        let detail = if label.len() < path.len() { path[0..path.len() - label.len() - 1].clone() } else { "" }
+        let label_marks: Vec<u64> = []
+        let detail_marks: Vec<u64> = []
+        if !query.is_empty() {
+            if m.match_indices(needle, std.bytes.of_str(label)) is .Some(hit) { label_marks = hit.positions.clone() } else if m.match_indices(needle, std.bytes.of_str(path)) is .Some(hit) {
+                let from = path.len() - label.len()
+                for p in hit.positions { if p >= from { label_marks.push(p - from) } else { detail_marks.push(p) } }
+            }
+        }
+        out.push(Line { label, detail, icon: f.files[i].icon, at: i, label_marks, detail_marks })
+    }
+    out
+}
+
+/// Only what holds the typed words, in the order given: the newest branch stays the first.
+priv fn Finder.list_plain(f: Finder, commands: Vec<Command>) -> Vec<Line> {
+    let words: Vec<str> = [w.clone() for w in f.field.value.lower().split(" ") if !w.is_empty()]
+    let out: Vec<Line> = []
+    let head = ""
+    for i in 0..commands.len() {
+        let c = commands[i]
+        let marks: Vec<u64> = []
+        if !c.always { for w in words {
+            let at = c.label.lower().find(w) ?? break
+            for k in at..at + w.len() { marks.push(k) }
+        } }
+        let low = c.label.lower()
+        if !c.always && words.view_of().any({ w => !low.contains(w) }) { continue }
+        out.push(Line { label: c.label.clone(), keys: c.keys.clone(), detail: c.detail.clone(), at: i, label_marks: marks, from_start: true, head: if c.head == head { "" } else { c.head.clone() }, sub: c.sub.clone(), tag: c.tag.clone(), sign: c.sign, lit: c.lit, icon: c.icon })
+        head = c.head.clone()
+    }
+    out
+}
+
+/// The project of this window, the `lit` one, and then the others.
+priv fn Finder.list_projects(f: Finder, commands: Vec<Command>) -> Vec<Line> {
+    let all = f.list_commands(commands)
+    let out: Vec<Line> = []
+    for here in [true, false] {
+        let first = true
+        for l in all {
+            if commands[l.at].lit != here { continue }
+            out.push(Line { head: if !first { "" } else if here { "This Window" } else { "Recent Projects" }, lit: here, ..l.clone() })
+            first = false
+        }
+    }
+    out
+}
+
+priv fn Finder.list_commands(f: Finder, commands: Vec<Command>) -> Vec<Line> {
+    let query = (if f.fixed.is_some() { f.field.value.clone() } else { f.field.value[1..f.field.value.len()].clone() }).trim()
+    let labels: Vec<str> = [c.label.clone() for c in commands]
+    let m = fuzzy.Matcher.new(.Smart)
+    let picked: Vec<u64> = if query.is_empty() { [i for i in 0..labels.len()] } else { [r.index for r in m.rank_lines(query, labels, MOST, .Fuzzy)] }
+    let first: Vec<u64> = [i for i in picked if commands[i].used > 0]
+    if !first.is_empty() {
+        first.sort_by { x, y => commands[x].used.cmp(commands[y].used) }
+        for i in picked { if commands[i].used == 0 { first.push(i) } }
+        picked = move first
+    }
+    let out: Vec<Line> = []
+    for i in picked {
+        let marks: Vec<u64> = []
+        if !query.is_empty() { if m.match_indices(std.bytes.of_str(query.replace(" ", "")), std.bytes.of_str(labels[i])) is .Some(hit) { marks = hit.positions.clone() } }
+        out.push(Line { label: labels[i].clone(), keys: commands[i].keys.clone(), detail: commands[i].detail.clone(), at: i, label_marks: marks, depth: commands[i].depth, ink: commands[i].ink.clone(), from_start: commands[i].from_start, used: commands[i].used > 0 })
+    }
+    out
+}
+
+pub fn Finder.move_by(mut f: Finder, down: bool, by: u64) {
+    let n = f.lines.len()
+    if n == 0 { return }
+    f.pick = if by > 1 { if down { std.num.min(f.pick + by, n - 1) } else { f.pick - std.num.min(f.pick, by) } } else if down { (f.pick + 1) % n } else { (f.pick + n - 1) % n }
+    f.show_pick()
+}
+
+/// Scrolls as little as it takes to see the picked line, with the title above it when it is the first of its group.
+fn Finder.show_pick(mut f: Finder) {
+    if f.pick >= f.lines.len() { return }
+    let y = f.starts[f.pick]
+    let above = if f.lines[f.pick].head.is_empty() { y } else { y - HEAD_H }
+    let most = f.most()
+    if above < f.top { f.top = above } else if y + f.lines[f.pick].high() > f.top + most { f.top = y + f.lines[f.pick].high() - most }
+}
+
+pub fn Finder.scroll(mut f: Finder, by: f32) { f.top = std.num.clamp(f.top + by, 0.0, std.num.max(f.whole - f.most(), 0.0)) }
+
+/// How high the list gets before it scrolls.
+fn Finder.most(f: Finder) -> f32 {
+    let most = if f.lines.view_of().any({ l => !l.sub.is_empty() }) { TALL_MOST } else { ROWS.to_f32() * ROW_H }
+    std.num.min(most, f.room)
+}
+
+/// The box on a window `w` by `h`.
+pub fn Finder.frame(f: Finder, w: f32, h: f32) -> ui.Rect {
+    let wide = std.num.min(if f.beside { W * 2.0 } else if f.slim { SLIM } else { match f.kind() { .Commands => 570.0, .Tabs => 420.0, _ => W } }, w - 20.0)
+    let list = if f.beside { f.most() } else { std.num.max(std.num.min(f.whole, f.most()), std.num.max(std.num.min(f.floor, f.most()), ROW_H)) }
+    let high = f.above() + list + LIST_PAD * 2.0 + (if f.foot { FOOT_H } else { 0.0 })
+    if f.low is .Some(x) { return ui.Rect { x: std.num.max(std.num.min(x, w - wide - 8.0), 4.0), y: h - bolt.app.STATUS_H - 4.0 - high, w: wide, h: high } }
+    if f.under is .Some((x, y)) { return ui.Rect { x: std.num.max(std.num.min(x, w - wide - 8.0), 4.0), y, w: wide, h: high } }
+    ui.Rect { x: std.f32.round((w - wide) / 2.0), y: TOP, w: wide, h: high }
+}
+
+/// The tabs and the field.
+pub fn Finder.above(f: Finder) -> f32 { (if f.bare { 0.0 } else { INPUT_H }) + (if f.tabs { TABS_H } else { 0.0 }) }
+
+/// Where the lines are.
+pub fn Finder.list(f: Finder, w: f32, h: f32) -> ui.Rect {
+    let r = f.frame(w, h)
+    let top = r.y + f.above() + LIST_PAD
+    ui.Rect { x: r.x, y: top, w: if f.beside { std.f32.round(r.w / 2.0) } else { r.w }, h: r.y + r.h - top - LIST_PAD - (if f.foot { FOOT_H } else { 0.0 }) }
+}
+
+/// The line at a point of the window.
+pub fn Finder.at(f: Finder, w: f32, h: f32, x: f32, y: f32) -> Option<u64> {
+    let r = f.list(w, h)
+    if !bolt.app.inside(r, x, y) { return .None }
+    let dy = y - r.y + f.top
+    for i in 0..f.lines.len() { if dy >= f.starts[i] && dy < f.starts[i] + f.lines[i].high() { return .Some(i) } }
+    .None
+}

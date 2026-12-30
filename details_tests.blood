@@ -1,0 +1,80 @@
+/// What the real servers tell about a completion, and the imports it brings; run `npm ci` in `servers` first.
+namespace bolt.details_tests
+
+fn content(a: bolt.app.App) -> str { std.text.from_utf8_slice(a.files[0].doc.text.bytes.view_of()) ?? "" }
+
+fn event(move kind: ui.InputKind) -> bolt.app.Msg { .Input(ui.InputEvent { kind: move kind, x: 0.0, y: 0.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, mods: ui.Mods {}, time_ns: 0 }) }
+
+fn picked(a: bolt.app.App) -> str { if a.menu.open { a.menu.items[a.menu.shown[a.menu.pick]].label.clone() } else { "" } }
+
+/// Types `word` where `|` is in `name` until it is the pick, accepts it at once or when its details are in, then takes everything back.
+/// Answers what the box said, the text after, and whether one step back gave the text as it was typed.
+fn brings(name: str, text: str, word: str, at_once: bool) -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Threads, std.os.Libc, bolt.syntax.Sitter } fails { std.sys.IoError, std.sys.Nonzero, bolt.theme.Bad, std.os.Errno, NotFound } {
+    let t = std.r#test.TempDir.with_prefix("bolt")?
+    let link = t.path().clone()
+    defer std.r#test.TempDir.close_quiet(move t)
+    let dir = std.path.resolve(link)?
+    bolt.symbols_tests.project(dir)?
+    std.sys.write_text("$dir/ChildCard.vue", "<script setup lang=\"ts\">\ndefineProps<{ a?: string }>()\n</script>\n\n<template><i /></template>\n")?
+    std.sys.write_text("$dir/helper.ts", "/** Adds **one**. */\nexport function addOneMore(n: number) { return n + 1 }\n")?
+    let at = text.find("|")?
+    std.sys.write_text("$dir/$name", text.replace("|", ""))?
+    let theme = bolt.theme.load(std.sys.Fs.read("assets/themes/bolt_dark.json")?)?
+    let engine = bolt.syntax.Engine.new("assets/languages", theme.names)
+    let a = bolt.app.App { settings: bolt.settings.Settings { autosave: false }, theme: move theme, engine: move engine, root: dir.clone() }
+    a.open("$dir/$name")?
+    let mail = bolt.mail.Mail.open<bolt.mail.News>()?
+    defer bolt.mail.Mail.close(move mail)
+    let l = bolt.servers.Links.new()
+    defer bolt.servers.Links.close(move l)
+    a.files[0].doc.carets = [bolt.doc.Caret.at(at)]
+    let ok = false
+    for _ in 0..14 {
+        for i in 0..word.len() { bolt.app.update(mut a, event(.Text { text: word[i..i + 1].clone() })) }
+        if bolt.servers_tests.wait_for(mut a, mut l, mail, { a => picked(a) == word }, 700) { ok = true; break }
+        for _ in 0..word.len() { bolt.app.update(mut a, event(.Key { key: .Backspace, repeat: false })) }
+    }
+    if !ok { return ["nothing, ${picked(a)}"] }
+    let before = content(a)
+    let said = ""
+    if !at_once {
+        let _ = bolt.servers_tests.wait_for(mut a, mut l, mail, { a => a.menu.items[a.menu.shown[a.menu.pick]].known }, 12000)
+        said = a.menu.sheet.said.clone()
+        let words = a.read_about()
+        a.lay_about([w.0.len().to_f32() * 8.0 for w in words])
+        if a.about_box().is_none() && !said.is_empty() { said = "not shown" }
+    }
+    bolt.app.update(mut a, event(.Key { key: .Enter, repeat: false }))
+    let _ = bolt.servers_tests.wait_for(mut a, mut l, mail, { a => content(a).contains("import") }, 12000)
+    let after = content(a)
+    let head = a.files[0].doc.main().head
+    let _ = a.files[0].doc.undo()
+    [said, after.clone(), "${content(a) == before} ${after[0..head].ends_with(word)}"]
+}
+
+test "an import comes with its completion, at once or later, and goes with it" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live } {
+        if !std.sys.Fs.exists("servers/node_modules")? { return }
+        let known = brings("use.ts", "const x = 1\nconst y = |\n", "addOneMore", false)?
+        assert known.len() == 3
+        assert known[0].contains("addOneMore(n: number): number") && known[0].contains("Adds **one**")
+        assert known[1].contains("import { addOneMore } from")
+        assert known[1].contains("const y = addOneMore")
+        assert known[2] == "true true"
+        let later = brings("use.ts", "const x = 1\nconst y = |\n", "addOneMore", true)?
+        assert later == ["", known[1].clone(), "true true"]
+    }
+}
+
+test "imports in a component: a function in its script, another component in its template" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live } {
+        if !std.sys.Fs.exists("servers/node_modules")? { return }
+        let own = brings("Own.vue", "<script setup lang=\"ts\">\nconst y = |\n</script>\n\n<template><p>{{ y }}</p></template>\n", "addOneMore", false)?
+        assert own.len() == 3
+        assert own[1].contains("import { addOneMore } from") && own[2] == "true true"
+        let card = brings("Own.vue", "<script setup lang=\"ts\">\nconst y = 1\n</script>\n\n<template>\n  <|\n</template>\n", "ChildCard", false)?
+        assert card.len() == 3
+        assert card[1].contains("import ChildCard from './ChildCard.vue'") && card[1].contains("<ChildCard")
+        assert card[2].starts_with("true")
+    }
+}

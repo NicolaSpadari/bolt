@@ -1,0 +1,1198 @@
+/// What can be done by name, by key or from a menu.
+namespace bolt.app
+
+@derive(Copy, Eq)
+pub enum Cmd {
+    NewFile, NewFolder, Rename, Delete, Cut, Copy, Paste, Duplicate, CopyPath, CopyRelative, Reveal, Collapse
+    Save, CloseTab, CloseOthers, CloseRight, CloseSaved, CloseAll, Reopen, Keep, NextTab, PreviousTab, LastTab, Locate, FirstTab, CloseLeft, PinTab, SaveAll, Tab(u64), CopyPermalink, OpenPermalink
+    Files, Commands, Line, Symbols, Globals, Sidebar, Explorer, Quit
+    Find, Replace, FindNext, FindPrevious, FindCase, FindWord, FindRegex, FindAll, CloseFind, ReplaceOne, ReplaceAll, ReplaceRow, FindSelection, ReplaceCase
+    Comment, MoveUp, MoveDown, CopyUp, CopyDown, DeleteLine, LineBelow, LineAbove, Indent, Outdent, SelectEach, CaretAbove, CaretBelow, Bracket
+    SplitRight, SplitDown, SplitLeft, SplitUp, NextPane, PreviousPane, ToNextPane, ToPreviousPane, Pane(u64)
+    Settings, Keymap, OpenFolder, OpenRecent, NewWindow, CloseWindow
+    Fold, Unfold, ToggleFold, FoldAll, UnfoldAll
+    QuickFix, FixAll, Format, FormatPart
+    Definition, References, RenameSymbol, ShowHover, ShowHint, Back, Forward
+    Preview, PreviewSide, PreviewFollow, PageWidth
+    Problems, NextProblem, PreviousProblem, CopyMessage, ShowErrors, ShowWarnings, ShowInfos, ClosePanel
+    ToggleTerminal, NewTerminal, SplitTerminal, KillTerminal, OuterTerminal
+    ZoomIn, ZoomOut, ZoomReset, RestartServers
+    Source, GitRefresh, GitOpen, GitStage, GitUnstage, GitDiscard, GitStageAll, GitUnstageAll, GitDiscardAll, GitCommit, GitAmend, GitCommitPush, GitCommitSync, GitUndo
+    GitFetch, GitPull, GitRebase, GitPush, GitForce, GitSync, GitCheckout, GitMerge, GitCreate, GitCreateFrom, GitRename, GitDelete, GitDeleteRemote
+    GitStash, GitStashAll, GitStashStaged, GitApply, GitApplyOne, GitPop, GitPopOne, GitDrop, GitDropAll, GitClone, GitPage
+    GitChanges, GitStageHunk, GitUnstageHunk, GitRevertHunk, GitHistory, GitStashView, GitBlame, NextChange, PreviousChange, TakeCurrent, TakeIncoming, TakeBoth
+    Search(SearchAct)
+    NewText, SaveAs, SelectAll, SelectNext, Grow, Shrink, ZoomPane, Language, SemanticColors, LineNumbers, WordWrap
+    // Menus of the buttons around the text.
+    AppMenu, NewMenu, SplitMenu, SelectionMenu, ViewMenu, Server(u64), About, RestartServer(u64), StopServer(u64), StopServers
+    // Menus of the git panel.
+    GitMore, MoreCommit, MoreChanges, MorePull, MoreBranch, MoreStash
+    OpenOutside, QuickLook, OpenTerminal, FindInFolder, CompareFiles, Ignore, History, ExpandAll, Unfurl, Furl
+    ClearTerminal, NextTerminal, PreviousTerminal, TermSplit(bolt.grid.Side), TermSplits
+    SelectLine, JoinLines, CaretUndo, CaretRedo, BlockComment, LineEnds, Transpose
+    TypeDefinition, Implementation, DefinitionSide, Organize, InlayHints, CutText, CopyText, PasteText, ServerLog(u64), ServerInfo(u64)
+    SettingsFile
+    UndoFile, RedoFile, Restore, Exclude
+    Tasks, Rerun, RunLine(u64), RerunTab(u64)
+    CopyTrim, CopyFilePermalink, OpenFilePermalink, ReadOnly, RenameTerminal, Diagnostics, SelectionButton, AutoHint, BlameColumn
+    Reload, ProjectSettings, ProjectTasks, CloseProject, SavePlain, ClearMessages
+    // Of the tabs with changes, and from one change to the next.
+    DiffBases, DiffBase(u64), DiffBrief, GitStageFile, GitUnstageFile, GitStageNext, GitUnstageNext, GitToggleHunk, GitOpenHunk, GitOpenHunks
+    SeekSelection, TogglePanel, SelectPrevious, EnclosingBracket, Center, PreviousSibling, NextSibling, NextPart, PreviousPart, MoveTabLeft, MoveTabRight, CloseRest, TakeToast
+}
+
+/// The ones of the command palette, in its order.
+const LISTED: [Cmd; 225] = [
+    .Files, .Line, .Symbols, .Globals, .Find, .Replace, .FindNext, .FindPrevious,
+    .Comment, .MoveUp, .MoveDown, .CopyUp, .CopyDown, .DeleteLine, .LineBelow, .LineAbove, .SelectEach, .CaretAbove, .CaretBelow, .Bracket,
+    .Fold, .Unfold, .ToggleFold, .FoldAll, .UnfoldAll, .QuickFix, .FixAll, .Format, .FormatPart,
+    .Definition, .References, .RenameSymbol, .ShowHover, .ShowHint, .Back, .Forward, .Problems, .NextProblem, .PreviousProblem,
+    .ToggleTerminal, .NewTerminal, .SplitTerminal, .KillTerminal, .ClearTerminal, .NextTerminal, .PreviousTerminal, .OuterTerminal,
+    .Save, .CloseTab, .CloseOthers, .CloseRight, .CloseSaved, .CloseAll, .Reopen, .Keep, .NextTab, .PreviousTab, .LastTab,
+    .SplitRight, .SplitDown, .SplitLeft, .SplitUp, .NextPane, .PreviousPane, .ToNextPane, .ToPreviousPane,
+    .ZoomIn, .ZoomOut, .ZoomReset, .RestartServers, .Preview, .PreviewSide, .PreviewFollow, .PageWidth,
+    .Sidebar, .Explorer, .NewFile, .NewFolder, .Rename, .Delete, .Duplicate, .CopyPath, .CopyRelative, .Reveal, .Collapse,
+    .OpenOutside, .QuickLook, .OpenTerminal, .FindInFolder, .CompareFiles, .Ignore, .ExpandAll,
+    .OpenFolder, .OpenRecent, .NewWindow, .CloseWindow, .Settings, .Keymap,
+    .Source, .GitRefresh, .GitOpen, .GitStage, .GitUnstage, .GitDiscard, .GitStageAll, .GitUnstageAll, .GitDiscardAll, .GitCommit, .GitAmend, .GitCommitPush, .GitCommitSync, .GitUndo,
+    .GitFetch, .GitPull, .GitRebase, .GitPush, .GitForce, .GitSync, .GitCheckout, .GitMerge, .GitCreate, .GitCreateFrom, .GitRename, .GitDelete, .GitDeleteRemote,
+    .GitStash, .GitStashAll, .GitStashStaged, .GitApply, .GitApplyOne, .GitPop, .GitPopOne, .GitDrop, .GitDropAll, .GitClone, .GitPage,
+    .GitChanges, .GitStageHunk, .GitUnstageHunk, .GitRevertHunk, .GitHistory, .GitStashView, .GitBlame, .NextChange, .PreviousChange, .TakeCurrent, .TakeIncoming, .TakeBoth,
+    .Search(.Show), .Search(.Replace), .Search(.Refresh), .Search(.Clear), .Search(.Collapse), .Search(.Expand),
+    .NewText, .SaveAs, .SelectAll, .SelectNext, .Grow, .Shrink, .ZoomPane, .Language, .SemanticColors, .LineNumbers, .About, .StopServers,
+    .SelectLine, .JoinLines, .CaretUndo, .CaretRedo, .BlockComment, .LineEnds, .Transpose, .WordWrap,
+    .CloseLeft, .PinTab, .SaveAll, .CopyPermalink, .OpenPermalink,
+    .TypeDefinition, .Implementation, .DefinitionSide, .Organize, .InlayHints, .SettingsFile,
+    .Restore, .Exclude, .Tasks, .Rerun,
+    .CopyTrim, .CopyFilePermalink, .OpenFilePermalink, .ReadOnly, .RenameTerminal, .Diagnostics, .SelectionButton, .AutoHint, .BlameColumn,
+    .Reload, .ProjectSettings, .ProjectTasks, .CloseProject, .SavePlain, .ClearMessages,
+    .DiffBrief, .GitStageFile, .GitUnstageFile, .GitStageNext, .GitUnstageNext, .GitToggleHunk, .GitOpenHunk, .GitOpenHunks,
+    .SeekSelection, .TogglePanel, .SelectPrevious, .EnclosingBracket, .Center, .PreviousSibling, .NextSibling, .NextPart, .PreviousPart, .MoveTabLeft, .MoveTabRight, .CloseRest, .TakeToast,
+]
+
+/// VS Code's names, for the keymap.
+const IDS: [(Cmd, str); 253] = [
+    (.NewFile, "explorer.newFile"),
+    (.NewFolder, "explorer.newFolder"),
+    (.Rename, "renameFile"),
+    (.Delete, "moveFileToTrash"),
+    (.Cut, "filesExplorer.cut"),
+    (.Copy, "filesExplorer.copy"),
+    (.Paste, "filesExplorer.paste"),
+    (.Duplicate, "filesExplorer.duplicate"),
+    (.CopyPath, "copyFilePath"),
+    (.CopyRelative, "copyRelativeFilePath"),
+    (.Reveal, "revealFileInOS"),
+    (.Collapse, "workbench.files.action.collapseExplorerFolders"),
+    (.OpenTerminal, "openInIntegratedTerminal"),
+    (.FindInFolder, "filesExplorer.findInFolder"),
+    (.CompareFiles, "compareSelected"),
+    (.Ignore, "git.ignore"),
+    (.Save, "workbench.action.files.save"),
+    (.CloseTab, "workbench.action.closeActiveEditor"),
+    (.CloseOthers, "workbench.action.closeOtherEditors"),
+    (.CloseRight, "workbench.action.closeEditorsToTheRight"),
+    (.CloseSaved, "workbench.action.closeUnmodifiedEditors"),
+    (.CloseAll, "workbench.action.closeEditorsInGroup"),
+    (.Reopen, "workbench.action.reopenClosedEditor"),
+    (.Keep, "workbench.action.keepEditor"),
+    (.NextTab, "workbench.action.nextEditor"),
+    (.PreviousTab, "workbench.action.previousEditor"),
+    (.LastTab, "workbench.action.openPreviousRecentlyUsedEditorInGroup"),
+    (.FirstTab, "workbench.action.quickOpenLeastRecentlyUsedEditorInGroup"),
+    (.CloseLeft, "workbench.action.closeEditorsToTheLeft"),
+    (.PinTab, "workbench.action.pinEditor"),
+    (.SaveAll, "workbench.action.files.saveAll"),
+    (.CopyPermalink, "issue.copyGithubPermalink"),
+    (.OpenPermalink, "issue.openGithubPermalink"),
+    (.Locate, "workbench.files.action.showActiveFileInExplorer"),
+    (.Files, "workbench.action.quickOpen"),
+    (.Commands, "workbench.action.showCommands"),
+    (.Line, "workbench.action.gotoLine"),
+    (.Symbols, "workbench.action.gotoSymbol"),
+    (.Globals, "workbench.action.showAllSymbols"),
+    (.Sidebar, "workbench.action.toggleSidebarVisibility"),
+    (.Explorer, "workbench.view.explorer"),
+    (.Quit, "workbench.action.quit"),
+    (.Find, "actions.find"),
+    (.Replace, "editor.action.startFindReplaceAction"),
+    (.FindNext, "editor.action.nextMatchFindAction"),
+    (.FindPrevious, "editor.action.previousMatchFindAction"),
+    (.FindCase, "toggleFindCaseSensitive"),
+    (.FindWord, "toggleFindWholeWord"),
+    (.FindRegex, "toggleFindRegex"),
+    (.FindAll, "editor.action.selectAllMatches"),
+    (.CloseFind, "closeFindWidget"),
+    (.ReplaceOne, "editor.action.replaceOne"),
+    (.ReplaceAll, "editor.action.replaceAll"),
+    (.ReplaceRow, "toggleReplace"),
+    (.FindSelection, "toggleFindInSelection"),
+    (.ReplaceCase, "togglePreserveCase"),
+    (.Comment, "editor.action.commentLine"),
+    (.MoveUp, "editor.action.moveLinesUpAction"),
+    (.MoveDown, "editor.action.moveLinesDownAction"),
+    (.CopyUp, "editor.action.copyLinesUpAction"),
+    (.CopyDown, "editor.action.copyLinesDownAction"),
+    (.DeleteLine, "editor.action.deleteLines"),
+    (.LineBelow, "editor.action.insertLineAfter"),
+    (.LineAbove, "editor.action.insertLineBefore"),
+    (.Indent, "editor.action.indentLines"),
+    (.Outdent, "editor.action.outdentLines"),
+    (.SelectEach, "editor.action.selectHighlights"),
+    (.CaretAbove, "editor.action.insertCursorAbove"),
+    (.CaretBelow, "editor.action.insertCursorBelow"),
+    (.Bracket, "editor.action.jumpToBracket"),
+    (.SplitRight, "workbench.action.splitEditorRight"),
+    (.SplitDown, "workbench.action.splitEditorDown"),
+    (.SplitLeft, "workbench.action.splitEditorLeft"),
+    (.SplitUp, "workbench.action.splitEditorUp"),
+    (.NextPane, "workbench.action.focusNextGroup"),
+    (.PreviousPane, "workbench.action.focusPreviousGroup"),
+    (.ToNextPane, "workbench.action.moveEditorToNextGroup"),
+    (.ToPreviousPane, "workbench.action.moveEditorToPreviousGroup"),
+    (.Settings, "workbench.action.openSettings"),
+    (.SettingsFile, "workbench.action.openSettingsJson"),
+    (.Keymap, "workbench.action.openGlobalKeybindingsFile"),
+    (.OpenFolder, "workbench.action.files.openFileFolder"),
+    (.OpenRecent, "workbench.action.openRecent"),
+    (.NewWindow, "workbench.action.newWindow"),
+    (.CloseWindow, "workbench.action.closeWindow"),
+    (.Fold, "editor.fold"),
+    (.Unfold, "editor.unfold"),
+    (.ToggleFold, "editor.toggleFold"),
+    (.FoldAll, "editor.foldAll"),
+    (.UnfoldAll, "editor.unfoldAll"),
+    (.QuickFix, "editor.action.quickFix"),
+    (.FixAll, "editor.action.fixAll"),
+    (.Format, "editor.action.formatDocument"),
+    (.FormatPart, "editor.action.formatSelection"),
+    (.Definition, "editor.action.revealDefinition"),
+    (.References, "editor.action.goToReferences"),
+    (.RenameSymbol, "editor.action.rename"),
+    (.ShowHover, "editor.action.showHover"),
+    (.ShowHint, "editor.action.triggerParameterHints"),
+    (.Back, "workbench.action.navigateBack"),
+    (.Forward, "workbench.action.navigateForward"),
+    (.Problems, "workbench.actions.view.problems"),
+    (.NextProblem, "editor.action.marker.nextInFiles"),
+    (.PreviousProblem, "editor.action.marker.prevInFiles"),
+    (.CopyMessage, "problems.action.copyMessage"),
+    (.ShowErrors, "workbench.actions.workbench.panel.markers.view.toggleErrors"),
+    (.ShowWarnings, "workbench.actions.workbench.panel.markers.view.toggleWarnings"),
+    (.ShowInfos, "workbench.actions.workbench.panel.markers.view.toggleInfos"),
+    (.ClosePanel, "workbench.action.closePanel"),
+    (.ToggleTerminal, "workbench.action.terminal.toggleTerminal"),
+    (.NewTerminal, "workbench.action.terminal.new"),
+    (.SplitTerminal, "workbench.action.terminal.split"),
+    (.KillTerminal, "workbench.action.terminal.kill"),
+    (.ClearTerminal, "workbench.action.terminal.clear"),
+    (.NextTerminal, "workbench.action.terminal.focusNext"),
+    (.PreviousTerminal, "workbench.action.terminal.focusPrevious"),
+    (.OuterTerminal, "workbench.action.terminal.openNativeConsole"),
+    (.ZoomIn, "editor.action.fontZoomIn"),
+    (.ZoomOut, "editor.action.fontZoomOut"),
+    (.ZoomReset, "editor.action.fontZoomReset"),
+    (.RestartServers, "typescript.restartTsServer"),
+    (.Preview, "markdown.showPreview"),
+    (.PreviewSide, "markdown.showPreviewToSide"),
+    (.PreviewFollow, "markdown.showFollowingPreview"),
+    (.PageWidth, "markdown.toggleContentWidth"),
+    (.Source, "workbench.view.scm"),
+    (.GitRefresh, "git.refresh"),
+    (.GitOpen, "git.openFile2"),
+    (.GitStage, "git.stage"),
+    (.GitUnstage, "git.unstage"),
+    (.GitDiscard, "git.clean"),
+    (.GitStageAll, "git.stageAll"),
+    (.GitUnstageAll, "git.unstageAll"),
+    (.GitDiscardAll, "git.cleanAll"),
+    (.GitCommit, "git.commit"),
+    (.GitAmend, "git.commitAmend"),
+    (.GitCommitPush, "git.commitPush"),
+    (.GitCommitSync, "git.commitSync"),
+    (.GitUndo, "git.undoCommit"),
+    (.GitFetch, "git.fetch"),
+    (.GitPull, "git.pull"),
+    (.GitRebase, "git.pullRebase"),
+    (.GitPush, "git.push"),
+    (.GitForce, "git.pushForce"),
+    (.GitSync, "git.sync"),
+    (.GitCheckout, "git.checkout"),
+    (.GitMerge, "git.merge"),
+    (.GitCreate, "git.branch"),
+    (.GitCreateFrom, "git.branchFrom"),
+    (.GitRename, "git.renameBranch"),
+    (.GitDelete, "git.deleteBranch"),
+    (.GitDeleteRemote, "git.deleteRemoteBranch"),
+    (.GitStash, "git.stash"),
+    (.GitStashAll, "git.stashIncludeUntracked"),
+    (.GitStashStaged, "git.stashStaged"),
+    (.GitApply, "git.stashApplyLatest"),
+    (.GitApplyOne, "git.stashApply"),
+    (.GitPop, "git.stashPopLatest"),
+    (.GitPopOne, "git.stashPop"),
+    (.GitDrop, "git.stashDrop"),
+    (.GitDropAll, "git.stashDropAll"),
+    (.GitClone, "git.clone"),
+    (.GitPage, "git.openRepositoryInBrowser"),
+    (.GitChanges, "git.openChange"),
+    (.GitStageHunk, "git.stageSelectedRanges"),
+    (.GitUnstageHunk, "git.unstageSelectedRanges"),
+    (.GitRevertHunk, "git.revertSelectedRanges"),
+    (.GitHistory, "git.viewFileHistory"),
+    (.GitStashView, "git.stashView"),
+    (.GitBlame, "git.blame.toggleEditorDecoration"),
+    (.NextChange, "workbench.action.editor.nextChange"),
+    (.PreviousChange, "workbench.action.editor.previousChange"),
+    (.TakeCurrent, "merge-conflict.accept.current"),
+    (.TakeIncoming, "merge-conflict.accept.incoming"),
+    (.TakeBoth, "merge-conflict.accept.both"),
+    (.Search(.Show), "workbench.view.search"),
+    (.Search(.Show), "workbench.action.findInFiles"),
+    (.Search(.Replace), "workbench.action.replaceInFiles"),
+    (.Search(.Refresh), "search.action.refreshSearchResults"),
+    (.Search(.Clear), "search.action.clearSearchResults"),
+    (.Search(.Collapse), "search.action.collapseSearchResults"),
+    (.Search(.Expand), "search.action.expandSearchResults"),
+    (.Search(.Case), "toggleSearchCaseSensitive"),
+    (.Search(.Word), "toggleSearchWholeWord"),
+    (.Search(.Regex), "toggleSearchRegex"),
+    (.Search(.Details), "workbench.action.search.toggleQueryDetails"),
+    (.Search(.All), "search.action.replaceAll"),
+    (.Search(.One), "search.action.replace"),
+    (.Search(.Dismiss), "search.action.remove"),
+    (.Search(.NextField), "search.focus.nextInputBox"),
+    (.Search(.PreviousField), "search.focus.previousInputBox"),
+    (.NewText, "workbench.action.files.newUntitledFile"),
+    (.SaveAs, "workbench.action.files.saveAs"),
+    (.Grow, "editor.action.smartSelect.expand"),
+    (.Shrink, "editor.action.smartSelect.shrink"),
+    (.ZoomPane, "workbench.action.toggleMaximizeEditorGroup"),
+    (.Language, "workbench.action.editor.changeLanguageMode"),
+    (.SelectLine, "expandLineSelection"),
+    (.JoinLines, "editor.action.joinLines"),
+    (.CaretUndo, "cursorUndo"),
+    (.CaretRedo, "cursorRedo"),
+    (.BlockComment, "editor.action.blockComment"),
+    (.LineEnds, "editor.action.insertCursorAtEndOfEachLineSelected"),
+    (.Transpose, "editor.action.transposeLetters"),
+    (.WordWrap, "editor.action.toggleWordWrap"),
+    (.TypeDefinition, "editor.action.goToTypeDefinition"),
+    (.Implementation, "editor.action.goToImplementation"),
+    (.DefinitionSide, "editor.action.revealDefinitionAside"),
+    (.Organize, "editor.action.organizeImports"),
+    (.CutText, "editor.action.clipboardCutAction"),
+    (.CopyText, "editor.action.clipboardCopyAction"),
+    (.PasteText, "editor.action.clipboardPasteAction"),
+    // Bolt's own.
+    (.Restore, "git.restoreFile"),
+    (.Exclude, "git.addToExclude"),
+    (.Tasks, "workbench.action.tasks.runTask"),
+    (.Rerun, "workbench.action.tasks.reRunTask"),
+    (.About, "workbench.action.showAboutDialog"),
+    (.Reload, "workbench.action.reloadWindow"),
+    (.ProjectSettings, "workbench.action.openWorkspaceSettingsFile"),
+    (.ProjectTasks, "workbench.action.tasks.configureTaskRunner"),
+    (.CloseProject, "workbench.action.closeFolder"),
+    (.SavePlain, "workbench.action.files.saveWithoutFormatting"),
+    (.ClearMessages, "notifications.clearAll"),
+    (.CopyTrim, "editor::CopyAndTrim"),
+    (.CopyFilePermalink, "issue.copyGithubPermalinkWithoutRange"),
+    (.OpenFilePermalink, "issue.openGithubPermalinkWithoutRange"),
+    (.ReadOnly, "workbench.action.files.toggleActiveEditorReadonlyInSession"),
+    (.RenameTerminal, "workbench.action.terminal.rename"),
+    (.Diagnostics, "editor::ToggleDiagnostics"),
+    (.SelectionButton, "editor::ToggleSelectionMenu"),
+    (.AutoHint, "editor::ToggleAutoSignatureHelp"),
+    (.BlameColumn, "git::Blame"),
+    (.DiffBrief, "diffEditor.toggleCollapseUnchangedRegions"),
+    (.GitStageFile, "git.stageFile"),
+    (.GitUnstageFile, "git.unstageFile"),
+    (.GitStageNext, "git.stageAndNext"),
+    (.GitUnstageNext, "git.unstageAndNext"),
+    (.GitToggleHunk, "git.toggleStaged"),
+    (.GitOpenHunk, "git.toggleSelectedChanges"),
+    (.GitOpenHunks, "git.expandAllChanges"),
+    (.SeekSelection, "actions.findWithSelection"),
+    (.TogglePanel, "workbench.action.togglePanel"),
+    (.SelectPrevious, "editor.action.addSelectionToPreviousFindMatch"),
+    (.EnclosingBracket, "editor.action.moveToEnclosingBracket"),
+    (.Center, "editor.action.centerCursor"),
+    (.PreviousSibling, "editor.action.smartSelect.previous"),
+    (.NextSibling, "editor.action.smartSelect.next"),
+    (.NextPart, "workbench.action.focusNextPart"),
+    (.PreviousPart, "workbench.action.focusPreviousPart"),
+    (.MoveTabLeft, "workbench.action.moveEditorLeftInGroup"),
+    (.MoveTabRight, "workbench.action.moveEditorRightInGroup"),
+    (.CloseRest, "workbench.action.closeOtherTabsAndPanes"),
+    (.TakeToast, "notification.acceptPrimaryAction"),
+]
+
+/// Its name and its keys.
+pub fn words(c: Cmd) -> (str, str) {
+    match c {
+        .NewFile => ("New File…", "⌘N")
+        .NewFolder => ("New Folder…", "⌥⌘N")
+        .Rename => ("Rename…", "↩")
+        .Delete => ("Delete", "⌫")
+        .Cut => ("Cut", "⌘X")
+        .Copy => ("Copy", "⌘C")
+        .Paste => ("Paste", "⌘V")
+        .Duplicate => ("Duplicate", "⌘D")
+        .CopyPath => ("Copy Path", "⌥⌘C")
+        .CopyRelative => ("Copy Relative Path", "⌥⇧⌘C")
+        .Reveal => ("Reveal in Finder", "⌥⌘R")
+        .Collapse => ("Collapse Folders in Explorer", "⌘←")
+        .ExpandAll => ("Expand Folders in Explorer", "⌘→")
+        .Furl => ("Collapse All", "")
+        .Unfurl => ("Expand All", "")
+        .OpenOutside => ("Open in Default App", "⌃⇧↩")
+        .QuickLook => ("Quick Look", "⌘Y")
+        .OpenTerminal => ("Open in Terminal", "")
+        .FindInFolder => ("Find in Folder…", "⌥⇧⌘F")
+        .CompareFiles => ("Compare Marked Files", "⌥D")
+        .Ignore => ("Add to .gitignore", "")
+        .History => ("View History", "")
+        .Save => ("Save", "⌘S")
+        .CloseTab => ("Close", "⌘W")
+        .CloseOthers => ("Close Others", "⌥⌘T")
+        .CloseRight => ("Close to the Right", "")
+        .CloseLeft => ("Close to the Left", "")
+        .PinTab => ("Pin or Unpin Tab", "")
+        .SaveAll => ("Save All", "⌥⌘S")
+        .Tab(n) => if n == 0 { ("Open the Last Tab", "⌃0") } else { ("Open Tab $n", "⌃$n") }
+        .CopyPermalink => ("Copy Permalink", "")
+        .OpenPermalink => ("Open Permalink in Browser", "")
+        .CloseSaved => ("Close Saved", "")
+        .CloseAll => ("Close All", "")
+        .Reopen => ("Reopen Closed Editor", "⇧⌘T")
+        .Keep => ("Keep Open", "")
+        .NextTab => ("Open Next Editor", "⌥⌘→")
+        .PreviousTab => ("Open Previous Editor", "⌥⌘←")
+        .LastTab => ("Switch Between Open Tabs", "⌃⇥")
+        .FirstTab => ("Switch to the Least Used Tab", "⌃⇧⇥")
+        .Locate => ("Reveal in Explorer", "")
+        .Files => ("Go to File…", "⌘P")
+        .Commands => ("Show All Commands", "⇧⌘P")
+        .Line => ("Go to Line/Column…", "⌃G")
+        .Symbols => ("Go to Symbol in Editor…", "⇧⌘O")
+        .Globals => ("Go to Symbol in Workspace…", "⌘T")
+        .Sidebar => ("Toggle Sidebar", "⌘B")
+        .Explorer => ("Show Explorer", "⇧⌘E")
+        .Quit => ("Quit", "⌘Q")
+        .Find => ("Find", "⌘F")
+        .Replace => ("Replace", "⌥⌘F")
+        .FindNext => ("Find Next", "⌘G")
+        .FindPrevious => ("Find Previous", "⇧⌘G")
+        .FindCase => ("Match Case", "")
+        .FindWord => ("Match Whole Word", "")
+        .FindRegex => ("Use Regular Expression", "")
+        .FindAll => ("Select All Matches", "⌥↩")
+        .CloseFind => ("Close Find", "⎋")
+        .ReplaceOne => ("Replace", "↩")
+        .ReplaceAll => ("Replace All", "⌘↩")
+        .ReplaceRow => ("Toggle Replace", "")
+        .FindSelection => ("Find in Selection", "")
+        .ReplaceCase => ("Preserve Case", "")
+        .Comment => ("Toggle Comment", "⌘K")
+        .MoveUp => ("Move Line Up", "⌥↑")
+        .MoveDown => ("Move Line Down", "⌥↓")
+        .CopyUp => ("Copy Line Up", "⇧⌥↑")
+        .CopyDown => ("Copy Line Down", "⇧⌥↓")
+        .DeleteLine => ("Delete Line", "⇧⌘K")
+        .LineBelow => ("Insert Line Below", "⌘↩")
+        .LineAbove => ("Insert Line Above", "⇧⌘↩")
+        .Indent => ("Indent Line", "⌘]")
+        .Outdent => ("Outdent Line", "⌘[")
+        .SelectEach => ("Select All Occurrences", "⇧⌘L")
+        .CaretAbove => ("Add Cursor Above", "⌥⌘↑")
+        .CaretBelow => ("Add Cursor Below", "⌥⌘↓")
+        .Bracket => ("Go to Bracket", "")
+        .SplitRight => ("Split Editor Right", "⌘\\")
+        .SplitDown => ("Split Editor Down", "")
+        .SplitLeft => ("Split Editor Left", "")
+        .SplitUp => ("Split Editor Up", "")
+        .NextPane => ("Focus Next Editor Group", "")
+        .PreviousPane => ("Focus Previous Editor Group", "")
+        .ToNextPane => ("Move Editor into Next Group", "⌃⌘→")
+        .ToPreviousPane => ("Move Editor into Previous Group", "⌃⌘←")
+        .OpenFolder => ("Open…", "⌘O")
+        .OpenRecent => ("Open Recent…", "⌃R")
+        .NewWindow => ("New Window", "⇧⌘N")
+        .CloseWindow => ("Close Window", "⇧⌘W")
+        .Fold => ("Fold", "⌥⌘[")
+        .Unfold => ("Unfold", "⌥⌘]")
+        .ToggleFold => ("Toggle Fold", "")
+        .FoldAll => ("Fold All", "")
+        .UnfoldAll => ("Unfold All", "")
+        .QuickFix => ("Quick Fix…", "⌘.")
+        .FixAll => ("Fix All Problems", "")
+        .Format => ("Format Document", "⇧⌥F")
+        .FormatPart => ("Format Selection", "")
+        .Definition => ("Go to Definition", "F12")
+        .References => ("Go to References", "⇧F12")
+        .RenameSymbol => ("Rename Symbol", "F2")
+        .ShowHover => ("Show Hover", "")
+        .ShowHint => ("Trigger Parameter Hints", "⇧⌘␣")
+        .Back => ("Go Back", "⌃-")
+        .Forward => ("Go Forward", "⌃⇧-")
+        .Problems => ("Problems", "⇧⌘M")
+        .NextProblem => ("Go to Next Problem", "F8")
+        .PreviousProblem => ("Go to Previous Problem", "⇧F8")
+        .CopyMessage => ("Copy Message", "")
+        .ShowErrors => ("Show Errors", "")
+        .ShowWarnings => ("Show Warnings", "")
+        .ShowInfos => ("Show Infos", "")
+        .ClosePanel => ("Close Panel", "")
+        .ToggleTerminal => ("Toggle Terminal", "⌃`")
+        .NewTerminal => ("New Terminal", "⌃⇧`")
+        .SplitTerminal => ("Split Terminal", "")
+        .KillTerminal => ("Close Terminal", "⌘W")
+        .ClearTerminal => ("Clear Terminal", "⌘K")
+        .NextTerminal => ("Focus Next Terminal", "")
+        .PreviousTerminal => ("Focus Previous Terminal", "")
+        .TermSplits => ("Split Terminal", "")
+        .TermSplit(s) => match s { .Right => ("Split Right", "⌘D"), .Left => ("Split Left", "⌃⌥←"), .Up => ("Split Up", "⌃⌥↑"), .Down => ("Split Down", "⌃⌥↓") }
+        .OuterTerminal => ("Open in External Terminal", "⇧⌘C")
+        .ZoomIn => ("Zoom In", "⌘=")
+        .ZoomOut => ("Zoom Out", "⌘-")
+        .ZoomReset => ("Reset Zoom", "⌘0")
+        .RestartServers => ("Restart Language Servers", "")
+        .Preview => ("Markdown: Open Preview", "⇧⌘V")
+        .PreviewSide => ("Markdown: Open Preview to the Side", "")
+        .PreviewFollow => ("Markdown: Open Following Preview", "")
+        .PageWidth => ("Markdown: Toggle Content Width", "")
+        .Settings => ("Open Settings", "⌘,")
+        .SettingsFile => ("Open Settings File", "⌥⌘,")
+        .Source => ("Show Source Control", "⌃⇧G")
+        .GitRefresh => ("Refresh", "")
+        .GitOpen => ("Open File", "")
+        .GitStage => ("Stage Changes", "")
+        .GitUnstage => ("Unstage Changes", "")
+        .GitDiscard => ("Discard Changes", "")
+        .GitStageAll => ("Stage All Changes", "")
+        .GitUnstageAll => ("Unstage All Changes", "")
+        .GitDiscardAll => ("Discard All Changes", "")
+        .GitCommit => ("Commit", "")
+        .GitAmend => ("Commit (Amend)", "")
+        .GitCommitPush => ("Commit & Push", "")
+        .GitCommitSync => ("Commit & Sync", "")
+        .GitUndo => ("Undo Last Commit", "")
+        .GitFetch => ("Fetch", "")
+        .GitPull => ("Pull", "")
+        .GitRebase => ("Pull (Rebase)", "")
+        .GitPush => ("Push", "")
+        .GitForce => ("Push (Force)", "")
+        .GitSync => ("Sync", "")
+        .GitCheckout => ("Checkout to…", "")
+        .GitMerge => ("Merge Branch… (no commit, no fast-forward)", "")
+        .GitCreate => ("Create Branch…", "")
+        .GitCreateFrom => ("Create Branch From…", "")
+        .GitRename => ("Rename Branch…", "")
+        .GitDelete => ("Delete Branch…", "")
+        .GitDeleteRemote => ("Delete Remote Branch…", "")
+        .GitStash => ("Stash", "")
+        .GitStashAll => ("Stash (Include Untracked)", "")
+        .GitStashStaged => ("Stash Staged", "")
+        .GitApply => ("Apply Latest Stash", "")
+        .GitApplyOne => ("Apply Stash…", "")
+        .GitPop => ("Pop Latest Stash", "")
+        .GitPopOne => ("Pop Stash…", "")
+        .GitDrop => ("Drop Stash…", "")
+        .GitDropAll => ("Drop All Stashes…", "")
+        .GitClone => ("Clone", "")
+        .GitPage => ("Open Repository in Browser", "")
+        .GitChanges => ("Open Changes", "")
+        .GitStageHunk => ("Stage Change at Cursor", "")
+        .GitUnstageHunk => ("Unstage Change at Cursor", "")
+        .GitRevertHunk => ("Revert Change at Cursor", "⌥⌘Z")
+        .GitHistory => ("View File History…", "")
+        .GitStashView => ("View Stash…", "")
+        .GitBlame => ("Inline Git Blame", "")
+        .NextChange => ("Go to Next Change", "⌥F5")
+        .PreviousChange => ("Go to Previous Change", "⇧⌥F5")
+        .TakeCurrent => ("Accept Current Change", "")
+        .TakeIncoming => ("Accept Incoming Change", "")
+        .TakeBoth => ("Accept Both Changes", "")
+        .GitMore => ("More Actions…", "")
+        .MoreCommit => ("Commit", "")
+        .MoreChanges => ("Changes", "")
+        .MorePull => ("Pull, Push", "")
+        .MoreBranch => ("Branch", "")
+        .MoreStash => ("Stash", "")
+        .Keymap => ("Open Keyboard Shortcuts", "")
+        .Search(x) => search_words(x)
+        .NewText => ("New Untitled File", "⌘N")
+        .SaveAs => ("Save As…", "⇧⌘S")
+        .SelectAll => ("Select All", "⌘A")
+        .SelectNext => ("Select Next Occurrence", "⌘D")
+        .Grow => ("Expand Selection", "⌃⇧⌘→")
+        .Shrink => ("Shrink Selection", "⌃⇧⌘←")
+        .ZoomPane => ("Toggle Maximized Editor Group", "⇧⎋")
+        .Language => ("Select Language", "")
+        .SemanticColors => ("Semantic Highlights", "")
+        .LineNumbers => ("Line Numbers", "")
+        .WordWrap => ("Toggle Word Wrap", "⌥Z")
+        .AppMenu => ("Settings and Keymap", "")
+        .NewMenu => ("New…", "")
+        .SplitMenu => ("Split Pane", "")
+        .SelectionMenu => ("Selection Controls", "")
+        .ViewMenu => ("Editor Controls", "")
+        .Server(_) => ("", "")
+        .RestartServer(_) => ("Restart Server", "")
+        .StopServer(_) => ("Stop Server", "")
+        .StopServers => ("Stop All Language Servers", "")
+        .About => ("About Bolt", "")
+        .SelectLine => ("Expand Line Selection", "⌘L")
+        .JoinLines => ("Join Lines", "⌃J")
+        .CaretUndo => ("Cursor Undo", "⌘U")
+        .CaretRedo => ("Cursor Redo", "⇧⌘U")
+        .BlockComment => ("Toggle Block Comment", "⇧⌥A")
+        .LineEnds => ("Add Cursors to Line Ends", "⇧⌥I")
+        .Transpose => ("Transpose Letters", "⌃T")
+        .Pane(n) => ("Focus Editor Group $n", "⌘$n")
+        .TypeDefinition => ("Go to Type Definition", "")
+        .Implementation => ("Go to Implementations", "⌘F12")
+        .DefinitionSide => ("Open Definition to the Side", "⌥F12")
+        .Organize => ("Organize Imports", "⇧⌥O")
+        .InlayHints => ("Inlay Hints", "⌃:")
+        .CutText => ("Cut", "⌘X")
+        .CopyText => ("Copy", "⌘C")
+        .PasteText => ("Paste", "⌘V")
+        .ServerLog(_) => ("View Logs", "")
+        .ServerInfo(_) => ("", "")
+        .Tasks => ("Task: Spawn", "⇧⌘R")
+        .Rerun => ("Task: Rerun", "⌥⌘R")
+        .RunLine(_) => ("Run", "")
+        .RerunTab(_) => ("Rerun Task", "")
+        .UndoFile => ("Undo", "⌘Z")
+        .RedoFile => ("Redo", "⇧⌘Z")
+        .Restore => ("Restore File", "")
+        .Exclude => ("Add to .git/info/exclude", "")
+        .Reload => ("Workspace: Reload", "")
+        .ProjectSettings => ("Open Project Settings", "")
+        .ProjectTasks => ("Open Project Tasks", "")
+        .CloseProject => ("Close Project", "")
+        .SavePlain => ("Save without Formatting", "")
+        .ClearMessages => ("Clear All Notifications", "")
+        .CopyTrim => ("Copy and Trim", "")
+        .CopyFilePermalink => ("Copy File Permalink", "")
+        .OpenFilePermalink => ("Open File Permalink", "")
+        .ReadOnly => ("Toggle Read-Only Tab", "")
+        .RenameTerminal => ("Rename Terminal…", "")
+        .Diagnostics => ("Diagnostics", "")
+        .SelectionButton => ("Selection Menu", "")
+        .AutoHint => ("Auto Signature Help", "")
+        .BlameColumn => ("Column Git Blame", "")
+        .DiffBases => ("Select Diff Base", "")
+        .DiffBase(n) => (BASES[n].clone(), "")
+        .DiffBrief => ("Show Changes Only", "")
+        .GitStageFile => ("Stage File", "")
+        .GitUnstageFile => ("Unstage File", "")
+        .GitStageNext => ("Stage and Go to Next Change", "⌘Y")
+        .GitUnstageNext => ("Unstage and Go to Next Change", "⇧⌘Y")
+        .GitToggleHunk => ("Toggle Staged", "⌥⌘Y")
+        .GitOpenHunk => ("Open or Close Change at Cursor", "⌘'")
+        .SeekSelection => ("Find With Selection", "⌘E")
+        .TogglePanel => ("Toggle Panel", "⌘J")
+        .SelectPrevious => ("Select Previous Occurrence", "⌃⌘D")
+        .EnclosingBracket => ("Go to Enclosing Bracket", "⌃M")
+        .Center => ("Center the Cursor", "⌃L")
+        .PreviousSibling => ("Select Previous Syntax Node", "⌃⌘↑")
+        .NextSibling => ("Select Next Syntax Node", "⌃⌘↓")
+        .NextPart => ("Focus Next Part", "F6")
+        .PreviousPart => ("Focus Previous Part", "⇧F6")
+        .MoveTabLeft => ("Move Editor Left", "⌃⇧⇞")
+        .MoveTabRight => ("Move Editor Right", "⌃⇧⇟")
+        .CloseRest => ("Close Other Tabs and Panes", "⌃⌥⌘W")
+        .TakeToast => ("Do What the Message Offers", "⌥⇧↩")
+        .GitOpenHunks => ("Open All Changes of the File", "⌘\"")
+    }
+}
+
+/// What a key does. `Nothing`: it is taken, and that is all. `As`: it counts as another key.
+enum Stroke { Free, Nothing, Do(Cmd), As(ui.KeyIn, ui.Mods) }
+
+/// The user's keys come first, also to take away one of ours. The first of two strokes waits for the second.
+fn App.stroke(mut a: App, ev: ui.InputEvent) -> Stroke {
+    let .Key { key, .. } = ev.kind else { return .Free }
+    let first = std.mem.take(mut a.waiting)
+    let keys = bolt.settings.name_of(key, ev.mods)
+    if !first.is_empty() {
+        a.note = ""
+        if key is .Escape { return .Nothing }
+        let both = "$first $keys"
+        if a.keys.view_of().find_index({ k => k.keys == both }) is .Some(i) { return meant(a.keys[i].command) }
+        a.note = "The key combination (${bolt.settings.to_signs(first)}, ${bolt.settings.to_signs(keys)}) is not a command."
+        return .Nothing
+    }
+    let start = "$keys "
+    if a.keys.view_of().any({ k => k.keys.starts_with(start) }) {
+        a.waiting = keys
+        a.note = "(${bolt.settings.to_signs(a.waiting)}) was pressed. Waiting for second key of chord..."
+        return .Nothing
+    }
+    if a.keys.view_of().find_index({ k => k.keys == keys }) is .Some(i) { return meant(a.keys[i].command) }
+    if key is .Enter && ev.mods == (ui.Mods { opt: true, shift: true }) && !a.deals.is_empty() { return .Do(.TakeToast) }
+    if a.seat is .Side { if side_chord(ev) is .Some(c) { return .Do(c) } }
+    if chord(ev) is .Some(c) { .Do(c) } else { .Free }
+}
+
+fn meant(id: str) -> Stroke {
+    if command(id) is .Some(c) { return .Do(c) }
+    if bolt.settings.text_keys(id) is .Some((key, mods)) { .As(key, mods) } else { .Nothing }
+}
+
+/// The keys that work in a field too: all of the app's own, not the ones of the text.
+pub fn App.field_keys(a: App) -> Vec<(ui.KeyIn, ui.Mods, Cmd)> {
+    let out: Vec<(ui.KeyIn, ui.Mods, Cmd)> = []
+    for i in IDS {
+        let c = i.0
+        if c.on_text() || c is .ClearTerminal | .KillTerminal | .NewFile | .NewFolder | .Duplicate | .Collapse | .FindInFolder | .CompareFiles | .Cut | .Copy | .Paste | .Rename | .Delete | .CloseFind | .ReplaceOne | .ReplaceAll | .FindAll { continue }
+        let signs = a.signs(c)
+        if signs.is_empty() || signs.contains(" ") { continue }
+        if bolt.settings.key_of(bolt.settings.from_signs(signs)) is .Some((key, mods)) { if mods.cmd || mods.ctrl || key is .F { .. } { out.push((key, mods, c)) } }
+    }
+    out.push((.Char { ch: 'ò' }, ui.Mods { cmd: true }, .ToggleTerminal))
+    for n in 1..=8 { out.push((.Char { ch: '0' + n.to_u32() }, ui.Mods { cmd: true }, .Pane(n))) }
+    for n in 0..=9 { out.push((.Char { ch: '0' + n.to_u32() }, ui.Mods { ctrl: true }, .Tab(n))) }
+    out
+}
+
+fn command(id: str) -> Option<Cmd> {
+    for i in IDS { if i.1 == id { return .Some(i.0) } }
+    .None
+}
+
+/// The number of a command in the menu bar, and back. One that is not in `IDS` can't be in a menu: its number is nobody's.
+pub fn Cmd.tag(c: Cmd) -> i32 {
+    for i in 0..IDS.len() { if IDS[i].0 == c { return i.to_i32() } }
+    IDS.len().to_i32()
+}
+
+pub fn tagged(tag: i32) -> Option<Cmd> { if tag >= 0 && tag.to_u64() < IDS.len() { .Some(IDS[tag.to_u64()].0) } else { .None } }
+
+/// The keys of a command, as the menus show them.
+pub fn App.signs(a: App, c: Cmd) -> str {
+    let (_, signs) = words(c)
+    // Elsewhere these keys run the last task again.
+    if c is .Reveal && !(a.seat is .Side) { signs = "" }
+    let own = bolt.settings.from_signs(signs)
+    for k in a.keys { if command(k.command) == .Some(c) { return bolt.settings.to_signs(k.keys) } }
+    if a.keys.view_of().any({ k => k.keys == own }) { "" } else { signs }
+}
+
+/// VS Code's keys on the Mac. The ones of the explorer alone are in `App.side_key`.
+fn chord(ev: ui.InputEvent) -> Option<Cmd> {
+    let .Key { key, .. } = ev.kind else { return .None }
+    let m = ev.mods
+    if key is .Tab && m.ctrl { return .Some(if m.shift { .FirstTab } else { .LastTab }) }
+    if key is .Escape && m == (ui.Mods { shift: true }) { return .Some(.ZoomPane) }
+    if key is .Space && m.cmd && m.shift { return .Some(.ShowHint) }
+    if m == (ui.Mods { ctrl: true, shift: true }) { if key is .PageUp { return .Some(.MoveTabLeft) }; if key is .PageDown { return .Some(.MoveTabRight) } }
+    if m == (ui.Mods { ctrl: true, cmd: true }) {
+        if key is .Up { return .Some(.PreviousSibling) }
+        if key is .Down { return .Some(.NextSibling) }
+        if key is .Char { ch } { if ch == 'd' { return .Some(.SelectPrevious) } }
+    }
+    if m.cmd && m.ctrl {
+        if key is .Right { return .Some(if m.shift { .Grow } else { .ToNextPane }) }
+        if key is .Left { return .Some(if m.shift { .Shrink } else { .ToPreviousPane }) }
+    }
+    if m.cmd && m.opt && !m.shift {
+        if key is .Right { return .Some(.NextTab) }
+        if key is .Left { return .Some(.PreviousTab) }
+        if key is .Up { return .Some(.CaretAbove) }
+        if key is .Down { return .Some(.CaretBelow) }
+    }
+    if m.opt && !m.cmd && !m.ctrl {
+        if key is .Up { return .Some(if m.shift { .CopyUp } else { .MoveUp }) }
+        if key is .Down { return .Some(if m.shift { .CopyDown } else { .MoveDown }) }
+    }
+    if key is .Enter && m.cmd && !m.opt { return .Some(if m.shift { .LineAbove } else { .LineBelow }) }
+    if key is .F { n } { return if n == 12 { .Some(if m.shift { .References } else if m.cmd { .Implementation } else if m.opt { .DefinitionSide } else { .Definition }) } else if n == 2 { .Some(if m.cmd { .SelectEach } else { .RenameSymbol }) } else if n == 6 { .Some(if m.shift { .PreviousPart } else { .NextPart }) } else if n == 5 && m.opt { .Some(if m.shift { .PreviousChange } else { .NextChange }) } else if n == 8 && m.cmd { .Some(if m.shift { .PreviousChange } else { .NextChange }) } else if n == 8 { .Some(if m.shift { .PreviousProblem } else { .NextProblem }) } else { .None } }
+    let .Char { ch } = key else { return .None }
+    if m.shift && m.opt && !m.cmd && !m.ctrl && (ch == 'f' || ch == 'F' || ch == 'Ï') { return .Some(.Format) }
+    if m == (ui.Mods { opt: true }) && (ch == 'z' || ch == 'Z' || ch == 'Ω') { return .Some(.WordWrap) }
+    if ch == '`' && m == (ui.Mods { ctrl: true, shift: m.shift }) { return .Some(if m.shift { .NewTerminal } else { .ToggleTerminal }) }
+    if m.shift && m.opt && !m.cmd && !m.ctrl { if ch == 'a' { return .Some(.BlockComment) }; if ch == 'i' { return .Some(.LineEnds) }; if ch == 'o' || ch == 'O' || ch == 'Ø' { return .Some(.Organize) } }
+    if m.ctrl && !m.cmd && !m.opt && !m.shift { if ch == 'j' { return .Some(.JoinLines) }; if ch == 't' { return .Some(.Transpose) }; if ch == 'm' { return .Some(.EnclosingBracket) }; if ch == 'l' { return .Some(.Center) } }
+    if m == (ui.Mods { ctrl: true }) && ch >= '0' && ch <= '9' { return .Some(.Tab((ch - '0').to_u64())) }
+    if m.ctrl && !m.cmd { return if ch == 'g' || ch == 'G' { .Some(if m.shift { .Source } else { .Line }) } else if ch == 'r' { .Some(.OpenRecent) } else if ch == '-' { .Some(if m.shift { .Forward } else { .Back }) } else if ch == '_' { .Some(.Forward) } else if ch == ':' { .Some(.InlayHints) } else { .None } }
+    if !m.cmd { return .None }
+    if m.opt {
+        if m.ctrl { return if ch == 'w' && !m.shift { .Some(.CloseRest) } else { .None } }
+        return match ch {
+            'o' | 'ø' => .Some(.OpenRecent)
+            'c' | 'C' | 'ç' | 'Ç' => .Some(if m.shift { .CopyRelative } else { .CopyPath })
+            'r' | '®' => .Some(.Rerun)
+            't' | '†' => .Some(.CloseOthers)
+            'f' | 'ƒ' => .Some(.Replace)
+            's' | 'ß' => .Some(.SaveAll)
+            ',' | '≤' => .Some(.SettingsFile)
+            '[' | '“' => .Some(.Fold)
+            ']' | '‘' => .Some(.Unfold)
+            'z' | 'Ω' => .Some(.GitRevertHunk)
+            'y' | '¥' => .Some(.GitToggleHunk)
+            _ => .None
+        }
+    }
+    if m.shift {
+        return match ch {
+            'p' | 'P' => .Some(.Commands)
+            'r' | 'R' => .Some(.Tasks)
+            's' | 'S' => .Some(.SaveAs)
+            'o' | 'O' => .Some(.Symbols)
+            '+' | '=' | '*' => .Some(.ZoomIn)
+            'n' | 'N' => .Some(.NewWindow)
+            'm' | 'M' => .Some(.Problems)
+            'c' | 'C' => .Some(.OuterTerminal)
+            'v' | 'V' => .Some(.Preview)
+            'w' | 'W' => .Some(.CloseWindow)
+            't' | 'T' => .Some(.Reopen)
+            'e' | 'E' => .Some(.Explorer)
+            'f' | 'F' => .Some(.Search(.Show))
+            'h' | 'H' => .Some(.Search(.Replace))
+            ']' | '}' => .Some(.NextTab)
+            '[' | '{' => .Some(.PreviousTab)
+            'g' | 'G' => .Some(.FindPrevious)
+            'k' | 'K' => .Some(.DeleteLine)
+            'l' | 'L' => .Some(.SelectEach)
+            'u' | 'U' => .Some(.CaretRedo)
+            'y' | 'Y' => .Some(.GitUnstageNext)
+            'i' | 'I' => .Some(.Format)
+            // On an Italian keyboard the quotes are over the 2, the slash over the 7.
+            '\'' | '"' | '2' => .Some(.GitOpenHunks)
+            '/' | '7' => .Some(.Comment)
+            _ => .None
+        }
+    }
+    if ch >= '1' && ch <= '8' { return .Some(.Pane((ch - '0').to_u64())) }
+    match ch { 'i' => .Some(.ShowHint), 'e' => .Some(.SeekSelection), 'j' => .Some(.TogglePanel), 'y' => .Some(.GitStageNext), '\'' => .Some(.GitOpenHunk), 'l' => .Some(.SelectLine), 'u' => .Some(.CaretUndo), 'n' => .Some(.NewText), '\\' => .Some(.SplitRight), '=' | '+' => .Some(.ZoomIn), '-' => .Some(.ZoomOut), '0' => .Some(.ZoomReset), '.' => .Some(.QuickFix), ',' => .Some(.Settings), 'o' => .Some(.OpenFolder), 'p' => .Some(.Files), 't' => .Some(.Globals), 'b' => .Some(.Sidebar), 'ò' => .Some(.ToggleTerminal), 'w' => .Some(.CloseTab), 'q' => .Some(.Quit), 's' => .Some(.Save), 'f' => .Some(.Find), 'g' => .Some(.FindNext), 'k' | '/' => .Some(.Comment), ']' => .Some(.Indent), '[' => .Some(.Outdent), _ => .None }
+}
+
+/// In the palette they say that they are git's.
+fn Cmd.of_git(c: Cmd) -> bool { for i in IDS { if i.0 == c { return i.1.starts_with("git.") } }; false }
+
+fn Cmd.title(c: Cmd) -> str { let (label, _) = words(c); if c.of_git() { "Git: $label" } else { label } }
+
+/// The commands that make sense now.
+pub fn App.offered(a: App) -> Vec<Cmd> {
+    let out: Vec<Cmd> = []
+    for c in LISTED {
+        let fits = match c {
+            .SaveAs | .Language | .ZoomPane | .Line | .Symbols | .NextProblem | .PreviousProblem | .Save | .CloseTab | .CloseOthers | .CloseRight | .CloseSaved | .CloseAll | .CloseLeft | .PinTab | .SaveAll | .Keep | .NextTab | .PreviousTab | .LastTab | .FirstTab | .Find | .Replace | .SplitRight | .SplitDown | .SplitLeft | .SplitUp => !a.files.is_empty()
+            .Tasks | .Rerun | .ProjectSettings | .ProjectTasks | .CloseProject => !a.root.is_empty()
+            .SavePlain => !a.files.is_empty()
+            .ClearMessages => !a.toasts.is_empty()
+            .FindNext | .FindPrevious => !a.files.is_empty() && !a.panes[a.pane].find.what.value.is_empty()
+            .TakeToast => !a.deals.is_empty()
+            .MoveTabLeft | .MoveTabRight | .CloseRest => !a.files.is_empty()
+            .SeekSelection => !a.files.is_empty() && !a.on_page(a.pane)
+            .NextPane | .PreviousPane | .ToNextPane | .ToPreviousPane => a.panes.len() > 1
+            .Back => a.trail_at > 0
+            .Forward => a.trail_at + 1 < a.trail.len()
+            .OpenRecent => !a.projects.is_empty()
+            .Reopen => !a.closed.is_empty()
+            .Rename | .Delete | .Duplicate => a.tree.pick.is_some()
+            .CompareFiles => a.tree.pair().is_some()
+            .QuickLook | .OpenOutside => a.tree.pick.is_some() || !a.files.is_empty()
+            .OpenTerminal | .FindInFolder | .ExpandAll => !a.tree.root.is_empty()
+            .Ignore | .Exclude => !a.source.state.root.is_empty() && a.subject().is_some()
+            .Restore => !a.restorable(a.subject() ?? "").is_empty()
+            .NewFile | .NewFolder | .Collapse | .Files => !a.tree.root.is_empty()
+            .CopyPath | .CopyRelative | .Reveal => a.subject().is_some()
+            .Preview | .PreviewSide | .PreviewFollow => a.has_page()
+            .WordWrap => !a.files.is_empty() && !a.on_page(a.pane) && a.files[a.here()].picture.is_none()
+            .PageWidth => !a.files.is_empty() && a.on_page(a.pane)
+            .Search(_) => !a.tree.root.is_empty()
+            .CopyPermalink | .OpenPermalink => a.permalink().is_some()
+            .CopyFilePermalink | .OpenFilePermalink => a.file_page(a.subject_path()).is_some()
+            .ReadOnly => !a.files.is_empty() && a.can_lock(a.here())
+            .RenameTerminal => !a.terms.panes.is_empty()
+            .BlameColumn => !a.files.is_empty() && !a.source.state.root.is_empty()
+            .GitClone | .Source => !a.root.is_empty()
+            .NextChange | .PreviousChange | .GitStageHunk | .GitUnstageHunk | .GitRevertHunk | .GitStageNext | .GitUnstageNext | .GitToggleHunk | .GitOpenHunk | .GitOpenHunks | .GitChanges | .GitHistory => !a.files.is_empty() && !a.source.state.root.is_empty()
+            .DiffBrief | .GitStageFile | .GitUnstageFile => !a.files.is_empty() && a.base_of(a.pane).is_some()
+            .TakeCurrent | .TakeIncoming | .TakeBoth => !a.files.is_empty() && !a.files[a.here()].match_.clashes.is_empty()
+            _ => if c.of_git() { !a.source.state.root.is_empty() } else { !c.on_text() || !a.files.is_empty() }
+        }
+        if fits { out.push(c) }
+    }
+    out
+}
+
+/// The path a command is about: the tab of the open menu, the line picked in the explorer, the active tab.
+fn App.subject(a: App) -> Option<str> {
+    if !a.about.is_empty() { return .Some(a.about.clone()) }
+    if a.seat is .Side || a.files.is_empty() { if a.tree.pick is .Some(i) { return .Some(a.tree.rows[i].at.path.clone()) } }
+    if a.files.is_empty() { .None } else { .Some(a.path_of(a.pane, a.panes[a.pane].active)) }
+}
+
+fn App.subject_path(a: App) -> str { let (_, _, path) = unghost(a.subject() ?? ""); path }
+
+/// The same, or everything picked in the explorer when `path` is part of it.
+fn App.subjects(a: App, path: str) -> Vec<str> {
+    let all = a.tree.picks()
+    if a.about.is_empty() && a.seat is .Side && all.contains(path) { all } else { [path.clone()] }
+}
+
+pub fn App.run(mut a: App, c: Cmd) needs { bolt.syntax.Sitter } {
+    // Whatever is done from the finder closes it.
+    a.close_finder(true)
+    if a.prefs.typing { a.end_pref(true) }
+    if c is .Find && a.on_prefs(a.pane) { a.search_prefs(); return }
+    if a.seat is .Panel && c is .QuickFix { a.fix_problem(); return }
+    if a.seat is .Git && c is .Cut | .Copy | .Paste { a.box_key(.Char { ch: match c { .Cut => 'x', .Copy => 'c', _ => 'v' } }, ui.Mods { cmd: true }); return }
+    if a.has_shell() && c is .Copy | .Paste | .SelectAll { match c { .Copy => a.tell_shell(.Copy), .Paste => a.effects.push(.Paste), _ => a.select_terminal() }; return }
+    if a.edit(c) || a.run_git(c) { return }
+    let h = a.frame().side.h
+    let key = a.subject() ?? ""
+    let (_, _, path) = unghost(key)
+    let tab = a.tab_in(a.pane, key) ?? a.panes[a.pane].active
+    a.menu.open = false
+    match c {
+        .NewFile => { a.show_side(); a.tree.begin(.File, h) }
+        .NewFolder => { a.show_side(); a.tree.begin(.Folder, h) }
+        .Rename => { a.show_side(); a.tree.begin(.Rename, h) }
+        .Delete => a.ask_trash()
+        // Their paths are for other apps, and take the place of files copied there.
+        .Cut | .Copy => if a.tree.pick.is_some() { a.clip = .Some((a.tree.picks(), c is .Cut)); a.effects.push(.Copy(std.text.join(a.tree.picks(), "\n"))) }
+        .Paste => if a.outside { a.effects.push(.PasteFiles) } else { a.paste_file() }
+        .Duplicate => a.do_ops([.Copy { from: p.clone(), to: p.clone() } for p in a.tree.picks()])
+        .CopyPath => a.effects.push(.Copy(std.text.join(a.subjects(path), "\n")))
+        .CopyRelative => a.effects.push(.Copy(std.text.join([a.short(p) for p in a.subjects(path)], "\n")))
+        .Reveal => a.do_ops([.Reveal { path }])
+        .Collapse => a.tree.close_all()
+        .ExpandAll => a.tree.expand(a.tree.root.clone())
+        .Unfurl => a.tree.expand(a.tree.dir_of(a.tree.pick))
+        .Furl => { a.tree.fold(a.tree.dir_of(a.tree.pick)); a.tree.scroll(a.tree.top, h) }
+        .OpenOutside => if !path.is_empty() { a.asks.push(.Browse(path)) }
+        .QuickLook => if !path.is_empty() { a.effects.push(.Look(path)) }
+        .OpenTerminal => a.new_terminal(a.folder_of(path))
+        .FindInFolder => a.find_in_folder(a.folder_of(path))
+        .CompareFiles => if a.tree.pair() is .Some((x, y)) { a.effects.push(.Open { path: ghost("=$x", "disk", y), keep: true, line: 0, col: 0 }) }
+        .Tasks => a.open_tasks()
+        .Rerun => a.rerun()
+        .RunLine(line) => a.run_line(line)
+        .RerunTab(id) => a.rerun_tab(id)
+        .Restore => a.ask_restore(path)
+        .UndoFile => a.undo_files(true)
+        .RedoFile => a.undo_files(false)
+        .Ignore | .Exclude => if !a.source.state.root.is_empty() { let root = a.source.state.root.clone(); a.do_ops([.Ignore { root: root.clone(), path: p.clone(), dir: a.is_folder(p), local: c is .Exclude } for p in a.subjects(path) if p.starts_with("$root/")]) }
+        .History => a.choose_from(.History)
+        .Save => a.effects.push(.Save(.Stay))
+        .SavePlain => if !path.is_empty() { a.effects.push(.Plain(path)) }
+        .Reload => a.effects.push(.Restart)
+        .ProjectSettings | .ProjectTasks => if !a.root.is_empty() { a.effects.push(.OfProject(c is .ProjectTasks)) }
+        .CloseProject => if !a.root.is_empty() { a.effects.push(.Window); a.leave(.Quit) }
+        .ClearMessages => for t in a.toasts.items().to_vec() { let _ = a.toasts.dismiss(t.id) }
+        .SaveAs => if !a.files.is_empty() && !a.files[a.here()].is_ghost() && a.files[a.here()].picture.is_none() { a.effects.push(.SaveAs(.Stay)) }
+        .NewText => {
+            let n: u64 = 1
+            while a.files.view_of().any({ t => t.path == "${UNTITLED}Untitled-$n" }) { n += 1 }
+            a.effects.push(.Open { path: "${UNTITLED}Untitled-$n", keep: true, line: 0, col: 0 })
+            a.seat = .Text
+        }
+        .ZoomPane => a.zoom_pane()
+        .Language => a.open_languages()
+        .SemanticColors => a.settings.semantic = !a.settings.semantic
+        .LineNumbers => a.settings.numbers = !a.settings.numbers
+        .Diagnostics => { a.settings.problems = !a.settings.problems; for i in 0..a.files.len() { a.repaint(i) } }
+        .SelectionButton => a.settings.selections = !a.settings.selections
+        .AutoHint => a.settings.auto_hint = !a.settings.auto_hint
+        .BlameColumn => { a.blame_column = !a.blame_column; a.want_blame() }
+        .WordWrap => a.toggle_wrap()
+        .InlayHints => a.hinting = .Some(!a.hints_on())
+        .CloseTab => if a.files.is_empty() { a.leave(.Quit) } else { a.close_active(tab) }
+        .CloseOthers | .CloseRight | .CloseLeft | .CloseSaved | .CloseAll => a.close_these(a.closed_by(c, tab))
+        .PinTab => if !a.files.is_empty() { a.pin(tab) }
+        .Tab(n) => { let all = a.panes[a.pane].tabs.len(); if all > 0 && n <= all { a.show(if n == 0 { all - 1 } else { n - 1 }); a.seat = .Text } }
+        .SaveAll => a.effects.push(.Save(.All))
+        .CopyPermalink => if a.permalink() is .Some(url) { a.effects.push(.Copy(url)); a.note = "Permalink copied" } else { a.warn("Failed to copy permalink to line: this file isn't in a repository with a page on the web") }
+        .OpenPermalink => if a.permalink() is .Some(url) { a.effects.push(.Browse(url)) }
+        .CopyFilePermalink => if a.file_page(path) is .Some(url) { a.effects.push(.Copy(url)); a.note = "Permalink copied" }
+        .OpenFilePermalink => if a.file_page(path) is .Some(url) { a.effects.push(.Browse(url)) }
+        .ReadOnly => if !a.files.is_empty() { let f = a.panes[a.pane].tabs[tab].file; if a.can_lock(f) { a.files[f].doc.locked = !a.files[f].doc.locked; a.menu.open = false } }
+        .Reopen => if a.closed.try_pop() is .Some(p) { a.effects.push(.Open { path: p, keep: true, line: 0, col: 0 }) }
+        .Keep => if !a.files.is_empty() { a.panes[a.pane].tabs[tab].preview = false }
+        .NextTab => a.step_tab(true)
+        .PreviousTab => a.step_tab(false)
+        .LastTab => a.open_switcher(false)
+        .MoveTabLeft => if !a.files.is_empty() { let i = a.panes[a.pane].active; if i > 0 { a.move_tab(i - 1) } }
+        .MoveTabRight => if !a.files.is_empty() { let i = a.panes[a.pane].active; if i + 1 < a.panes[a.pane].tabs.len() { a.move_tab(i + 2) } }
+        .CloseRest => a.close_rest()
+        .NextPart => a.step_part(true)
+        .PreviousPart => a.step_part(false)
+        .TakeToast => if !a.deals.is_empty() { a.take_toast(a.deals[a.deals.len() - 1].0) }
+        .FirstTab => a.open_switcher(true)
+        .SplitRight => a.split(.Right)
+        .SplitDown => a.split(.Down)
+        .SplitLeft => a.split(.Left)
+        .SplitUp => a.split(.Up)
+        .NextPane => a.enter(a.beyond(true))
+        .PreviousPane => a.enter(a.beyond(false))
+        .ToNextPane => if a.panes.len() > 1 { a.carry(Goal { pane: a.beyond(true) }, false) }
+        .ToPreviousPane => if a.panes.len() > 1 { a.carry(Goal { pane: a.beyond(false) }, false) }
+        .Pane(n) => {
+            let order: Vec<u64> = []
+            a.grid.panes(mut order)
+            if !a.files.is_empty() && n <= order.len() { a.enter(order[n - 1]); a.seat = .Text; a.panel.typing = false }
+        }
+        // On the page the same keys go to the file, as in Bolt.
+        .Settings => a.effects.push(if a.on_prefs(a.pane) { .Config(false) } else { .Open { path: PREFS, keep: true, line: 0, col: 0 } })
+        .SettingsFile => a.effects.push(.Config(false))
+        .Keymap => a.effects.push(.Config(true))
+        .Locate => { a.show_side(); a.tree.reveal(path, h) }
+        .Files => a.open_finder("")
+        .Commands => a.open_finder(">")
+        .Line => if !a.files.is_empty() { a.open_finder(":") }
+        .Symbols => if !a.files.is_empty() { a.open_symbols() }
+        .Globals => a.open_finder("#")
+        .Sidebar => { a.side_open = !a.side_open; a.seat = .Text; if !a.side_open { a.tree.end_edit() } }
+        .Explorer => a.show_side()
+        .Quit => a.effects.push(.QuitAll)
+        .OpenFolder => a.effects.push(.Pick)
+        .OpenRecent => a.open_projects()
+        .Search(x) => a.hunt_act(x)
+        .Problems => a.toggle_problems()
+        .NextProblem => if !a.files.is_empty() { a.next_problem(true) }
+        .PreviousProblem => if !a.files.is_empty() { a.next_problem(false) }
+        .CopyMessage => a.copy_problem()
+        .ShowErrors => a.panel.shows[0] = !a.panel.shows[0]
+        .ShowWarnings => a.panel.shows[1] = !a.panel.shows[1]
+        .ShowInfos => a.panel.shows[2] = !a.panel.shows[2]
+        .ClosePanel => a.close_panel()
+        .ToggleTerminal => a.toggle_terminal()
+        // The one that was there last; at first the terminals, as in Bolt.
+        .TogglePanel => if a.panel.open { a.close_panel() } else if !a.terms.shown && a.panel.pick.is_some() { a.toggle_problems() } else { a.toggle_terminal() }
+        .NewTerminal => a.new_terminal()
+        .SplitTerminal => a.split_terminal(.Right)
+        .TermSplit(s) => a.split_terminal(s)
+        .ClearTerminal => if a.has_shell() { a.clear_terminal() }
+        .NextTerminal => a.step_terminal(true)
+        .PreviousTerminal => a.step_terminal(false)
+        .KillTerminal => a.kill_terminal()
+        .RenameTerminal => a.rename_terminal()
+        .OuterTerminal => if !a.root.is_empty() { a.asks.push(.Console { app: a.settings.console.clone(), dir: a.root.clone() }) }
+        .ZoomIn => a.zoom(1.0)
+        .ZoomOut => a.zoom(-1.0)
+        .ZoomReset => a.zoom(0.0)
+        .RestartServers => { a.restart = true; a.note = "Restarting the language servers" }
+        .Server(_) => a.submenu(c)
+        .ServerLog(k) => a.effects.push(.Log { name: a.servers[k].name.clone(), text: std.text.join(a.servers[k].log, "\n") })
+        .RestartServer(k) => a.renew.push((k, true))
+        .StopServer(k) => a.renew.push((k, false))
+        .StopServers => for k in 0..a.servers.len() { a.renew.push((k, false)) }
+        .About => a.effects.push(.About)
+        .Preview => if a.seat is .Side && paged(path) { a.effects.push(.Open { path: "preview:$path", keep: true, line: 0, col: 0 }) } else { a.show_page(false) }
+        .PreviewSide => a.show_page(true)
+        .PreviewFollow => a.show_following()
+        .PageWidth => a.toggle_width()
+        .Back => a.travel(true)
+        .Forward => a.travel(false)
+        .NewWindow => a.effects.push(.Window)
+        .CloseWindow => a.leave(.Quit)
+        .Find => if a.seat is .Panel { a.panel.typing = true; a.panel.filter.select_all() } else { a.open_find(false) }
+        .Replace => a.open_find(true)
+        .SeekSelection => if !a.files.is_empty() && !a.on_page(a.pane) && a.files[a.here()].picture.is_none() { a.panes[a.pane].find.focus = .None; a.open_find(false); a.panes[a.pane].find.focus = .None }
+        .FindNext => a.step_hit(true)
+        .FindPrevious => a.step_hit(false)
+        .FindCase => { a.panes[a.pane].find.case = !a.panes[a.pane].find.case; a.look() }
+        .FindWord => { a.panes[a.pane].find.word = !a.panes[a.pane].find.word; a.look() }
+        .FindRegex => { a.panes[a.pane].find.regex = !a.panes[a.pane].find.regex; a.look() }
+        .FindAll => if !a.panes[a.pane].find.hits.is_empty() {
+            a.files[a.here()].doc.carets = [bolt.doc.Caret { anchor: s.lo, head: s.hi } for s in a.panes[a.pane].find.hits]
+            a.panes[a.pane].find.focus = .None
+            a.after()
+        }
+        .CloseFind => a.close_find()
+        .FindSelection => if !a.files.is_empty() && a.panes[a.pane].find.open { a.scope_find() }
+        .ReplaceCase => a.panes[a.pane].find.keep = !a.panes[a.pane].find.keep
+        .ReplaceRow => if !a.on_page(a.pane) { a.panes[a.pane].find.replacing = !a.panes[a.pane].find.replacing; a.panes[a.pane].find.focus = .Some(if a.panes[a.pane].find.replacing { .With } else { .What }) }
+        .ReplaceOne => a.replace_hits(false)
+        .ReplaceAll => a.replace_hits(true)
+        _ => ()
+    }
+}
+
+fn App.show_side(mut a: App) { a.show_view(.Files) }
+
+/// `path` as seen from the project.
+pub fn App.short(a: App, path: str) -> str { if path.starts_with("${a.root}/") { path[a.root.len() + 1..path.len()].clone() } else { path.clone() } }
+
+fn App.open_finder(mut a: App, text: str) {
+    a.composing = ""
+    a.context = .None
+    a.tree.end_edit()
+    a.terms.naming = .None
+    a.finder.start(text)
+    a.finder.from = .None
+    a.recalled = .None
+    if !a.files.is_empty() { let (top, left) = a.scrolled(a.pane); a.finder.from = .Some((a.files[a.here()].path.clone(), top, left)) }
+    a.want_files()
+    a.refresh_finder()
+}
+
+/// Reads the list of the files again when it may have changed.
+fn App.want_files(mut a: App) { if a.files_old && !a.root.is_empty() { a.files_old = false; a.asks.push(.Files(a.root.clone())) } }
+
+fn App.open_symbols(mut a: App) {
+    let i = a.here()
+    a.flush(i)
+    a.ask_symbols(i)
+    a.open_finder("@")
+    a.pick_around()
+}
+
+/// In the middle, or as in Bolt a narrow list by the name that was clicked: under `at`, or over the status bar.
+fn App.open_projects(mut a: App, at: Option<ui.Rect> = .None) {
+    a.open_finder("")
+    a.finder.fixed = .Some(.Projects)
+    if at is .Some(r) {
+        a.finder.slim = true
+        if r.y > a.h / 2.0 { a.finder.low = .Some(r.x) } else { a.finder.under = .Some((r.x, r.y + r.h + 4.0)) }
+    }
+    a.refresh_finder()
+}
+
+/// What an empty window offers, and with which keys; the projects opened last when it has none.
+pub fn App.welcome(a: App) -> Vec<Offer> {
+    let cmds: Vec<Cmd> = if a.root.is_empty() { [.NewText, .OpenFolder, .Settings] } else { [.NewText, .Files, .Commands, .OpenFolder, .Settings] }
+    let out: Vec<Offer> = [Offer { label: words(c).0, keys: a.signs(c), cmd: c } for c in cmds]
+    if a.root.is_empty() { for p in a.projects { if out.len() < 8 { out.push(Offer { label: std.path.file_name(p) ?? p.clone(), keys: std.path.parent(p) ?? "", path: p.clone() }) } } }
+    out
+}
+
+pub struct Offer { pub label: str, pub keys: str, pub cmd: Cmd = .OpenRecent, pub path: str = "" }
+
+pub const OFFER_W: f32 = 420.0
+pub const OFFER_H: f32 = 30.0
+
+/// Where line `i` of the welcome page is.
+pub fn App.offer_at(a: App, i: u64) -> ui.Rect {
+    let r = a.frame().text
+    let w = std.num.min(OFFER_W, std.num.max(r.w - 40.0, 0.0))
+    ui.Rect { x: std.f32.round(r.x + (r.w - w) / 2.0), y: std.f32.round(r.y + r.h * 0.4 + i.to_f32() * OFFER_H), w, h: OFFER_H }
+}
+
+fn App.on_welcome(mut a: App, ev: ui.InputEvent) needs { bolt.syntax.Sitter } {
+    let offers = a.welcome()
+    let over: Option<u64> = .None
+    for i in 0..offers.len() { if inside(a.offer_at(i), ev.x, ev.y) { over = .Some(i) } }
+    if ev.kind is .Move { a.offer = over }
+    if !(ev.kind is .Down { button: .Left, .. }) { return }
+    let i = over ?? return
+    if offers[i].path.is_empty() { a.run(offers[i].cmd) } else { a.effects.push(.Move(offers[i].path.clone())) }
+}
+
+pub fn App.refresh_finder(mut a: App) {
+    let recent: Vec<str> = []
+    for k in 0..a.recent.len() {
+        let p = a.recent[a.recent.len() - 1 - k].clone()
+        if a.files.is_empty() || p != a.files[a.here()].path { recent.push(a.short(p)) }
+    }
+    let commands: Vec<bolt.finder.Command> = [{ let label = c.title(); bolt.finder.Command { used: a.habits.rank(label), label, keys: a.signs(c) } } for c in a.offered()]
+    if a.finder.kind() is .Places { commands = [bolt.finder.Command { label: { let s = a.place_texts[i].trim().replace("\t", " "); if s.is_empty() { std.path.file_name(a.places[i].path) ?? "" } else { s[0..s.floor_char_boundary(std.num.min(s.len(), 60))].clone() } }, keys: "", detail: "${a.short(a.places[i].path)}:${a.places[i].at.line + 1}" } for i in 0..a.places.len()] }
+    if a.finder.kind() is .Projects { commands = [bolt.finder.Command { label: std.path.file_name(p) ?? p.clone(), keys: "", detail: if a.finder.slim { "" } else { a.homely(std.path.parent(p) ?? "") }, lit: p == a.root } for p in a.projects] }
+    if a.finder.kind() is .Symbols { commands = a.symbol_lines() }
+    if a.finder.kind() is .Globals { a.ask_globals(); commands = a.global_lines() }
+    if a.finder.kind() is .Tasks { commands = a.task_lines() }
+    if a.finder.kind() is .Languages { commands = a.language_lines() }
+    if a.finder.kind() is .Line && !a.files.is_empty() { let d = a.files[a.here()].doc; let at = d.main().head; a.finder.line = d.text.line_of(at) + 1; a.finder.of = d.text.lines(); a.finder.column = d.col_of(at) + 1 }
+    if a.finder.kind() is .Refs | .Words { a.source.offered = a.offered_refs(); commands = a.picking_lines() }
+    if a.finder.kind() is .Tabs { commands = a.tab_lines() }
+    a.finder.room = std.num.max(a.h - bolt.finder.TOP - STATUS_H - 100.0, 80.0)
+    a.finder.refresh(recent, commands)
+    // As in Bolt: the file on screen is not where one wants to go.
+    if a.finder.kind() is .Files && a.finder.lines.len() > 1 && !a.files.is_empty() {
+        let (_, line, _) = bolt.finder.split(a.finder.field.value)
+        if line == 0 && "${a.root}/${a.finder.files[a.finder.lines[0].at].rel}" == a.files[a.here()].path { a.finder.pick = 1 }
+    }
+    a.finder.foot = !a.foot_deeds().is_empty()
+    a.finder.beside = a.glimpse.on && a.finder.kind() is .Files
+    a.want_glimpse()
+}
+
+fn App.finder_input(mut a: App, ev: ui.InputEvent) needs { bolt.syntax.Sitter } {
+    match ev.kind {
+        .Down { .. } => {
+            if a.press_over() is .Some(p) { a.do_deed(p.deed); return }
+            if a.finder.at(a.w, a.h, ev.x, ev.y) is .Some(i) { a.finder.pick = i; if a.finder.bare { a.show_listed(); a.end_switcher(true) } else { a.accept_line() } } else if !inside(a.finder_frame(), ev.x, ev.y) { if a.finder.bare { a.end_switcher(false) } else { a.close_finder(true) } }
+        }
+        .Wheel { dy, .. } => if inside(a.finder_list(), ev.x, ev.y) { a.finder.scroll(dy) }
+        _ => if a.finder.bare { a.switcher_key(ev) }
+    }
+}
+
+fn App.accept_line(mut a: App) needs { bolt.syntax.Sitter } {
+    let (_, line, col) = bolt.finder.split(a.finder.field.value)
+    a.close_finder(false)
+    a.seat = .Text
+    a.lit_at = a.now
+    if a.finder.kind() is .Line { let (line, col, _) = a.finder.goal(); a.jump(line, col); return }
+    if a.finder.lines.is_empty() { return }
+    let at = a.finder.lines[a.finder.pick].at
+    if a.finder.kind() is .Places { a.go_to_place(a.places[at].clone()); return }
+    if a.finder.kind() is .Symbols { let i = a.here(); if at < a.files[i].symbols.len() { let s = a.files[i].symbols[at].name_at; a.arrive(s) }; return }
+    if a.finder.kind() is .Globals { a.effects.push(.Goto { path: a.globals[at].path.clone(), at: a.globals[at].name_at }); return }
+    if a.finder.kind() is .Projects { a.effects.push(.Move(a.projects[at].clone())); return }
+    if a.finder.kind() is .Languages { let i = a.here(); a.speak(i, LANGUAGES[at].0); return }
+    if a.finder.kind() is .Refs | .Words { a.picked(at); return }
+    if a.finder.kind() is .Tasks { a.start_offered(at); return }
+    if a.finder.kind() is .Commands { let c = a.offered()[at]; let typed = a.finder.field.value[1..a.finder.field.value.len()].clone(); a.note_habit(c.title(), typed); a.run(c) } else { a.effects.push(.Open { path: "${a.root}/${a.finder.files[at].rel}", keep: true, line, col }) }
+}
+
+/// Goes to a line and a column counted from one.
+pub fn App.jump(mut a: App, line: u64, col: u64) {
+    if a.files.is_empty() || line == 0 { return }
+    let t = a.here()
+    let row = std.num.min(line, a.files[t].doc.text.lines()) - 1
+    a.files[t].doc.carets = [bolt.doc.Caret.at(a.files[t].doc.at_col(row, std.num.max(col, 1) - 1))]
+    a.after()
+}
+
+/// Where the keyboard goes: the text and the explorer are one, the two fields are the kit's.
+@derive(Copy, Eq)
+pub enum Focus { Main, Finder, Name, What, With, Symbol, Filter, Search(Slot), Pref(u64), Shell }
+
+pub fn App.focus(a: App) -> Focus { if a.renaming_open() { .Symbol } else if a.finder.open && !a.finder.bare { .Finder } else if a.tree.edit.is_some() { .Name } else if a.term_name_box().is_some() { .Shell } else if a.panel.open && a.panel.typing { .Filter } else if a.hunt_field() is .Some(s) { .Search(s) } else if a.pref_field() is .Some(n) { .Pref(n) } else if a.on_prefs(a.pane) { .Main } else if a.panes[a.pane].find.focus is .Some(b) { if b is .What { .What } else { .With } } else { .Main } }
+
+pub fn App.renaming_open(a: App) -> bool { if a.renaming is .Some(n) { n.open } else { false } }
+
+/// A key that the focused field leaves to us.
+fn App.pressed(mut a: App, key: ui.KeyIn) needs { bolt.syntax.Sitter } {
+    // With a question on top the list below waits.
+    if a.ask.is_some() { if key is .Escape { a.answer(.Cancel) }; return }
+    match a.focus() {
+        .Finder => { match key {
+            .Up | .Down => if !a.recall_words(key is .Up) { a.finder.move_by(key is .Down, 1); a.peek() }
+            .PageUp => { a.finder.move_by(false, bolt.finder.ROWS); a.peek() }
+            .PageDown => { a.finder.move_by(true, bolt.finder.ROWS); a.peek() }
+            .Enter => a.accept_line()
+            _ => { a.close_finder(true); a.lit_at = a.now }
+        }
+        a.want_glimpse() }
+        .Name => if key is .Enter { a.end_naming(false) } else { a.tree.end_edit() }
+        .What | .With => match key {
+            .Enter => if a.focus() is .With { a.replace_hits(false) } else { a.step_hit(true) }
+            .Up | .Down => if a.focus() is .What { a.recall_sought(key is .Up) }
+            .Tab => a.panes[a.pane].find.focus = .Some(if a.focus() is .What && a.panes[a.pane].find.replacing { .With } else { .What })
+            _ => a.close_find()
+        }
+        .Symbol => a.end_rename(key is .Enter)
+        .Shell => a.end_term_name(key is .Enter)
+        .Search(_) => a.hunt_pressed(key)
+        .Pref(_) => a.pref_pressed(key)
+        .Filter => {
+            // Escape empties it first.
+            if key is .Escape && !a.panel.filter.value.is_empty() { a.panel.filter.set(""); return }
+            a.panel.typing = false
+            a.seat = if key is .Escape { .Text } else { .Panel }
+            a.lit_at = a.now
+            let lines = a.problem_lines()
+            if a.seat is .Panel && a.panel_pick(lines).is_none() { a.go_to_line(0, lines) }
+        }
+        .Main => ()
+    }
+}

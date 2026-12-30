@@ -1,0 +1,19 @@
+namespace bolt.pad
+
+test "long lines wrap at spaces and the caret goes through the rows" {
+    let p = Pad {}
+    p.set("fix the thing\nabcdefghijkl")
+    let rows = p.rows(8)
+    let said: Vec<str> = [p.text()[r.0..r.1].clone() for r in rows]
+    assert said == ["fix the ", "thing", "abcdefgh", "ijkl"]
+    let _ = p.key(.Up, ui.Mods {}, 8, 0)
+    let _ = p.key(.Up, ui.Mods {}, 8, 0)
+    assert p.place(rows, p.doc.main().head) == (1, 4)
+    let _ = p.key(.Backspace, ui.Mods { opt: true }, 8, 0)
+    assert p.text() == "fix the g\nabcdefghijkl"
+    let _ = p.key(.Char { ch: 'a' }, ui.Mods { cmd: true }, 8, 0)
+    assert p.key(.Char { ch: 'x' }, ui.Mods { cmd: true }, 8, 0) is .Copy(_)
+    assert p.text().is_empty() && p.rows(8) == [(0, 0)]
+    let _ = p.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, 8, 0)
+    assert p.text() == "fix the g\nabcdefghijkl"
+}

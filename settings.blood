@@ -1,0 +1,375 @@
+/// The user's settings and keys: two files with VS Code's names, comments allowed.
+namespace bolt.settings
+
+/// Fixing on saving: every time, only when the user saves, or never.
+@derive(Copy, Eq)
+pub enum Fix { Always, Explicit, Never }
+
+pub struct Settings {
+    pub font: str = "Lilex"
+    pub font_size: f32 = 14.0
+    pub line_height: f32 = 23.0
+    /// For files that don't show how they are indented.
+    pub tab: u64 = 4
+    pub spaces: bool = false
+    /// Files are saved when the keyboard leaves them.
+    pub autosave: bool = true
+    pub fix: Fix = .Always
+    /// Saving takes away the spaces at the end of lines, and adds the last line break.
+    pub trim: bool = true
+    pub last_break: bool = true
+    /// Formatting on saving, and which extension of VS Code does it: for a language, `[css]`, or for all of them, without a name.
+    pub format: Vec<(str, bool)> = []
+    pub formatters: Vec<(str, str)> = []
+    /// The colors that the language servers know are put over those of the syntax.
+    pub semantic: bool = true
+    /// The count of the problems in the status bar.
+    pub count: bool = false
+    /// How the language servers are, in the status bar.
+    pub servers: bool = true
+    pub numbers: bool = true
+    /// Types and names of parameters that the language servers add to the text.
+    pub hints: bool = false
+    /// Who wrote the line of the caret, after it.
+    pub blame: bool = true
+    /// The marks of the problems on the text.
+    pub problems: bool = true
+    /// The button of the selection, over the text.
+    pub selections: bool = true
+    /// What a function takes shows while its call is typed.
+    pub auto_hint: bool = true
+    /// The application that opens the folder of the project as a terminal.
+    pub console: str = "Terminal.app"
+    /// Translations in place of their keys, icons in place of their names.
+    pub i18n: bolt.label.Settings = bolt.label.Settings {}
+    pub iconify: bool = true
+    /// The page of a Markdown text is at most 800 points wide.
+    pub limit_page: bool = true
+    /// Long lines go on more rows: for a language, `[css]`, or for all of them, without a name.
+    pub wrap: Vec<(str, bool)> = []
+}
+
+/// What a combination of keys does, or two pressed one after the other: `cmd+k cmd+s`. Without a command it does nothing.
+pub struct Key { pub keys: str, pub command: str }
+
+pub const EMPTY_PROJECT: str = """
+// The settings of this project, with the names of Zed's. They come over yours.
+{
+}
+
+"""
+
+pub const EMPTY_TASKS: str = """
+// The tasks of this project, as Zed's: "label", "command", "args", "env", "cwd".
+[
+]
+
+"""
+
+pub const EMPTY_SETTINGS: str = """
+{
+	// The font is "Lilex", which comes with Bolt, or any installed one.
+	// "editor.fontFamily": "Lilex",
+	// "editor.fontSize": 14,
+	// "editor.lineHeight": 23,
+	// "editor.tabSize": 4,
+	// "editor.insertSpaces": false,
+	// "off" or "onFocusChange"
+	// "files.autoSave": "onFocusChange",
+	// The linter's fixes on saving: "always", "explicit" (only with cmd+s) or "never".
+	// "editor.codeActionsOnSave": { "source.fixAll": "always" },
+	// Saving takes away the spaces at the end of lines, but in Markdown, and leaves one line break at the end. The project's .editorconfig comes first.
+	// "files.trimTrailingWhitespace": true,
+	// "files.insertFinalNewline": true,
+	// Formatting on saving, after the fixes, and who formats where more than one can.
+	// "editor.formatOnSave": false,
+	// "[css]": { "editor.formatOnSave": true, "editor.defaultFormatter": "vscode.css-language-features" },
+	// The colors that only a language server knows, such as those of a constant.
+	// "editor.semanticHighlighting.enabled": true,
+	// How many problems there are, in the status bar; a click opens their panel. The name is Zed's.
+	// "diagnostics.button": false,
+	// How the language servers are, in the status bar; a click tells more. The name is Zed's.
+	// "global_lsp_settings": { "button": true },
+	// "editor.lineNumbers": "on",
+	// Long lines on more rows. In Markdown and in plain text they are, unless "[markdown]" and "[plaintext]" say otherwise.
+	// "editor.wordWrap": "off",
+	// The types and the names of parameters that nobody wrote: "on" or "off".
+	// "editor.inlayHints.enabled": "off",
+	// The marks of the problems on the text.
+	// "problems.visibility": true,
+	// The button of the selection over the text. The name is Zed's.
+	// "toolbar": { "selections_menu": true },
+	// What a function takes, while its call is typed.
+	// "editor.parameterHints.enabled": true,
+	// The application of shift+cmd+c, on the folder of the project.
+	// "terminal.external.osxExec": "Terminal.app",
+	// Who wrote the line of the cursor, and when.
+	// "git.blame.editorDecoration.enabled": true,
+	// Translations in place of their keys. "paths" are more folders with labels, "functions" more names of what reads them; "projects" has both for
+	// one project: { "~/Sites/shop": { "paths": ["~/Sites/api/resources/lang"], "functions": ["$$lang"] } }
+	// "i18n": { "enabled": true, "locale": "en", "max_length": 40, "paths": [], "functions": [], "projects": {} },
+	// Iconify icons in place of their names, from the project's own packages.
+	// "iconify": true,
+	// The preview of Markdown is at most 800 points wide. The name is Zed's.
+	// "limit_content_width": true
+}
+"""
+
+pub const EMPTY_KEYS: str = """
+[
+	// The commands have the names they have in VS Code; a "-" before the name takes the keys away.
+	// { "key": "cmd+d", "command": "editor.action.copyLinesDownAction" },
+	// { "key": "cmd+k", "command": "-editor.action.commentLine" },
+	// Two in a row: { "key": "cmd+k cmd+s", "command": "workbench.action.openGlobalKeybindingsFile" }
+]
+"""
+
+/// JSON as people write it: without its comments and the commas before a closing bracket.
+pub fn plain(text: str) -> Vec<u8> {
+    let b = std.bytes.of_str(text)
+    let out: Vec<u8> = []
+    let quoted = false
+    let i: u64 = 0
+    while i < b.len() {
+        let c = b[i]
+        let next = if i + 1 < b.len() { b[i + 1] } else { 0 }
+        if quoted {
+            out.push(c)
+            if c == '\\' && next != 0 { out.push(next); i += 1 } else if c == '"' { quoted = false }
+        } else if c == '/' && next == '/' {
+            while i < b.len() && b[i] != '\n' { i += 1 }
+            continue
+        } else if c == '/' && next == '*' {
+            i += 2
+            while i + 1 < b.len() && !(b[i] == '*' && b[i + 1] == '/') { i += 1 }
+            i += 2
+            continue
+        } else {
+            if c == '}' || c == ']' {
+                let k = out.len()
+                while k > 0 && out[k - 1] <= ' ' { k -= 1 }
+                if k > 0 && out[k - 1] == ',' { out[k - 1] = ' ' }
+            }
+            quoted = c == '"'
+            out.push(c)
+        }
+        i += 1
+    }
+    out
+}
+
+/// Takes from `old` what the menus turn on and off.
+pub fn Settings.keep_switches(mut s: Settings, old: Settings) {
+    s.semantic = old.semantic
+    s.numbers = old.numbers
+    s.hints = old.hints
+    s.blame = old.blame
+    s.problems = old.problems
+    s.selections = old.selections
+    s.auto_hint = old.auto_hint
+}
+
+/// What can't be used keeps its default.
+pub fn read(text: str) -> Settings fails { std.json.Bad } {
+    let v = std.json.Value.parse_bytes(plain(text))?
+    let s = Settings {}
+    if word(v, "editor.fontFamily") is .Some(x) { s.font = x }
+    s.font_size = number(v, "editor.fontSize", s.font_size, 6.0, 60.0)
+    s.line_height = number(v, "editor.lineHeight", std.f32.round(s.font_size * 23.0 / 14.0), s.font_size, 120.0)
+    s.tab = number(v, "editor.tabSize", 4.0, 1.0, 16.0).to_u64()
+    if v.get_view("editor.insertSpaces") is .Some(x) { s.spaces = x.as_bool() ?? s.spaces }
+    if v.get_view("diagnostics.button") is .Some(x) { s.count = x.as_bool() ?? s.count }
+    if v.get_view("global_lsp_settings") is .Some(x) { if x.get_view("button") is .Some(b) { s.servers = b.as_bool() ?? s.servers } }
+    if v.get_view("git.blame.editorDecoration.enabled") is .Some(x) { s.blame = x.as_bool() ?? s.blame }
+    if v.get_view("problems.visibility") is .Some(x) { s.problems = x.as_bool() ?? s.problems }
+    if v.get_view("editor.parameterHints.enabled") is .Some(x) { s.auto_hint = x.as_bool() ?? s.auto_hint }
+    if v.get_view("toolbar") is .Some(x) { if x.get_view("selections_menu") is .Some(b) { s.selections = b.as_bool() ?? s.selections } }
+    if word(v, "editor.lineNumbers") is .Some(x) { s.numbers = x != "off" }
+    if word(v, "editor.inlayHints.enabled") is .Some(x) { s.hints = x == "on" }
+    if word(v, "terminal.external.osxExec") is .Some(x) { s.console = x }
+    if v.get_view("i18n") is .Some(x) { s.i18n = bolt.label.read_settings(x) }
+    if v.get_view("iconify") is .Some(x) { s.iconify = x.as_bool() ?? s.iconify }
+    if v.get_view("limit_content_width") is .Some(x) { s.limit_page = x.as_bool() ?? s.limit_page }
+    // Only `false` turns it off: there is also `configuredByTheme`.
+    if v.get_view("editor.semanticHighlighting.enabled") is .Some(x) { s.semantic = x.as_bool() ?? true }
+    if v.get_view("files.trimTrailingWhitespace") is .Some(x) { s.trim = x.as_bool() ?? s.trim }
+    if v.get_view("files.insertFinalNewline") is .Some(x) { s.last_break = x.as_bool() ?? s.last_break }
+    if word(v, "files.autoSave") is .Some(x) { s.autosave = x != "off" }
+    if v.get_view("editor.codeActionsOnSave") is .Some(x) { if word(x, "source.fixAll") is .Some(w) { s.fix = match w { "explicit" => .Explicit, "never" => .Never, _ => .Always } } }
+    formatting(v, "", mut s)
+    match v { .Object { keys, values } => for i in 0..keys.len() { if keys[i].starts_with("[") { formatting(values[i], keys[i], mut s) } }, _ => () }
+    s
+}
+
+priv fn formatting(v: std.json.Value, langs: str, mut s: Settings) {
+    if v.get_view("editor.formatOnSave") is .Some(x) { if x.as_bool() is .Some(on) { s.format.push((langs.clone(), on)) } }
+    if word(v, "editor.wordWrap") is .Some(x) { s.wrap.push((langs.clone(), x != "off")) }
+    if word(v, "editor.defaultFormatter") is .Some(id) { s.formatters.push((langs.clone(), id)) }
+}
+
+/// What is said of a language counts more than what is said of all. `[css][scss]` is about both.
+pub fn Settings.formats(s: Settings, lang: str) -> bool {
+    let out = false
+    for x in s.format { if x.0.is_empty() { out = x.1 } }
+    for x in s.format { if x.0.contains("[$lang]") { out = x.1 } }
+    out
+}
+
+/// Markdown and plain text, which has no language, have a rule of their own, which only `[markdown]` and `[plaintext]` change. So do VS Code and Bolt.
+pub fn Settings.wraps(s: Settings, lang: str) -> bool {
+    let out = false
+    for x in s.wrap { if x.0.is_empty() { out = x.1 } }
+    if lang == "markdown" || lang.is_empty() { out = true }
+    for x in s.wrap { if x.0.contains(if lang.is_empty() { "[plaintext]" } else { "[$lang]" }) { out = x.1 } }
+    out
+}
+
+pub fn Settings.formatter(s: Settings, lang: str) -> str {
+    let out = ""
+    for x in s.formatters { if x.0.is_empty() { out = x.1.clone() } }
+    for x in s.formatters { if x.0.contains("[$lang]") { out = x.1.clone() } }
+    out
+}
+
+priv fn word(v: std.json.Value, key: str) -> Option<str> {
+    let x = v.get_view(key)?
+    x.as_str()
+}
+
+priv fn number(v: std.json.Value, key: str, other: f32, least: f32, most: f32) -> f32 {
+    let x = v.get_view(key) ?? return other
+    std.num.clamp((x.as_f64() ?? other.to_f64()).to_f32(), least, most)
+}
+
+pub fn read_keys(text: str) -> Vec<Key> fails { std.json.Bad } {
+    let v = std.json.Value.parse_bytes(plain(text))?
+    let out: Vec<Key> = []
+    let i: u64 = 0
+    while v.at_view(i) is .Some(x) {
+        i += 1
+        let keys = canon(word(x, "key") ?? continue)
+        let command = word(x, "command") ?? ""
+        // The last line about some keys is the one that counts.
+        out.retain { o => o.keys != keys }
+        out.push(Key { keys, command: if command.starts_with("-") { "" } else { command } })
+    }
+    out
+}
+
+/// `Shift+Cmd+P` as `shift+cmd+p`: the order is VS Code's.
+fn canon(keys: str) -> str { std.text.join([canon_one(k) for k in keys.trim().split(" ") if !k.is_empty()], " ") }
+
+fn canon_one(keys: str) -> str {
+    let m = ui.Mods {}
+    let key = ""
+    for part in keys.lower().split("+") {
+        match part.trim() {
+            "ctrl" => m.ctrl = true
+            "shift" => m.shift = true
+            "alt" | "option" => m.opt = true
+            "cmd" | "meta" => m.cmd = true
+            other => key = other.clone()
+        }
+    }
+    joined(m, key)
+}
+
+fn joined(m: ui.Mods, key: str) -> str { "${if m.ctrl { "ctrl+" } else { "" }}${if m.shift { "shift+" } else { "" }}${if m.opt { "alt+" } else { "" }}${if m.cmd { "cmd+" } else { "" }}$key" }
+
+/// The names of the keys that aren't letters, and their signs in the menus.
+const NAMED: [(str, str); 14] = [("up", "↑"), ("down", "↓"), ("left", "←"), ("right", "→"), ("enter", "↩"), ("tab", "⇥"), ("escape", "⎋"), ("backspace", "⌫"), ("space", "␣"), ("delete", "⌦"), ("home", "↖"), ("end", "↘"), ("pageup", "⇞"), ("pagedown", "⇟")]
+
+pub fn name_of(key: ui.KeyIn, m: ui.Mods) -> str {
+    let name = match key {
+        .Up => "up", .Down => "down", .Left => "left", .Right => "right", .Enter => "enter", .Tab => "tab", .Escape => "escape"
+        .Backspace => "backspace", .Space => "space", .Delete => "delete", .Home => "home", .End => "end", .PageUp => "pageup", .PageDown => "pagedown"
+        .F { n } => "f$n"
+        .Char { ch } => { let s = ""; std.text.push_char(mut s, std.text.Char(ch)); s.lower() }
+        _ => ""
+    }
+    joined(m, name)
+}
+
+/// `⇧⌘P` as `shift+cmd+p`.
+pub fn from_signs(signs: str) -> str {
+    let m = ui.Mods {}
+    let key = ""
+    for c in signs.chars() {
+        let s = ""
+        std.text.push_char(mut s, std.text.Char(c))
+        match s {
+            "⌃" => m.ctrl = true
+            "⇧" => m.shift = true
+            "⌥" => m.opt = true
+            "⌘" => m.cmd = true
+            _ => key.push(s)
+        }
+    }
+    for n in NAMED { if n.1 == key { key = n.0.clone() } }
+    joined(m, key.lower())
+}
+
+/// `shift+cmd+p` as `⇧⌘P`.
+pub fn to_signs(keys: str) -> str {
+    let out = ""
+    for part in keys.replace(" ", "+ +").split("+") {
+        let sign = match part { "ctrl" => "⌃", "shift" => "⇧", "alt" => "⌥", "cmd" => "⌘", _ => part.upper() }
+        for n in NAMED { if n.0 == part { sign = n.1.clone() } }
+        out.push(sign)
+    }
+    out
+}
+
+/// `alt+left` as the key and what is held with it. `None` for a name that is no key.
+pub fn key_of(keys: str) -> Option<(ui.KeyIn, ui.Mods)> {
+    let m = ui.Mods {}
+    let key: Option<ui.KeyIn> = .None
+    for part in keys.split("+") {
+        match part {
+            "ctrl" => m.ctrl = true
+            "shift" => m.shift = true
+            "alt" => m.opt = true
+            "cmd" => m.cmd = true
+            "up" => key = .Some(.Up)
+            "down" => key = .Some(.Down)
+            "left" => key = .Some(.Left)
+            "right" => key = .Some(.Right)
+            "enter" => key = .Some(.Enter)
+            "tab" => key = .Some(.Tab)
+            "escape" => key = .Some(.Escape)
+            "backspace" => key = .Some(.Backspace)
+            "space" => key = .Some(.Space)
+            "delete" => key = .Some(.Delete)
+            "home" => key = .Some(.Home)
+            "end" => key = .Some(.End)
+            "pageup" => key = .Some(.PageUp)
+            "pagedown" => key = .Some(.PageDown)
+            _ => {
+                if part.len() > 1 && part.starts_with("f") { let n = std.num.parse_u64(part[1..part.len()]) ?? 0; if n >= 1 && n <= 12 { key = .Some(.F { n: n.to_u8() }); continue } }
+                for c in part.chars() { key = .Some(.Char { ch: c }) }
+            }
+        }
+    }
+    let k = key?
+    .Some((k, m))
+}
+
+/// VS Code's names for what the text does with its own keys: a key bound to one of them is taken for these.
+const TEXT: [(str, str); 40] = [
+    ("undo", "cmd+z"), ("redo", "shift+cmd+z"), ("editor.action.selectAll", "cmd+a"), ("editor.action.addSelectionToNextFindMatch", "cmd+d"),
+    ("editor.action.clipboardCutAction", "cmd+x"), ("editor.action.clipboardCopyAction", "cmd+c"), ("editor.action.clipboardPasteAction", "cmd+v"),
+    ("editor.action.triggerSuggest", "ctrl+space"), ("cursorLeft", "left"), ("cursorRight", "right"), ("cursorUp", "up"), ("cursorDown", "down"),
+    ("cursorLeftSelect", "shift+left"), ("cursorRightSelect", "shift+right"), ("cursorUpSelect", "shift+up"), ("cursorDownSelect", "shift+down"),
+    ("cursorWordLeft", "alt+left"), ("cursorWordEndRight", "alt+right"), ("cursorWordLeftSelect", "shift+alt+left"), ("cursorWordEndRightSelect", "shift+alt+right"),
+    ("cursorHome", "cmd+left"), ("cursorEnd", "cmd+right"), ("cursorHomeSelect", "shift+cmd+left"), ("cursorEndSelect", "shift+cmd+right"),
+    ("cursorTop", "cmd+up"), ("cursorBottom", "cmd+down"), ("cursorPageUp", "pageup"), ("cursorPageDown", "pagedown"),
+    ("deleteLeft", "backspace"), ("deleteRight", "delete"), ("deleteWordLeft", "alt+backspace"), ("deleteWordRight", "alt+delete"),
+    ("deleteAllLeft", "cmd+backspace"), ("deleteAllRight", "ctrl+k"), ("cursorWordPartLeft", "ctrl+alt+left"), ("cursorWordPartRight", "ctrl+alt+right"),
+    ("cursorWordPartLeftSelect", "ctrl+shift+alt+left"), ("cursorWordPartRightSelect", "ctrl+shift+alt+right"), ("deleteWordPartLeft", "ctrl+alt+backspace"), ("deleteWordPartRight", "ctrl+alt+delete"),
+]
+
+/// The keys that a command of the text stands for.
+pub fn text_keys(command: str) -> Option<(ui.KeyIn, ui.Mods)> {
+    for t in TEXT { if t.0 == command { return key_of(t.1) } }
+    .None
+}

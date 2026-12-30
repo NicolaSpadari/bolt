@@ -1,0 +1,127 @@
+/// Signature help from the real servers; run `npm ci` in `servers` first.
+namespace bolt.hints_tests
+
+fn event(move kind: ui.InputKind) -> bolt.app.Msg { .Input(ui.InputEvent { kind: move kind, x: 0.0, y: 0.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, mods: ui.Mods {}, time_ns: 0 }) }
+fn key(k: ui.KeyIn) -> bolt.app.Msg { event(.Key { key: k, repeat: false }) }
+
+/// The picked signature, with its active parameter in square brackets.
+fn shown(a: bolt.app.App) -> str {
+    let .Some(h) = a.hint.help else { return "" }
+    let s = h.signs[h.pick].label
+    let p = h.active() ?? return s.clone()
+    "${s[0..p.from]}[${s[p.from..p.to]}]${s[p.to..s.len()]}"
+}
+
+fn typed(mut a: bolt.app.App, text: str) needs { bolt.syntax.Sitter, std.sys.Fs } { for i in 0..text.len() { bolt.app.update(mut a, event(.Text { text: text[i..i + 1].clone() })) } }
+
+/// Lays the box out as the window would.
+fn laid(mut a: bolt.app.App) -> str needs { bolt.syntax.Sitter, std.sys.Fs } {
+    let words = a.read_hint()
+    a.lay_hint([w.0.len().to_f32() * 7.0 for w in words])
+    let out = ""
+    for l in a.hint.sheet.lines { for b in l.bits { out.push(b.piece.text) }; out.push("\n") }
+    out
+}
+
+const VUE: str = """
+<script setup lang="ts">
+/** Adds.
+ * @param first the first one
+ */
+function add(first: number, second: string): string { return second + first }
+const x = |
+</script>
+
+<template>
+  <p :title="">a</p>
+</template>
+"""
+
+test "the signature of a call follows what is typed, in the script and in the template of a Vue file" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live } {
+        if !std.sys.Fs.exists("servers/node_modules")? { return }
+        let t = std.r#test.TempDir.with_prefix("bolt")?
+        let link = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.path.resolve(link)?
+        bolt.symbols_tests.project(dir)?
+        std.sys.write_text("$dir/a.vue", VUE.replace("|", ""))?
+        let theme = bolt.theme.load(std.sys.Fs.read("assets/themes/bolt_dark.json")?)?
+        let engine = bolt.syntax.Engine.new("assets/languages", theme.names)
+        let a = bolt.app.App { settings: bolt.settings.Settings { autosave: false }, theme: move theme, engine: move engine, root: dir.clone() }
+        a.open("$dir/a.vue")?
+        let mail = bolt.mail.Mail.open<bolt.mail.News>()?
+        defer bolt.mail.Mail.close(move mail)
+        let l = bolt.servers.Links.new()
+        defer bolt.servers.Links.close(move l)
+        assert bolt.servers_tests.wait(mut a, mut l, mail, { a => !a.files[0].symbols.is_empty() && a.servers.view_of().any({ s => s.name == "vtsls" && s.phase is .Ready }) })
+        a.files[0].doc.carets = [bolt.doc.Caret.at(VUE.find("|")?)]
+        typed(mut a, "add(")
+        assert bolt.servers_tests.wait(mut a, mut l, mail, { a => shown(a).starts_with("add([first: number]") })
+        let box = laid(mut a)
+        assert box.contains("add(first: number, second: string): string") && box.contains("the first one") && box.contains("Adds.")
+        assert a.hint_box().is_some()
+        typed(mut a, "1, ")
+        assert bolt.servers_tests.wait(mut a, mut l, mail, { a => shown(a).starts_with("add(first: number, [second: string])") })
+        // Past the end of the call it goes by itself.
+        a.menu.open = false
+        typed(mut a, "'a')")
+        assert bolt.servers_tests.wait(mut a, mut l, mail, { a => a.hint.help.is_none() })
+        let at = (std.text.from_utf8_slice(a.files[0].doc.text.bytes.view_of()) ?? "").find("title=\"")? + 7
+        a.files[0].doc.carets = [bolt.doc.Caret.at(at)]
+        typed(mut a, "add(")
+        assert bolt.servers_tests.wait(mut a, mut l, mail, { a => shown(a).starts_with("add([first: number]") })
+        a.menu.open = false
+        bolt.app.update(mut a, key(.Escape))
+        assert a.hint.help.is_none()
+        bolt.app.update(mut a, .Run(.ShowHint))
+        assert bolt.servers_tests.wait(mut a, mut l, mail, { a => shown(a).starts_with("add([first: number]") })
+        // Control and the bar ask for the completions and for this.
+        bolt.app.update(mut a, key(.Escape))
+        assert a.hint.help.is_none()
+        bolt.app.update(mut a, .Input(ui.InputEvent { kind: .Key { key: .Space, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, mods: ui.Mods { ctrl: true }, time_ns: 0 }))
+        assert bolt.servers_tests.wait(mut a, mut l, mail, { a => shown(a).starts_with("add([first: number]") && a.menu.open })
+    }
+}
+
+test "the arrows go through the overloads, and the server keeps the picked one" {
+    provide { std.sys.Host, bolt.syntax.Sitter, std.os.Libc, std.sys.ProcSys, std.sys.Threads.Live } {
+        if !std.sys.Fs.exists("servers/node_modules")? { return }
+        let t = std.r#test.TempDir.with_prefix("bolt")?
+        let link = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.path.resolve(link)?
+        bolt.symbols_tests.project(dir)?
+        let text = "function f(a: number): void\nfunction f(a: string, b: number): void\nfunction f(a: any, b?: any) {}\nf()\n"
+        std.sys.write_text("$dir/a.ts", text)?
+        let theme = bolt.theme.load(std.sys.Fs.read("assets/themes/bolt_dark.json")?)?
+        let engine = bolt.syntax.Engine.new("assets/languages", theme.names)
+        let a = bolt.app.App { settings: bolt.settings.Settings { autosave: false }, theme: move theme, engine: move engine, root: dir.clone() }
+        a.open("$dir/a.ts")?
+        let mail = bolt.mail.Mail.open<bolt.mail.News>()?
+        defer bolt.mail.Mail.close(move mail)
+        let l = bolt.servers.Links.new()
+        defer bolt.servers.Links.close(move l)
+        assert bolt.servers_tests.wait(mut a, mut l, mail, { a => !a.files[0].symbols.is_empty() })
+        let head = text.len() - 2
+        a.files[0].doc.carets = [bolt.doc.Caret.at(head)]
+        bolt.app.update(mut a, .Run(.ShowHint))
+        assert bolt.servers_tests.wait(mut a, mut l, mail, { a => shown(a) == "f([a: number]): void" })
+        assert laid(mut a).starts_with("↑1/2↓  f(")
+        bolt.app.update(mut a, key(.Down))
+        assert shown(a) == "f([a: string], b: number): void"
+        assert a.files[0].doc.main().head == head
+        // The answer to what is typed keeps the overload.
+        typed(mut a, "g")
+        a.menu.open = false
+        assert bolt.servers_tests.wait(mut a, mut l, mail, { a => a.hint.due == 0 && a.hint.left == 0 })
+        assert shown(a) == "f([a: string], b: number): void"
+        // With the completions open the arrows are theirs.
+        a.menu = bolt.app.Menu {}
+        bolt.app.update(mut a, key(.Down))
+        assert shown(a) == "f([a: number]): void"
+        // Leaving the text closes it.
+        bolt.app.update(mut a, .Run(.Files))
+        assert a.hint.help.is_none()
+    }
+}

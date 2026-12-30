@@ -1,0 +1,48 @@
+/// The language of a text without a name.
+namespace bolt.guess_tests
+
+fn of(s: str) -> str { bolt.syntax.guess(std.bytes.of_str(s), "") }
+
+test "a text shows its language" {
+    assert of("import { ref } from 'vue'\n\nconst a = ref(1)\nfunction b() {\n  return a.value\n}\n") == "tsx"
+    assert of("interface User {\n  name: string\n  age: number\n}\nconst u: User = { name: 'a', age: 1 }\n") == "typescript"
+    assert of("export const load = async (id: number): Promise<User> => {\n  return await get(id)\n}\n") == "typescript"
+    assert of("{\n  \"name\": \"x\",\n  \"private\": true\n}") == "json"
+    assert of("[{ \"a\": 1 }, { \"b\": [1, 2] }]") == "json"
+    assert of("<template>\n  <div>{{ a }}</div>\n</template>\n<script setup>\nconst a = 1\n</script>") == "vue"
+    assert of("<!DOCTYPE html>\n<html><body></body></html>") == "html"
+    assert of("<div class=\"a\">\n  <p>text</p>\n</div>") == "html"
+    assert of(".button {\n  color: red;\n  padding: 4px;\n}\n@media print {\n  .button { display: none; }\n}") == "css"
+    assert of("$$main: #fff;\n.a {\n  color: $$main;\n  &:hover { color: red; }\n}") == "scss"
+    assert of("# Title\n\nSome text with a [link](https://a.b).\n\n## Part\n\n- one\n- two\n") == "markdown"
+    assert of("services:\n  web:\n    image: nginx\n    ports:\n      - 80\n") == "yaml"
+    assert of("[package]\nname = \"x\"\nversion = \"1.0\"\n") == "toml"
+    assert of("#!/bin/sh\nset -e\nls -la\n") == "bash"
+    assert of("export A=1\ncd src\nnpm install\nif [ -f x ]; then\n  echo ok\nfi\n") == "bash"
+    assert of("FROM node:22\nWORKDIR /app\nCOPY . .\nRUN npm ci\n") == "dockerfile"
+}
+
+test "prose, short texts and doubts stay as they are" {
+    for s in ["const a = 1", "Dear all,\nlet me know what you think of it.\nThanks\nNicola", "one two three four five six seven\neight nine: ten eleven", "buy milk\n- eggs\n- bread\ncall the dentist"] { assert of(s) == "" }
+    // A name given before stays, unless another is clearly better.
+    assert bolt.syntax.guess(std.bytes.of_str("some words that tell nothing at all"), "yaml") == "yaml"
+}
+
+test "a new text changes language a moment after it was written" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let a = bolt.files_tests.app("")
+        a.open("untitled:Untitled-1")?
+        bolt.files_tests.key(mut a, .Char { ch: 'a' }, true)
+        a.paste("interface User {\n  name: string\n}\n")
+        a.settle()
+        assert a.files[0].lang == "" && a.next_guess().is_some()
+        a.files[0].guess_at = 1
+        bolt.app.update(mut a, .Blink)
+        assert a.files[0].lang == "typescript" && a.next_guess().is_none()
+        // What the user chose stays.
+        a.speak(0, "css")
+        a.paste("interface User {\n  name: string\n}\n")
+        a.settle()
+        assert a.next_guess().is_none() && a.files[0].lang == "css"
+    }
+}

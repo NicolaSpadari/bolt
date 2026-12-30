@@ -1,0 +1,554 @@
+/// The page of a Markdown text, in a tab beside it: following what is typed, scrolling the two together, links, images, searching. The
+/// rules are those of VS Code's preview, but for its toolbar, which is Bolt's.
+namespace bolt.app
+
+/// How long after a change the page is made again.
+const PAGE_NS: u64 = 300_000_000
+pub const PAGE_TOP: f32 = 14.0
+const PAGE_SIDE: f32 = 26.0
+const PAGE_MOST: f32 = 800.0
+const TOOL: f32 = 24.0
+const WORDS: u64 = 50_000
+
+/// `line` of the text is at the top. `laid` is the number of the layout, new with every one; zero is none yet.
+pub struct Page {
+    pub line: f32 = 0.0
+    /// It shows the active file, whichever that is.
+    pub follows: bool = false
+    pub top: f32 = 0.0
+    pub sheet: bolt.page.Sheet = bolt.page.Sheet {}
+    pub laid: u64 = 0
+    /// The match that is shown, in what can be searched.
+    pub found: bolt.doc.Caret = bolt.doc.Caret { anchor: 0, head: 0 }
+    /// What is selected, in the same text.
+    pub picked: bolt.doc.Caret = bolt.doc.Caret { anchor: 0, head: 0 }
+    blocks: Vec<bolt.page.Block> = []
+    /// The version of the text that was read, and when to read the next one; zero is not now.
+    read: Option<u64> = .None
+    due: u64 = 0
+    /// The width, the size of the text and the images it was laid for.
+    fit: Option<(f32, f32, u64)> = .None
+    /// The layout that was searched last.
+    sought: u64 = 0
+    /// Where the text and the page were when they last agreed.
+    text_was: f32 = -1.0
+    top_was: f32 = 0.0
+}
+
+/// What the pages share: the stops of the words, by face, size and word; the images.
+pub struct Pages {
+    widths: Map<str, Vec<f32>> = Map.new()
+    pub shots: Vec<(str, Picture)> = []
+    /// The images of the web still to be asked for, and how many are on their way.
+    fetches: Vec<str> = []
+    fetching: u64 = 0
+    /// Grows with every image that comes.
+    seen: u64 = 0
+    count: u64 = 0
+    pub on_link: bool = false
+    /// The button under the pointer: the pane, and which.
+    pub tool: Option<(u64, u64)> = .None
+}
+
+/// The extensions that VS Code takes for Markdown.
+fn is_markdown(path: str) -> bool { match (std.path.extension(path) ?? "").lower() { "md" | "mkd" | "mdwn" | "mdown" | "markdown" | "markdn" | "mdtxt" | "mdtext" => true, _ => false } }
+
+fn is_svg(path: str) -> bool { (std.path.extension(path) ?? "").lower() == "svg" }
+
+/// Whether pane `p` shows a page.
+pub fn App.on_page(a: App, p: u64) -> bool { a.panes[p].active < a.panes[p].tabs.len() && a.panes[p].tabs[a.panes[p].active].page.is_some() }
+
+fn paged(path: str) -> bool { is_markdown(path) || is_svg(path) }
+
+fn App.has_page(a: App) -> bool { !a.files.is_empty() && !a.files[a.here()].is_ghost() && paged(a.files[a.here()].path) }
+
+/// Opens the page of the active file, in this pane or in the one beside it. On a page it goes back to the text.
+fn App.show_page(mut a: App, side: bool) {
+    if !a.has_page() { return }
+    let file = a.here()
+    let path = a.files[file].path.clone()
+    let from = a.pane
+    if a.on_page(from) { if !side { a.effects.push(.Open { path, keep: true, line: 0, col: 0 }) }; return }
+    let line = a.top_line(from)
+    let p = from
+    if side {
+        a.park()
+        if a.panes.len() > 1 { p = a.beyond(true) } else { p = a.panes.len(); a.panes.push(Pane {}); let _ = a.grid.split(from, .Right, p) }
+    }
+    if a.tab_in(p, "preview:$path") is .Some(old) { a.show_in(p, old); return }
+    a.add_page(p, file, Page { line })
+}
+
+fn App.add_page(mut a: App, p: u64, file: u64, move g: Page) {
+    a.park()
+    let at = if a.panes[p].tabs.is_empty() { 0 } else { a.panes[p].active + 1 }
+    let _ = try a.panes[p].tabs.insert(at, Tab { file, page: .Some(move g) })
+    a.show_in(p, at)
+}
+
+fn Tab.follows(t: Tab) -> bool { if t.page is .Some(g) { g.follows } else { false } }
+
+/// Opens the page that follows the active file in this pane, or shows the one that is there. The rules are Bolt's.
+fn App.show_following(mut a: App) {
+    if !a.has_page() { return }
+    if a.panes[a.pane].tabs.view_of().find_index({ t => t.follows() }) is .Some(i) { a.show(i); return }
+    a.add_page(a.pane, a.here(), Page { follows: true, line: a.line_shown() })
+}
+
+/// The line at the top of the active tab, a text or a page.
+fn App.line_shown(a: App) -> f32 { if a.panes[a.pane].tabs[a.panes[a.pane].active].page is .Some(g) { g.line } else { a.top_line(a.pane) } }
+
+/// The pages that follow go to the active file when it is Markdown; what isn't leaves them where they are.
+fn App.follow_active(mut a: App) needs { bolt.syntax.Sitter } {
+    if !a.has_page() || a.panes[a.pane].tabs[a.panes[a.pane].active].diff { return }
+    for p in 0..a.panes.len() { for i in 0..a.panes[p].tabs.len() {
+        // The active one follows nobody.
+        let now = a.here()
+        let old = a.panes[p].tabs[i].file
+        if old == now || !a.panes[p].tabs[i].follows() { continue }
+        let key = a.path_of(p, i)
+        a.panes[p].tabs[i] = Tab { file: now, page: .Some(Page { follows: true, line: a.line_shown() }) }
+        let new = a.path_of(p, i)
+        for r in mut a.recent { if r == key { r = new.clone() } }
+        a.release(old)
+        a.name_tabs()
+    } }
+}
+
+/// The line at the top of the text in pane `p`, with how much of it has gone.
+fn App.top_line(a: App, p: u64) -> f32 {
+    let t = a.panes[p].tabs[a.panes[p].active]
+    let rows = t.top / a.settings.line_height
+    let (line, nth) = t.folds.spot(rows.to_u64())
+    line.to_f32() + (nth.to_f32() + rows - rows.to_u64().to_f32()) * a.settings.line_height / a.line_h(p, line)
+}
+
+/// Where the page is in pane `f`: its left edge and its width.
+pub fn App.page_room(a: App, f: Frame) -> (f32, f32) {
+    let room = f.text.w - BAR_W
+    let w = std.num.max(room - PAGE_SIDE * 2.0, 60.0)
+    if a.settings.limit_page { w = std.num.min(w, PAGE_MOST) }
+    (std.f32.round(f.text.x + (room - w) / 2.0), w)
+}
+
+fn App.toggle_width(mut a: App) {
+    if a.files.is_empty() || !a.on_page(a.pane) { return }
+    a.settings.limit_page = !a.settings.limit_page
+    a.effects.push(.Set("limit_content_width", if a.settings.limit_page { "true" } else { "false" }))
+}
+
+// ---- making it ----
+
+fn App.page_sizes(a: App) -> bolt.page.Sizes { bolt.page.Sizes { base: a.settings.font_size, line: std.f32.round(a.settings.font_size * 22.0 / 14.0), code: a.settings.line_height - 3.0 } }
+
+/// Whether the page in pane `p` has to be laid out now.
+pub fn App.page_waits(a: App, p: u64) -> bool {
+    let .Some(g) = a.panes[p].tabs.get_view(a.panes[p].active) else { return false }
+    let .Some(g) = g.page else { return false }
+    let (_, w) = a.page_room(a.frame_of(p))
+    g.laid == 0 || g.due > 0 && std.perf.now_ns() >= g.due || g.fit != .Some((w, a.settings.font_size, a.pages.seen))
+}
+
+/// When the next page is to be made again.
+pub fn App.next_page(a: App) -> Option<u64> {
+    let least: Option<u64> = .None
+    for p in 0..a.panes.len() { if a.on_page(p) { if a.panes[p].tabs[a.panes[p].active].page is .Some(g) { if g.due > 0 { least = .Some(std.num.min(least ?? g.due, g.due)) } } } }
+    least
+}
+
+fn word_key(p: bolt.hover.Piece, word: str, size: f32) -> str { "${bolt.view.face_of(p)} $size $word" }
+
+fn letter(c: u32) -> str { let out = ""; std.text.push_char(mut out, std.text.Char(c)); out }
+
+/// Reads the text of the page in pane `p`. Answers the words and the letters whose width isn't known: text, size and face.
+pub fn App.read_page(mut a: App, p: u64) -> Vec<(str, f32, u8)> needs { bolt.syntax.Sitter, std.sys.Fs } {
+    let i = a.panes[p].active
+    let .Some(g) = std.mem.take(mut a.panes[p].tabs[i].page) else { return [] }
+    let t = a.panes[p].tabs[i].file
+    if g.laid == 0 || g.due > 0 {
+        g.due = 0
+        g.read = .Some(a.files[t].doc.version)
+        let old = std.mem.take(mut g.blocks)
+        // An SVG is a page with one image, drawn from the text as it is now.
+        let drawn = if is_svg(a.files[t].path) { "svg:${a.files[t].path}" } else { "" }
+        if !drawn.is_empty() {
+            if !a.pages.shots.view_of().any({ s => s.0 == drawn }) { a.pages.shots.push((drawn.clone(), Picture {})) }
+            a.asks.push(.Shown { path: drawn.clone(), data: a.files[t].doc.text.bytes.clone() })
+        }
+        g.blocks = bolt.page.read(if !drawn.is_empty() { "![This image can't be shown](svg)" } else { std.text.from_utf8_slice(a.files[t].doc.text.bytes.view_of()) ?? "" })
+        let dir = std.path.parent(a.files[t].path) ?? ""
+        for b in mut g.blocks {
+            if b.kind is .Code {
+                // Only code that has changed is colored again.
+                if old.view_of().find_index({ o => o.kind is .Code && o.code == b.code && o.lang == b.lang }) is .Some(k) { b.rows = old[k].rows.clone() } else { b.rows = a.color(b.code, b.lang) }
+            }
+            for x in mut b.pieces { if !drawn.is_empty() && !x.image.is_empty() { x.image = drawn.clone() } else { a.find_image(mut x, dir) } }
+        }
+    }
+    if a.pages.widths.len() > WORDS { a.pages.widths = Map.new() }
+    let out: Vec<(str, f32, u8)> = []
+    let base = a.settings.font_size
+    for b in g.blocks { b.each() { x =>
+        if x.code { return }
+        let size = bolt.page.size_of(x, base)
+        for w in bolt.hover.words(x.text) {
+            let key = word_key(x, w, size)
+            if a.pages.widths.contains(key) { continue }
+            a.pages.widths.insert(move key, [])
+            out.push((w.clone(), size, bolt.view.face_of(x)))
+            for c in w.chars() {
+                let one = letter(c)
+                let key = word_key(x, one, size)
+                if !a.pages.widths.contains(key) { a.pages.widths.insert(move key, []); out.push((move one, size, bolt.view.face_of(x))) }
+            }
+        }
+    } }
+    a.panes[p].tabs[i].page = .Some(move g)
+    out
+}
+
+/// Images are read from the disk or taken from the web; one of any other kind is only its text, as a link.
+fn App.find_image(mut a: App, mut x: bolt.hover.Piece, dir: str) {
+    if x.image.is_empty() { return }
+    let web = bolt.page.on_web(x.image)
+    if web { if x.text.is_empty() { x.text = "image" } } else if scheme(x.image) { x.ink = .Link; if x.url.is_empty() { x.url = x.image.clone() }; if x.text.is_empty() { x.text = "image" }; x.image = ""; return } else { x.image = a.linked(x.image, dir).0 }
+    let path = x.image.clone()
+    if a.pages.shots.view_of().any({ s => s.0 == path }) { return }
+    a.pages.shots.push((path.clone(), Picture {}))
+    if web { a.pages.fetches.push(path) } else { a.asks.push(.Picture(path)) }
+}
+
+/// The next image to take from the web, when there aren't enough on their way.
+pub fn App.next_fetch(mut a: App) -> Option<str> {
+    if a.pages.fetching >= bolt.web.HANDS { return .None }
+    let url = a.pages.fetches.try_remove(0)?
+    a.pages.fetching += 1
+    .Some(move url)
+}
+
+/// It has come. The page may be closed by now.
+pub fn App.take_fetched(mut a: App, url: str, move data: Vec<u8>) {
+    a.pages.fetching -= 1
+    if a.pages.shots.view_of().any({ s => s.0 == url }) { a.asks.push(.Shown { path: url.clone(), data: move data }) }
+}
+
+/// `https:`, `mailto:`, `data:`: not a path.
+fn scheme(url: str) -> bool {
+    let colon = url.find(":") ?? return false
+    colon > 1 && !url[0..colon].clone().contains("/")
+}
+
+/// The file a link means, and what is after its `#`. One that starts with a slash is counted from the project, as in VS Code.
+fn App.linked(a: App, url: str, dir: str) -> (str, str) {
+    let hash = url.find("#") ?? url.len()
+    let path = url[0..std.num.min(url.find("?") ?? hash, hash)].clone()
+    let plain = bolt.lsp.path_of("file://${if path.starts_with("/") { path.clone() } else { "/$path" }}")
+    let whole = if path.starts_with("/") { "${a.root}$plain" } else { "$dir$plain" }
+    (std.path.normalize(whole), if hash < url.len() { url[hash + 1..url.len()].clone() } else { "" })
+}
+
+/// `widths` are the answers to `read_page`.
+pub fn App.lay_page(mut a: App, p: u64, asked: Vec<(str, f32, u8)>, widths: Vec<f32>) {
+    for k in 0..widths.len() { a.pages.widths.insert("${asked[k].2} ${asked[k].1} ${asked[k].0}", [widths[k]]) }
+    // Where the letters of a word end is reckoned from the width of each: to measure every beginning of every word would take too long.
+    for k in 0..widths.len() {
+        let ends: Vec<f32> = []
+        let whole: f32 = 0.0
+        for c in asked[k].0.chars() { whole += (a.pages.widths.get("${asked[k].2} ${asked[k].1} ${letter(c)}") ?? []).get(0) ?? 0.0; ends.push(whole) }
+        if ends.len() > 1 { a.pages.widths.insert("${asked[k].2} ${asked[k].1} ${asked[k].0}", [e * widths[k] / std.num.max(whole, 0.01) for e in ends]) }
+    }
+    let i = a.panes[p].active
+    let (_, w) = a.page_room(a.frame_of(p))
+    let s = a.page_sizes()
+    let .Some(g) = std.mem.take(mut a.panes[p].tabs[i].page) else { return }
+    let lines = a.files[a.panes[p].tabs[i].file].doc.text.lines()
+    let was = std.mem.take(mut g.sheet.plain)
+    g.sheet = bolt.page.lay(g.blocks, lines, w, s, { x =>
+        let size = bolt.page.size_of(x, s.base)
+        if !x.code { return a.pages.widths.get(word_key(x, x.text, size)) ?? [] }
+        let ends: Vec<f32> = []
+        let cells: u64 = 0
+        for c in x.text.chars() { cells += std.text.str_width(letter(c)); ends.push(cells.to_f32() * a.cell * size / s.base) }
+        ends
+    }, { path =>
+        let k = a.pages.shots.view_of().find_index({ s => s.0 == path }) ?? return .None
+        let p = a.pages.shots[k].1
+        if p.w > 0 { .Some((p.w.to_f32() / p.scale.to_f32(), p.h.to_f32() / p.scale.to_f32())) } else { .None }
+    })
+    if g.sheet.plain != was { g.picked = bolt.doc.Caret.at(0) }
+    a.pages.count += 1
+    g.laid = a.pages.count
+    g.fit = .Some((w, a.settings.font_size, a.pages.seen))
+    // What was at the top stays there.
+    g.top = if g.line > 0.0 { PAGE_TOP + g.sheet.y_of(g.line) } else { 0.0 }
+    g.top_was = g.top
+    a.panes[p].tabs[i].page = .Some(move g)
+    a.search_page(p, false)
+}
+
+/// An image a page waits for has come, or its next frame.
+fn App.take_shot(mut a: App, path: str, move new: Picture) {
+    let k = a.pages.shots.view_of().find_index({ s => s.0 == path }) ?? return
+    if a.pages.shots[k].1.w != new.w || a.pages.shots[k].1.h != new.h { a.pages.seen += 1 }
+    new.image = a.pages.shots[k].1.image
+    a.pages.shots[k].1 = move new
+}
+
+/// The images of a page that move, as far as they are on screen.
+fn App.moving_in(a: App, p: u64, g: Page, mut out: Vec<(str, u64)>) {
+    let high = a.frame_of(p).text.h
+    for s in g.sheet.shots {
+        let y = PAGE_TOP + s.at.y - g.top
+        if y + s.at.h <= 0.0 || y >= high { continue }
+        let k = a.pages.shots.view_of().find_index({ o => o.0 == s.path }) ?? continue
+        if a.pages.shots[k].1.next_at > 0 { out.push((s.path.clone(), a.pages.shots[k].1.next_at)) }
+    }
+}
+
+/// Every turn: a page whose text has changed is due, and the page and the text beside it follow each other.
+fn App.follow_pages(mut a: App) {
+    if !a.pages.shots.is_empty() && !a.panes.view_of().any({ p => p.tabs.view_of().any({ t => t.page.is_some() }) }) {
+        a.pages.fetches.clear()
+        for s in std.mem.take(mut a.pages.shots) {
+            if s.1.image is .Some(id) { a.unused.push(id) }
+            if !a.files.view_of().any({ f => f.path == s.0 }) { a.asks.push(.Still(s.0.clone())) }
+        }
+    }
+    for p in 0..a.panes.len() {
+        if !a.on_page(p) { continue }
+        let i = a.panes[p].active
+        let t = a.panes[p].tabs[i].file
+        let .Some(g) = std.mem.take(mut a.panes[p].tabs[i].page) else { continue }
+        // Counted from the first change: who goes on typing still sees the page move.
+        if g.laid > 0 && g.due == 0 && g.read != .Some(a.files[t].doc.version) { g.due = std.perf.now_ns() + PAGE_NS }
+        let beside = [q for q in 0..a.panes.len() if q != p && !a.on_page(q) && a.panes[q].tabs[a.panes[q].active].file == t].get_cloned(0)
+        let moved = g.laid > 0 && g.top != g.top_was
+        if beside is .Some(q) {
+            let line = a.top_line(q)
+            if line != g.text_was {
+                g.text_was = line
+                g.line = line
+                g.top = if line > 0.0 { PAGE_TOP + g.sheet.y_of(line) } else { 0.0 }
+            } else if moved {
+                g.line = g.sheet.line_at(g.top - PAGE_TOP)
+                let whole = std.num.min(g.line.to_u64(), a.files[t].doc.text.lines() - 1)
+                let (_, left) = a.scrolled(q)
+                a.scroll_to(q, a.line_y(q, whole) + (g.line - g.line.to_u64().to_f32()) * a.line_h(q, whole), left)
+                g.text_was = a.top_line(q)
+            }
+        } else if moved { g.line = g.sheet.line_at(g.top - PAGE_TOP) }
+        g.top_was = g.top
+        a.panes[p].tabs[i].page = .Some(move g)
+    }
+}
+
+// ---- using it ----
+
+/// Moves the page of pane `p`. Its last line can go up to the top, as in the text.
+fn App.scroll_page(mut a: App, p: u64, top: f32) {
+    let i = a.panes[p].active
+    let .Some(g) = std.mem.take(mut a.panes[p].tabs[i].page) else { return }
+    g.top = std.num.clamp(top, 0.0, std.num.max(g.sheet.h - PAGE_TOP, 0.0))
+    a.panes[p].tabs[i].page = .Some(move g)
+}
+
+/// The scrollbar's thumb of a page: its top and height.
+pub fn App.page_thumb(a: App, f: Frame, g: Page) -> (f32, f32) {
+    let most = std.num.max(g.sheet.h - PAGE_TOP, 1.0)
+    let h = std.num.max(f.text.h * f.text.h / (most + f.text.h), 25.0)
+    (f.text.y + std.num.min(g.top / most, 1.0) * (f.text.h - h), h)
+}
+
+/// The link under a point of pane `p`.
+fn App.page_link(a: App, p: u64, x: f32, y: f32) -> str {
+    let f = a.frame_of(p)
+    let .Some(g) = a.panes[p].tabs[a.panes[p].active].page else { return "" }
+    if !inside(f.text, x, y) || x > f.text.x + f.text.w - BAR_W { return "" }
+    let (left, _) = a.page_room(f)
+    let at = (x - left, y - f.text.y - PAGE_TOP + g.top)
+    for s in g.sheet.shots { if inside(s.at, at.0, at.1) { return s.url.clone() } }
+    bolt.hover.link_at(g.sheet.lines, at.0, at.1)
+}
+
+fn App.tool_at(a: App, p: u64, x: f32) -> Option<u64> {
+    let r = a.frame_of(p).crumbs
+    let from = r.x + r.w - 7.5 - TOOL * 2.0
+    if x < from || x >= from + TOOL * 2.0 { .None } else { .Some(((x - from) / TOOL).to_u64()) }
+}
+
+/// The buttons at the end of the path of a page, counted from the corner of pane `f`.
+pub fn tool_rect(f: Frame, k: u64) -> ui.Rect { ui.Rect { x: f.crumbs.x + f.crumbs.w - 7.5 - TOOL * (2 - k).to_f32() + 1.7, y: f.crumbs.y + 10.3, w: 20.6, h: 20.6 } }
+
+/// A click on the bar of the path. False when there is no page here.
+fn App.page_tool(mut a: App, x: f32) -> bool {
+    if !a.on_page(a.pane) { return false }
+    match a.tool_at(a.pane, x) {
+        .Some(0) => if a.panes[a.pane].find.open { a.close_find() } else { a.open_find(false) }
+        .Some(_) => a.toggle_width()
+        .None => ()
+    }
+    true
+}
+
+pub fn App.tool_tip(a: App) -> Option<(str, u64, u64)> {
+    let (p, k) = a.pages.tool?
+    if !a.on_page(p) { return .None }
+    .Some((if k == 0 { "Search" } else if a.settings.limit_page { "Full Width Content" } else { "Limit Content Width" }, p, k))
+}
+
+/// The pointer over the pages.
+fn App.page_move(mut a: App, x: f32, y: f32) {
+    a.pages.on_link = false
+    a.pages.tool = .None
+    let p = a.pane_at(x, y) ?? return
+    if !a.on_page(p) { return }
+    a.pages.on_link = !a.page_link(p, x, y).is_empty()
+    if inside(a.frame_of(p).crumbs, x, y) { if a.tool_at(p, x) is .Some(k) { a.pages.tool = .Some((p, k)) } }
+}
+
+/// The events of a page. False when the event is for a text.
+fn App.page_input(mut a: App, ev: ui.InputEvent) -> bool {
+    match ev.kind {
+        .Wheel { dy, .. } => {
+            let p = a.pane_at(ev.x, ev.y) ?? a.pane
+            let .Some(g) = a.panes[p].tabs[a.panes[p].active].page else { return false }
+            a.scroll_page(p, g.top + dy)
+            true
+        }
+        .Leave => { a.pages.tool = .None; a.pages.on_link = false; a.on_page(a.pane) }
+        _ => {
+            let f = a.frame()
+            let .Some(g) = a.panes[a.pane].tabs[a.panes[a.pane].active].page else { return false }
+            let (top, h) = a.page_thumb(f, g)
+            let most = std.num.max(g.sheet.h - PAGE_TOP, 0.0)
+            let page = f.text.h - 40.0
+            match ev.kind {
+                .Key { key, .. } => match key {
+                    .Up => a.scroll_page(a.pane, if ev.mods.cmd { 0.0 } else { g.top - 40.0 })
+                    .Down => a.scroll_page(a.pane, if ev.mods.cmd { most } else { g.top + 40.0 })
+                    .PageUp => a.scroll_page(a.pane, g.top - page)
+                    .PageDown => a.scroll_page(a.pane, g.top + page)
+                    .Space => a.scroll_page(a.pane, if ev.mods.shift { g.top - page } else { g.top + page })
+                    .Home => a.scroll_page(a.pane, 0.0)
+                    .End => a.scroll_page(a.pane, most)
+                    .Escape => if a.panes[a.pane].find.open { a.close_find() } else { a.pick_page(bolt.doc.Caret.at(0)) }
+                    .Char { ch } => if ev.mods.cmd && ch == 'a' { a.pick_page(bolt.doc.Caret { anchor: 0, head: g.sheet.plain.trim_end().len() }) } else if ev.mods.cmd && ch == 'c' && !g.picked.is_empty() {
+                        a.effects.push(.Copy(g.sheet.plain[g.picked.lo()..g.picked.hi()].clone()))
+                    }
+                    _ => ()
+                }
+                .Down { button: .Left, clicks } => {
+                    if !inside(f.text, ev.x, ev.y) { return true }
+                    if ev.x > f.text.x + f.text.w - BAR_W {
+                        let grab = if ev.y >= top && ev.y < top + h { ev.y - top } else { h / 2.0 }
+                        a.drag = .Bar(grab)
+                        a.scroll_page(a.pane, (ev.y - grab - f.text.y) / std.num.max(f.text.h - h, 1.0) * most)
+                        return true
+                    }
+                    let (left, _) = a.page_room(f)
+                    let y = ev.y - f.text.y - PAGE_TOP + g.top
+                    // Twice where there are no words goes to the text.
+                    if clicks == 2 && !g.sheet.on_words(ev.x - left, y) { a.leave_page(g.sheet.line_at(y).to_u64() + 1); return true }
+                    let at = g.sheet.at(ev.x - left, y)
+                    let c = if ev.mods.shift { bolt.doc.Caret { anchor: g.picked.anchor, head: at } } else if clicks == 1 { bolt.doc.Caret.at(at) } else if clicks == 2 { bolt.doc.Doc.new(std.bytes.of_str(g.sheet.plain)).word_at(at) } else { let (lo, hi) = g.sheet.paragraph(at); bolt.doc.Caret { anchor: lo, head: hi } }
+                    a.pick_page(c)
+                    a.drag = .Page(if ev.mods.shift { bolt.doc.Caret.at(c.anchor) } else { c })
+                }
+                .Move => match a.drag {
+                    .Bar(grab) => a.scroll_page(a.pane, (ev.y - grab - f.text.y) / std.num.max(f.text.h - h, 1.0) * most)
+                    .Page(base) => {
+                        let (left, _) = a.page_room(f)
+                        let at = g.sheet.at(ev.x - left, ev.y - f.text.y - PAGE_TOP + g.top)
+                        // Past an edge the page comes along.
+                        let past = if ev.y < f.text.y { ev.y - f.text.y } else { std.num.max(ev.y - f.text.y - f.text.h, 0.0) }
+                        let to = g.top + past
+                        a.pick_page(if at < base.lo() { bolt.doc.Caret { anchor: base.hi(), head: at } } else { bolt.doc.Caret { anchor: base.lo(), head: std.num.max(at, base.hi()) } })
+                        if past != 0.0 { a.scroll_page(a.pane, to) }
+                    }
+                    _ => ()
+                }
+                .Up { .. } => {
+                    if a.drag is .Page(base) { if base.is_empty() && g.picked.is_empty() { let url = a.page_link(a.pane, ev.x, ev.y); if !url.is_empty() { a.follow_page_link(url) } } }
+                    a.drag = .Idle
+                }
+                .Cancel => a.drag = .Idle
+                _ => ()
+            }
+            true
+        }
+    }
+}
+
+fn App.pick_page(mut a: App, c: bolt.doc.Caret) {
+    let i = a.panes[a.pane].active
+    let .Some(g) = std.mem.take(mut a.panes[a.pane].tabs[i].page) else { return }
+    g.picked = c
+    a.panes[a.pane].tabs[i].page = .Some(move g)
+}
+
+/// To a line of the text, counted from one: where it is on screen, or in this pane.
+fn App.leave_page(mut a: App, line: u64) {
+    let t = a.here()
+    for q in 0..a.panes.len() { if !a.on_page(q) && a.panes[q].tabs[a.panes[q].active].file == t { a.enter(q); a.jump(line, 1); return } }
+    a.effects.push(.Open { path: a.files[t].path.clone(), keep: true, line, col: 1 })
+}
+
+/// A heading of the page, the browser for the web, the editor for a file.
+fn App.follow_page_link(mut a: App, url: str) {
+    if url.starts_with("#") {
+        let name = bolt.lsp.path_of("file:///${url[1..url.len()]}").lower()
+        let .Some(g) = a.panes[a.pane].tabs[a.panes[a.pane].active].page else { return }
+        for h in g.sheet.heads { if "/${h.0}" == name { a.scroll_page(a.pane, PAGE_TOP + h.1); return } }
+        return
+    }
+    if url.starts_with("mailto:") { a.effects.push(.Browse(url.clone())); return }
+    if scheme(url) { a.follow_link(url); return }
+    let (path, after) = a.linked(url, std.path.parent(a.files[a.here()].path) ?? "")
+    let line = if after.starts_with("L") { std.num.parse_u64(after[1..after.len()]) ?? 0 } else { 0 }
+    a.effects.push(.Open { path, keep: false, line, col: 1 })
+}
+
+// ---- searching in it ----
+
+/// The match that is shown, in a page or in the text.
+pub fn App.found(a: App) -> bolt.doc.Caret {
+    if a.panes[a.pane].tabs[a.panes[a.pane].active].page is .Some(g) { g.found } else { a.files[a.here()].doc.main() }
+}
+
+fn App.find_in_page(mut a: App) {
+    let .Some(g) = a.panes[a.pane].tabs[a.panes[a.pane].active].page else { return }
+    let first = g.sheet.lines.view_of().find_index({ l => l.y + PAGE_TOP >= g.top }) ?? 0
+    a.panes[a.pane].find.from = g.sheet.starts.get_cloned(first) ?? 0
+    a.panes[a.pane].find.what.select_all()
+    a.panes[a.pane].find.open = true
+    a.panes[a.pane].find.replacing = false
+    a.panes[a.pane].find.focus = .Some(.What)
+    a.seat = .Text
+    a.search(a.pane, true)
+}
+
+fn App.search_page(mut a: App, p: u64, again: bool) {
+    let i = a.panes[p].active
+    if !a.panes[p].find.open { return }
+    let .Some(g) = std.mem.take(mut a.panes[p].tabs[i].page) else { return }
+    if again || g.sought != g.laid {
+        g.sought = g.laid
+        a.panes[p].find.search(std.bytes.of_str(g.sheet.plain), "preview:${a.files[a.panes[p].tabs[i].file].path}", g.laid, true)
+    }
+    a.panes[p].tabs[i].page = .Some(move g)
+}
+
+/// Shows a match, in the middle when it was out of sight.
+fn App.show_found(mut a: App, lo: u64, hi: u64) {
+    let f = a.frame()
+    let i = a.panes[a.pane].active
+    let .Some(g) = std.mem.take(mut a.panes[a.pane].tabs[i].page) else { return }
+    g.found = bolt.doc.Caret { anchor: lo, head: hi }
+    let top = g.top
+    if !g.sheet.lines.is_empty() {
+        let l = g.sheet.lines[g.sheet.line_of(lo)]
+        if l.y + PAGE_TOP < top || l.y + l.h + PAGE_TOP > top + f.text.h { top = l.y + PAGE_TOP - f.text.h / 2.0 }
+    }
+    a.panes[a.pane].tabs[i].page = .Some(move g)
+    a.scroll_page(a.pane, top)
+}

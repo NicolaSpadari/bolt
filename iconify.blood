@@ -1,0 +1,131 @@
+/// Iconify icons by their names, from the collections a project has among its packages: `ph:bed`, `i-ph:bed`, `i-lucide-check`.
+namespace bolt.iconify
+
+/// A collection that a file can use, and where it is.
+pub struct Collection { pub prefix: str, pub path: str }
+
+/// An icon drawn at `px` pixels, as red, green, blue and alpha bytes.
+pub struct Art { pub name: str, pub px: u64, pub pixels: Vec<u8> }
+
+/// The collections read so far: they stay until the window closes.
+pub struct Shelf { sets: Map<str, std.json.Value> = Map.new() }
+
+/// Of each prefix the nearest one, the longest prefix first: `material-symbols-light` before `material-symbols`.
+pub fn collections(file: str) -> Vec<Collection> needs { std.sys.Fs } {
+    let out: Vec<Collection> = []
+    let dir = std.path.parent(file) ?? return out
+    loop {
+        let own = "$dir/node_modules/@iconify-json"
+        for e in std.sys.Fs.list(own) ?? [] { add(mut out, e.name, "$own/${e.name}/icons.json") }
+        let all = "$dir/node_modules/@iconify/json/json"
+        for e in std.sys.Fs.list(all) ?? [] { if e.name.ends_with(".json") { add(mut out, e.name[0..e.name.len() - 5].clone(), "$all/${e.name}") } }
+        let up = std.path.parent(dir) ?? break
+        if up == dir { break }
+        dir = up
+    }
+    out.sort_by { x, y => y.prefix.len().cmp(x.prefix.len()) }
+    out
+}
+
+fn add(mut out: Vec<Collection>, prefix: str, path: str) { if !prefix.starts_with(".") && !out.view_of().any({ c => c.prefix == prefix }) { out.push(Collection { prefix: prefix.clone(), path: path.clone() }) } }
+
+fn Shelf.has(mut s: Shelf, c: Collection, name: str) -> bool needs { std.sys.Fs } {
+    if !s.sets.contains(c.path) {
+        let read = std.json.Value.parse_bytes(std.sys.Fs.read(c.path) ?? []) catch { std.json.Bad { .. } => .Null }
+        let _ = s.sets.insert(c.path.clone(), move read)
+    }
+    let .Some(set) = s.sets.get_view(c.path) else { return false }
+    for part in ["icons", "aliases"] { if set.get_view(part) is .Some(list) { if list.get_view(name).is_some() { return true } } }
+    false
+}
+
+/// The names of icons in a text. They touch no letter, digit, `-`, `_`, `:` or `/`.
+pub fn scan(b: [u8], all: Vec<Collection>, mut shelf: Shelf) -> Vec<(u64, u64, Collection, str)> needs { std.sys.Fs } {
+    let out: Vec<(u64, u64, Collection, str)> = []
+    if all.is_empty() { return out }
+    let i: u64 = 0
+    while i < b.len {
+        if !part(b[i]) { i += 1; continue }
+        let from = i
+        let colons: u64 = 0
+        let plain = true
+        while i < b.len && part(b[i]) {
+            if b[i] == ':' { colons += 1 } else if !(b[i] >= 'a' && b[i] <= 'z' || b[i] == '-' || std.text.is_ascii_digit(b[i])) { plain = false }
+            i += 1
+        }
+        let dashed = i - from > 4 && b[from] == 'i' && b[from + 1] == '-'
+        if !plain || colons > 1 || colons == 0 && !dashed { continue }
+        let word = std.text.from_utf8_lossy(b[if dashed { from + 2 } else { from }..i])
+        for c in all {
+            let n = c.prefix.len()
+            if word.len() < n + 2 || word.byte(n) != (if colons == 1 { ':' } else { '-' }) || !word.starts_with(c.prefix) { continue }
+            let name = word[n + 1..word.len()].clone()
+            if shelf.has(c, name) { out.push((from, i, c.clone(), move name)); break }
+        }
+    }
+    out
+}
+
+fn part(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '-' || c == '_' || c == ':' || c == '/' }
+
+const DEEP: u64 = 8
+
+/// The icon as an SVG document, in this color. An alias takes from its parent what it doesn't say, and turns with it.
+pub fn Shelf.document(s: Shelf, c: Collection, name: str, color: str) -> Option<str> {
+    let set = s.sets.get_view(c.path)?
+    let icons = set.get_view("icons")?
+    let at = name.clone()
+    // Left, top, width, height.
+    let box: [Option<f64>; 4] = [.None, .None, .None, .None]
+    let turns: u64 = 0
+    let (across, down) = (false, false)
+    let left = DEEP
+    let body = ""
+    while left > 0 {
+        left -= 1
+        let own = icons.get_view(at)
+        let found = if own.is_some() { own } else { let list = set.get_view("aliases")?; list.get_view(at) }
+        let icon = found?
+        sizes(icon, mut box)
+        turns += number(icon, "rotate").to_u64()
+        across = across != flag(icon, "hFlip")
+        down = down != flag(icon, "vFlip")
+        if icon.get_view("body") is .Some(b) { body = b.as_str() ?? ""; break }
+        at = icon.get_view("parent")?.as_str()?
+    }
+    if body.is_empty() { return .None }
+    sizes(set, mut box)
+    let (l, t, w, h) = (box[0] ?? 0.0, box[1] ?? 0.0, box[2] ?? 16.0, box[3] ?? 16.0)
+    let (x, y) = (l + w / 2.0, t + h / 2.0)
+    let turned = turns % 2 == 1
+    let (vw, vh) = if turned { (h, w) } else { (w, h) }
+    let moved = if turns % 4 == 0 && !across && !down { body } else { "<g transform=\"rotate(${turns % 4 * 90} $x $y) translate($x $y) scale(${if across { "-1" } else { "1" }} ${if down { "-1" } else { "1" }}) translate(${0.0 - x} ${0.0 - y})\">$body</g>" }
+    .Some("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"${x - vw / 2.0} ${y - vh / 2.0} $vw $vh\" color=\"$color\">$moved</svg>")
+}
+
+fn sizes(v: std.json.Value, mut box: [Option<f64>; 4]) {
+    let keys = ["left", "top", "width", "height"]
+    for i in 0..4 { if box[i].is_none() { if v.get_view(keys[i]) is .Some(x) { box[i] = x.as_f64() } } }
+}
+
+fn number(v: std.json.Value, key: str) -> f64 { if v.get_view(key) is .Some(x) { std.num.max(x.as_f64() ?? 0.0, 0.0) } else { 0.0 } }
+fn flag(v: std.json.Value, key: str) -> bool { if v.get_view(key) is .Some(x) { x.as_bool() ?? false } else { false } }
+
+/// `native/svg.m`.
+pub shareable extern service Canvas {
+    fn size(document: [u8], mut out: [f32]) -> bool = "bolt_svg_size"
+    fn draw(document: [u8], w: u32, h: u32, mut out: [u8]) -> bool = "bolt_svg_draw"
+}
+
+/// Draws it in a square; nothing when it can't be drawn. `pkg/svg` has no masks and no clips: macOS draws those. One that moves stays
+/// with `pkg/svg`, which shows all its lines: at its start some aren't there yet.
+pub fn draw(document: str, px: u64) -> Vec<u8> needs { Canvas } {
+    if (document.contains("<mask") || document.contains("<clipPath")) && !document.contains("<animate") {
+        // A mask is as fine as the icon says it is large.
+        let sized = "<svg width=\"$px\" height=\"$px\"${document[4..document.len()]}"
+        let out: Vec<u8> = Vec.filled(px * px * 4, 0)
+        return if Canvas.draw(std.bytes.of_str(sized), px.to_u32(), px.to_u32(), mut out) { out } else { [] }
+    }
+    let s = svg.render(std.bytes.of_str(document), px, px) catch { svg.Error.CanvasTooLarge { .. } => return [], svg.Error.InvalidDimension => return [], svg.Error.LimitExceeded => return [] }
+    if s.width == px && s.height == px { s.pixels.clone() } else { [] }
+}

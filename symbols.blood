@@ -1,0 +1,589 @@
+/// What the language servers know about a name: what it is, where it comes from, who uses it, and giving it another. Keys and rules are
+/// VS Code's.
+namespace bolt.app
+
+/// How long the pointer rests before a hover shows, and how long it stays once the pointer has left.
+const REST_NS: u64 = 300_000_000
+const HOVER_ROWS: f32 = 16.0
+pub const HOVER_PAD: f32 = 7.5
+/// Moving fewer lines than this is not a new place to go back to.
+const FAR: u64 = 10
+const TRAIL: u64 = 50
+
+/// `lo..hi` is the name in the file of pane `pane`. `due` is when to ask, `leave` when to close; zero is never.
+pub struct Hover {
+    pub open: bool = false
+    pub pane: u64 = 0
+    pub lo: u64 = 0
+    pub hi: u64 = 0
+    at: u64 = 0
+    path: str = ""
+    version: u64 = 0
+    due: u64 = 0
+    leave: u64 = 0
+    /// The number of its question, and how far the pointer was from the box.
+    asked: u64 = 0
+    apart: f32 = 0.0
+    /// What is wrong, for the button that copies it, and whether it was pressed.
+    wrongs: Vec<str> = []
+    pub copied: bool = false
+    problems: Vec<bolt.hover.Para> = []
+    /// What each server said, in the order of the servers.
+    said: Vec<(u64, str)> = []
+    paras: Vec<bolt.hover.Para> = []
+    pub laid: bool = false
+    pub lines: Vec<bolt.hover.Line> = []
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    pub top: f32 = 0.0
+    /// What is selected in it, from where the mouse went down to where it is.
+    pub from: Option<bolt.hover.Spot> = .None
+    pub to: Option<bolt.hover.Spot> = .None
+    pub on_link: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum Seek { Definition, References, Type, Implementation }
+
+/// A question to several servers. Answers to an older one are dropped by their `token`.
+struct Quest { seek: Seek = .Definition, path: str = "", at: u64 = 0, name: str = "", left: u64 = 0, found: Vec<bolt.lsp.Place> = [], side: bool = false }
+
+/// A name being changed. `servers` are the ones still to try; the field shows when one has said yes.
+pub struct Renaming { pub open: bool = false, pub field: ui.TextField = ui.TextField {}, pub at: u64 = 0, path: str, version: u64, old: str = "", servers: Vec<u64> }
+
+/// A place gone through: line and column as bytes.
+@derive(Eq)
+struct Step { path: str, line: u64, col: u64 }
+
+// ---- hover ----
+
+/// The byte of pane `f` under a point, when there is text there.
+fn App.text_at(a: App, f: Frame, x: f32, y: f32) -> Option<u64> {
+    if a.files.is_empty() || a.on_page(f.pane) || !inside(f.text, x, y) || x < f.text.x + f.gutter || x > f.text.x + f.text.w - BAR_W { return .None }
+    if a.slider(f) is .Some((r, _, _)) { if inside(r, x, y) { return .None } }
+    let t = a.panes[f.pane].tabs[a.panes[f.pane].active]
+    let row = ((y - f.text.y + t.top) / a.settings.line_height).to_u64()
+    if row > a.last_row(f.pane) { return .None }
+    let (line, nth) = a.row_at(f.pane, y)
+    let col = ((x - f.text.x - f.gutter + t.left) / a.cell).to_u64()
+    let whole = t.folds.wraps.col(line, nth, col)
+    // Neither in the room before a row that follows nor past its end.
+    if t.folds.wraps.spot(line, whole).1 != col { return .None }
+    a.under(f.pane, line, whole)
+}
+
+/// Follows the pointer: a name it rests on is asked about.
+fn App.hover_move(mut a: App, ev: ui.InputEvent) {
+    a.link = .None
+    a.page_move(ev.x, ev.y)
+    if a.hover.open && inside(grown(a.hover_box(), 6.0), ev.x, ev.y) {
+        a.hover.leave = 0
+        a.hover.apart = 0.0
+        let r = a.hover_box()
+        a.hover.on_link = !bolt.hover.link_at(a.hover.lines, ev.x - r.x - HOVER_PAD, ev.y - r.y - HOVER_PAD + a.hover.top).is_empty()
+        return
+    }
+    a.hover.on_link = false
+    let now = std.perf.now_ns()
+    let over: Option<(u64, u64, u64, u64)> = .None
+    if a.pane_at(ev.x, ev.y) is .Some(p) {
+        let f = a.frame_of(p)
+        if a.text_at(f, ev.x, ev.y) is .Some(at) {
+            let t = a.files[a.panes[p].tabs[a.panes[p].active].file]
+            let c = t.doc.word_at(at)
+            over = .Some(if a.label_at(a.panes[p].tabs[a.panes[p].active].file, at) is .Some(k) { (p, at, t.tags.swaps[k].from, t.tags.swaps[k].to) } else { (p, at, c.lo(), c.hi()) })
+        }
+    }
+    let .Some((p, at, lo, hi)) = over else {
+        // An answer still on its way must not open a box that nobody waits for.
+        if a.hover.open { a.move_away(ev.x, ev.y) } else { a.hover = Hover {} }
+        return
+    }
+    if ev.mods.cmd { if a.link_at(p, at) is .Some(l) { a.link = .Some(l) } else if bolt.doc.class(a.files[a.panes[p].tabs[a.panes[p].active].file].doc.text.bytes[lo]) == 1 { a.link = .Some((p, lo, hi)) } }
+    let t = a.files[a.panes[p].tabs[a.panes[p].active].file]
+    if a.hover.pane == p && a.hover.lo == lo && a.hover.hi == hi && a.hover.path == t.path && a.hover.version == t.doc.version {
+        a.hover.leave = 0
+        a.hover.apart = 0.0
+        if !a.hover.open && a.hover.due > 0 { a.hover.due = now + REST_NS }
+        return
+    }
+    if a.hover.open { if a.move_away(ev.x, ev.y) { return } }
+    a.hover = Hover { pane: p, at, lo, hi, path: t.path.clone(), version: t.doc.version, due: now + REST_NS }
+}
+
+/// The pointer has left the name. The box waits only for who is going to it: true while it does.
+fn App.move_away(mut a: App, x: f32, y: f32) -> bool {
+    let b = a.hover_box()
+    let apart = std.num.max(std.num.max(b.x - x, x - b.x - b.w), 0.0) + std.num.max(std.num.max(b.y - y, y - b.y - b.h), 0.0)
+    let nearer = a.hover.leave == 0 && a.hover.apart == 0.0 || apart < a.hover.apart
+    if !nearer { a.hover = Hover {}; return false }
+    a.hover.apart = apart
+    a.hover.leave = std.perf.now_ns() + REST_NS
+    true
+}
+
+/// Asks about a name now.
+fn App.show_hover(mut a: App) {
+    let p = a.pane
+    let t = a.files[a.here()]
+    let c = t.doc.word_at(t.doc.main().head)
+    a.hover = Hover { pane: p, at: t.doc.main().head, lo: c.lo(), hi: c.hi(), path: t.path.clone(), version: t.doc.version, due: 1 }
+}
+
+/// Opens and closes the hover when it is time. Every turn.
+pub fn App.tick_hover(mut a: App) {
+    let now = std.perf.now_ns()
+    if a.hover.leave > 0 && now >= a.hover.leave { a.hover = Hover {} }
+    if a.hover.due == 0 || now < a.hover.due { return }
+    a.hover.due = 0
+    let i = a.files.view_of().find_index({ t => t.path == a.hover.path }) ?? return
+    if a.files[i].doc.version != a.hover.version { return }
+    a.flush(i)
+    let line = a.files[i].doc.text.line_of(a.hover.at)
+    let col = a.files[i].doc.text.col16(a.hover.at)
+    a.tell_label(i)
+    if a.settings.problems { for p in a.files[i].problems {
+        let from = a.files[i].doc.text.at16(p.at.line, p.at.col)
+        let to = std.num.max(a.files[i].doc.text.at16(p.at.end_line, p.at.end_col), from + 1)
+        if a.hover.at < from || a.hover.at >= to { continue }
+        let ink: bolt.hover.Ink = match p.level { 1 => .Error, 2 => .Warning, 3 => .Info, _ => .Hint }
+        let from_who = if p.code.is_empty() { p.source.clone() } else if p.source.is_empty() { p.code.clone() } else { "${p.source}(${p.code})" }
+        a.hover.wrongs.push(p.text.clone())
+        let lines = p.text.split("\n")
+        for k in 0..lines.len() {
+            let pieces: Vec<bolt.hover.Piece> = [bolt.hover.Piece { text: lines[k].clone(), ink }]
+            if k + 1 == lines.len() && !from_who.is_empty() { pieces.push(bolt.hover.Piece { text: "  $from_who", ink: .Muted }) }
+            a.hover.problems.push(bolt.hover.Para { pieces, far: k == 0 })
+        }
+    } }
+    a.token += 1
+    a.hover.asked = a.token
+    a.hover.open = !a.hover.problems.is_empty()
+    let lang = a.files[i].lang.clone()
+    let path = a.files[i].path.clone()
+    for s in mut a.servers { if s.speaks(lang) && s.open.contains(path) { s.hover(path, line, col, a.token) } }
+}
+
+/// When `tick_hover` has something to do.
+pub fn App.next_hover(a: App) -> Option<u64> {
+    if a.hover.leave > 0 { return .Some(a.hover.leave) }
+    if a.hover.due > 0 { .Some(a.hover.due) } else { .None }
+}
+
+fn App.take_hover(mut a: App, k: u64, token: u64, text: str) {
+    if token != a.token || token != a.hover.asked || text.trim().is_empty() { return }
+    a.hover.said.push((k, text.clone()))
+    a.hover.said.sort_by { x, y => x.0.cmp(y.0) }
+    a.hover.open = true
+    a.hover.laid = false
+}
+
+/// The type with its first level opened takes the place of the first piece of code.
+fn App.take_expanded(mut a: App, k: u64, token: u64, code: str) {
+    if token != a.token || token != a.hover.asked || code.is_empty() { return }
+    let i = a.hover.said.view_of().find_index({ s => s.0 == k }) ?? return
+    let text = a.hover.said[i].1.clone()
+    let open = text.find("```") ?? return
+    let body = (text.find_from("\n", open) ?? return) + 1
+    let end = text.find_from("```", body) ?? return
+    a.hover.said[i].1 = "${text[0..body]}$code\n${text[end..text.len()]}"
+    a.hover.laid = false
+}
+
+/// Markdown with its code colored.
+fn App.read_said(mut a: App, said: str) -> Vec<bolt.hover.Para> needs { bolt.syntax.Sitter, std.sys.Fs } {
+    let blocks: Vec<(str, str)> = fences(said)
+    let colored: Vec<Vec<Vec<bolt.hover.Piece>>> = []
+    for b in blocks { colored.push(a.color(b.0, b.1)) }
+    let n: u64 = 0
+    bolt.hover.read(said, { code, _ => { let k = n; n += 1; if k < colored.len() { colored[k].clone() } else { [[bolt.hover.Piece { text: code.clone(), code: true }]] } } })
+}
+
+/// The texts whose width `lay_paras` needs: text, size and face, in order.
+fn widths_of(paras: Vec<bolt.hover.Para>) -> Vec<(str, f32, u8)> {
+    let out: Vec<(str, f32, u8)> = []
+    for p in paras { for piece in p.pieces { for w in bolt.hover.words(piece.text) {
+        // Code is as wide as its cells; the rest is measured up to each character, to select in it.
+        if piece.code || w == "\n" { continue }
+        let face = bolt.view.face_of(piece)
+        for i in 1..w.len() + 1 { if w.is_char_boundary(i) { out.push((w[0..i].clone(), bolt.view.LABEL, face)) } }
+    } } }
+    out
+}
+
+/// Breaks Markdown into lines at most `most` wide. `widths` are the answers to `widths_of`. Gives back how wide and high they are.
+fn lay_paras(paras: Vec<bolt.hover.Para>, most: f32, cell: f32, line_height: f32, widths: Vec<f32>, mut lines: Vec<bolt.hover.Line>) -> (f32, f32) {
+    let n: u64 = 0
+    bolt.hover.lay(paras, most, line_height - 3.0, 18.0, { p =>
+        let stops: Vec<f32> = []
+        let cells: u64 = 0
+        for c in p.text.chars() {
+            if p.code { let s = ""; std.text.push_char(mut s, std.text.Char(c)); cells += std.text.str_width(s); stops.push(cells.to_f32() * cell) } else { stops.push(widths[n]); n += 1 }
+        }
+        stops
+    }, mut lines)
+}
+
+/// Reads what was said. Answers what `lay_hover` needs, see `widths_of`.
+pub fn App.read_hover(mut a: App) -> Vec<(str, f32, u8)> needs { bolt.syntax.Sitter, std.sys.Fs } {
+    let paras = a.hover.problems.clone()
+    for s in a.hover.said.clone() {
+        if !paras.is_empty() { paras.push(bolt.hover.Para {}) }
+        for p in a.read_said(s.1) { paras.push(p.clone()) }
+    }
+    let out = widths_of(paras)
+    a.hover.paras = move paras
+    out
+}
+
+/// Breaks what `read_hover` read into lines. `widths` are the answers to it.
+pub fn App.lay_hover(mut a: App, widths: Vec<f32>) {
+    let f = a.frame_of(a.hover.pane)
+    let lines: Vec<bolt.hover.Line> = []
+    let (w, h) = lay_paras(a.hover.paras, std.num.clamp(f.text.w * 0.5, 320.0, 700.0), a.cell, a.settings.line_height, widths, mut lines)
+    a.hover.laid = true
+    a.hover.lines = move lines
+    a.hover.w = w
+    a.hover.h = h
+    a.hover.top = 0.0
+}
+
+/// The pieces of code of a Markdown text, with their languages, in order.
+fn fences(text: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    md.parse_events(text, .Gfm) { batch, mut inlines => for e in batch.events { if e is .Code { info, text } {
+        out.push(((std.text.from_utf8_slice(batch.text[text.start..text.end]) ?? "").trim_end().clone(), (std.text.from_utf8_slice(batch.text[info.start..info.end]) ?? "").trim().clone()))
+    } } }
+    out
+}
+
+/// Colors some code, line by line.
+fn App.color(mut a: App, code: str, lang: str) -> Vec<Vec<bolt.hover.Piece>> needs { bolt.syntax.Sitter, std.sys.Fs } {
+    let name = match lang { "ts" | "typescript" | "javascript" | "js" => "typescript", "tsx" | "typescriptreact" | "jsx" => "tsx", "css" | "scss" | "html" | "json" | "yaml" | "vue" => lang.clone(), _ => "" }
+    let bytes = std.bytes.of_str(code)
+    let paint = bolt.syntax.Paint {}
+    if !name.is_empty() && !code.is_empty() {
+        let tree = bolt.syntax.Tree {}
+        a.engine.parse(mut tree, name, bytes)
+        a.engine.paint(tree, bytes, 0, bytes.len(), mut paint)
+        tree.close()
+    }
+    let out: Vec<Vec<bolt.hover.Piece>> = []
+    let row: Vec<bolt.hover.Piece> = []
+    let from: u64 = 0
+    for i in 0..bytes.len() + 1 {
+        let style = if from < paint.styles.len() { paint.styles[from] } else { 0 }
+        let ends = i == bytes.len() || bytes[i] == '\n' || i < paint.styles.len() && paint.styles[i] != style
+        if !ends { continue }
+        if i > from { row.push(bolt.hover.Piece { text: (std.text.from_utf8_slice(bytes.view_of()[from..i]) ?? "").replace("\t", "    "), code: true, style }) }
+        from = i
+        if i == bytes.len() || bytes[i] == '\n' { out.push(std.mem.take(mut row)); from = i + 1 }
+    }
+    out
+}
+
+fn grown(r: ui.Rect, by: f32) -> ui.Rect { ui.Rect { x: r.x - by, y: r.y - by, w: r.w + by * 2.0, h: r.h + by * 2.0 } }
+
+/// Above the name when there is room, else below.
+pub fn App.hover_box(a: App) -> ui.Rect {
+    let f = a.frame_of(a.hover.pane)
+    let (x, y) = a.point(f, a.hover.lo)
+    let w = a.hover.w + HOVER_PAD * 2.0 + (if a.hover.wrongs.is_empty() { 0.0 } else { COPY_W })
+    let h = std.num.min(a.hover.h, HOVER_ROWS * 18.0) + HOVER_PAD * 2.0
+    let above = y - h - 2.0
+    ui.Rect { x: std.f32.round(std.num.max(std.num.min(x, a.w - w - 8.0), 4.0)), y: std.f32.round(if above >= f.text.y - TABS_H { above } else { y + a.settings.line_height + 2.0 }), w, h }
+}
+
+const COPY_W: f32 = 26.0
+
+/// The button that copies what is wrong, at the top right of the hover.
+pub fn App.copy_box(a: App) -> Option<ui.Rect> {
+    if !a.hover.open || a.hover.wrongs.is_empty() { return .None }
+    let r = a.hover_box()
+    .Some(ui.Rect { x: r.x + r.w - COPY_W, y: r.y + 5.0, w: 20.63, h: 20.63 })
+}
+
+/// Selecting in the hover, copying from it and following its links. True when it keeps the event.
+fn App.hover_select(mut a: App, ev: ui.InputEvent) -> bool {
+    if !a.hover.open || !a.hover.laid { if a.drag is .Hover { a.drag = .Idle }; return false }
+    let r = a.hover_box()
+    let x = ev.x - r.x - HOVER_PAD
+    let y = ev.y - r.y - HOVER_PAD + a.hover.top
+    match ev.kind {
+        .Down { button: .Left, clicks } => {
+            if !inside(r, ev.x, ev.y) { return false }
+            if a.copy_box() is .Some(b) { if inside(b, ev.x, ev.y) { a.effects.push(.Copy(std.text.join(a.hover.wrongs, "\n"))); a.hover.copied = true; return true } }
+            let at = bolt.hover.spot(a.hover.lines, x, y)
+            a.hover.from = .Some(at)
+            a.hover.to = .Some(at)
+            if clicks == 2 {
+                let n: u64 = 0
+                for b in a.hover.lines[at.line].bits {
+                    if at.n >= n && at.n < n + b.stops.len() { a.hover.from = .Some(bolt.hover.Spot { line: at.line, n }); a.hover.to = .Some(bolt.hover.Spot { line: at.line, n: n + b.stops.len() - (b.piece.text.len() - b.piece.text.trim_end().len()) }) }
+                    n += b.stops.len()
+                }
+            } else if clicks > 2 {
+                a.hover.from = .Some(bolt.hover.Spot { line: at.line, n: 0 })
+                a.hover.to = .Some(bolt.hover.Spot { line: at.line, n: a.hover.lines[at.line].length() })
+            }
+            a.drag = .Hover
+            true
+        }
+        .Move => {
+            if !(a.drag is .Hover) { return false }
+            let at = bolt.hover.spot(a.hover.lines, x, y)
+            if a.hover.from != .Some(at) || a.hover.to != a.hover.from { a.hover.to = .Some(at) }
+            true
+        }
+        .Up { .. } | .Cancel => {
+            if !(a.drag is .Hover) { return false }
+            a.drag = .Idle
+            if a.hover.from == a.hover.to && ev.kind is .Up { .. } { a.follow_link(bolt.hover.link_at(a.hover.lines, x, y)) }
+            true
+        }
+        .Key { key, .. } => {
+            if !ev.mods.cmd || key != (ui.KeyIn.Char { ch: 'c' }) { return false }
+            let (from, to) = a.hover_range() ?? return false
+            a.effects.push(.Copy(bolt.hover.cut(a.hover.lines, from, to)))
+            true
+        }
+        _ => false
+    }
+}
+
+/// What is selected, the first place first.
+pub fn App.hover_range(a: App) -> Option<(bolt.hover.Spot, bolt.hover.Spot)> {
+    let from = a.hover.from?
+    let to = a.hover.to?
+    if from == to { .None } else if to.before(from) { .Some((to, from)) } else { .Some((from, to)) }
+}
+
+/// The browser for the web; a file of this Mac opens here, at the line after `#`.
+fn App.follow_link(mut a: App, url: str) {
+    if url.starts_with("https://") || url.starts_with("http://") { a.effects.push(.Browse(url.clone())); return }
+    if !url.starts_with("file://") { return }
+    let cut = url.find("#") ?? url.len()
+    let digits = if cut < url.len() { url[cut + 1..url.len()].clone().replace("L", "").clone() } else { "" }
+    let line = std.num.parse_u64(digits[0..digits.find(",") ?? digits.len()]) ?? 1
+    let row = std.num.max(line, 1) - 1
+    a.hover = Hover {}
+    a.effects.push(.Goto { path: bolt.lsp.path_of(url[0..cut].clone()), at: bolt.lsp.Span { line: row, col: 0, end_line: row, end_col: 0 } })
+}
+
+/// Events on the hover, and the ones that close it. True when it keeps the event.
+fn App.hover_input(mut a: App, ev: ui.InputEvent) -> bool {
+    match ev.kind {
+        .Wheel { dy, .. } => {
+            if !a.hover.open { a.hover.due = 0; return false }
+            let r = a.hover_box()
+            if inside(r, ev.x, ev.y) { a.hover.top = std.num.clamp(a.hover.top + dy, 0.0, std.num.max(a.hover.h - r.h + HOVER_PAD * 2.0, 0.0)); return true }
+            a.hover = Hover {}
+        }
+        .Down { .. } => {
+            if a.hover.open && inside(a.hover_box(), ev.x, ev.y) { return true }
+            a.hover = Hover {}
+        }
+        .Key { key, .. } => {
+            let was = a.hover.open
+            a.hover = Hover {}
+            return was && key is .Escape
+        }
+        .Text { .. } => a.hover = Hover {}
+        .Leave => a.hover = Hover {}
+        _ => ()
+    }
+    false
+}
+
+// ---- definition and references ----
+
+/// Asks where the name at byte `at` of the active file leads. `side`: the answer is shown in the other pane.
+fn App.seek(mut a: App, seek: Seek, at: u64, side: bool = false) {
+    let i = a.here()
+    a.flush(i)
+    let d = a.files[i].doc
+    let c = d.word_at(at)
+    let line = d.text.line_of(at)
+    let col = d.text.col16(at)
+    let name = std.text.from_utf8_slice(d.text.bytes.view_of()[c.lo()..c.hi()]) ?? ""
+    let path = a.files[i].path.clone()
+    let lang = a.files[i].lang.clone()
+    a.token += 1
+    let left: u64 = 0
+    for s in mut a.servers { if s.speaks(lang) && s.open.contains(path) && s.places(path, line, col, match seek { .Definition => .Definition, .References => .References, .Type => .Type, .Implementation => .Implementation }, a.token) { left += 1 } }
+    a.quest = Quest { seek, path, at, name, left, side }
+    if left == 0 { a.found_nothing() }
+}
+
+fn App.found_nothing(mut a: App) {
+    let what = match a.quest.seek { .Definition => "definition", .References => "references", .Type => "type definition", .Implementation => "implementation" }
+    a.note = if a.quest.name.trim().is_empty() { "No $what found" } else { "No $what found for '${a.quest.name}'" }
+}
+
+fn App.take_places(mut a: App, token: u64, move list: Vec<bolt.lsp.Place>) needs { bolt.syntax.Sitter } {
+    if token != a.token || a.quest.left == 0 { return }
+    for p in move list { if !a.quest.found.view_of().any({ q => q.path == p.path && q.at == p.at }) { a.quest.found.push(move p) } }
+    a.quest.left -= 1
+    if a.quest.left > 0 { return }
+    let found = std.mem.take(mut a.quest.found)
+    if found.is_empty() { a.found_nothing(); return }
+    if found.len() == 1 {
+        // On the definition itself, what is wanted is who uses it.
+        if a.quest.seek is .Definition && a.stands_on(found[0]) { let at = a.quest.at; a.seek(.References, at); return }
+        a.go_to_place(found[0].clone())
+        return
+    }
+    found.sort_by { x, y => if x.path != y.path { x.path.cmp(y.path) } else if x.at.line != y.at.line { x.at.line.cmp(y.at.line) } else { x.at.col.cmp(y.at.col) } }
+    a.place_texts = ["" for _ in found]
+    a.asks.push(.Lines([(p.path.clone(), p.at.line) for p in found]))
+    a.places = move found
+    a.open_finder("")
+    a.finder.fixed = .Some(.Places)
+    a.refresh_finder()
+}
+
+fn App.go_to_place(mut a: App, p: bolt.lsp.Place) needs { bolt.syntax.Sitter } {
+    if a.quest.side && a.panes.len() > 1 { a.enter(a.beyond(true)) } else if a.quest.side {
+        a.split(.Right)
+        // The copy gives its place to what is opened.
+        a.panes[a.pane].tabs[a.panes[a.pane].active].preview = true
+    }
+    a.effects.push(.Goto { path: p.path.clone(), at: p.at })
+}
+
+fn App.stands_on(a: App, p: bolt.lsp.Place) -> bool {
+    if a.files.is_empty() || a.files[a.here()].path != a.quest.path || p.path != a.quest.path { return false }
+    let t = a.files[a.here()].doc.text
+    a.quest.at >= t.at16(p.at.line, p.at.col) && a.quest.at <= t.at16(p.at.end_line, p.at.end_col)
+}
+
+/// The text of the lines found, read from disk; for an open file it is the one on screen.
+pub fn App.take_lines(mut a: App, texts: Vec<str>) {
+    if texts.len() != a.places.len() { return }
+    a.place_texts = texts.clone()
+    for k in 0..a.places.len() { if a.files.view_of().find_index({ t => t.path == a.places[k].path }) is .Some(i) {
+        let t = a.files[i].doc.text
+        let line = a.places[k].at.line
+        if line < t.lines() { a.place_texts[k] = std.text.from_utf8_slice(t.bytes.view_of()[t.line_start(line)..t.line_end(line)]) ?? "" }
+    } }
+    if !a.finder.open || a.finder.kind() != .Places { return }
+    let pick = a.finder.pick
+    a.refresh_finder()
+    a.finder.pick = std.num.min(pick, a.finder.lines.len() - std.num.min(a.finder.lines.len(), 1))
+}
+
+/// The active file is the right one now: goes to the place.
+pub fn App.arrive(mut a: App, at: bolt.lsp.Span) {
+    a.traveling = false
+    if a.files.is_empty() { return }
+    let i = a.here()
+    a.files[i].doc.carets = [bolt.doc.Caret.at(a.files[i].doc.text.at16(at.line, at.col))]
+    a.seat = .Text
+    a.panel.typing = false
+    a.after()
+    a.after_arrival()
+}
+
+// ---- where one has been ----
+
+/// Notes where the caret is, when that is another place than the last one.
+fn App.leave_trail(mut a: App) {
+    if a.files.is_empty() || a.traveling { return }
+    let t = a.files[a.here()]
+    let line = t.doc.text.line_of(t.doc.main().head)
+    let here = Step { path: t.path.clone(), line, col: t.doc.text.col16(t.doc.main().head) }
+    if !a.trail.is_empty() {
+        let last = a.trail[a.trail_at]
+        if last.path == here.path && std.num.max(last.line, line) - std.num.min(last.line, line) <= FAR { a.trail[a.trail_at] = here; return }
+        while a.trail.len() > a.trail_at + 1 { let _ = a.trail.try_pop() }
+    }
+    a.trail.push(here)
+    if a.trail.len() > TRAIL { let _ = a.trail.try_remove(0) }
+    a.trail_at = a.trail.len() - 1
+}
+
+fn App.travel(mut a: App, back: bool) {
+    if a.trail.is_empty() || back && a.trail_at == 0 || !back && a.trail_at + 1 >= a.trail.len() { return }
+    a.trail_at = if back { a.trail_at - 1 } else { a.trail_at + 1 }
+    a.traveling = true
+    let s = a.trail[a.trail_at]
+    a.effects.push(.Goto { path: s.path.clone(), at: bolt.lsp.Span { line: s.line, col: s.col, end_line: s.line, end_col: s.col } })
+}
+
+// ---- rename ----
+
+/// Asks whether the name at the caret can change. TypeScript's server comes first: it also knows the names inside a `.vue`.
+fn App.start_rename(mut a: App) {
+    let i = a.here()
+    a.flush(i)
+    let lang = a.files[i].lang.clone()
+    let path = a.files[i].path.clone()
+    let servers: Vec<u64> = [k for k in 0..a.servers.len() if a.servers[k].speaks(lang) && a.servers[k].renames && a.servers[k].open.contains(path)]
+    servers.sort_by { x, y => turn(a.servers[x].name).cmp(turn(a.servers[y].name)) }
+    a.renaming = .Some(Renaming { at: a.files[i].doc.main().head, path, version: a.files[i].doc.version, servers })
+    a.try_rename()
+}
+
+fn turn(server: str) -> u64 { if server == "vtsls" { 0 } else { 1 } }
+
+fn App.try_rename(mut a: App) {
+    let .Some(n) = a.renaming.clone() else { return }
+    if n.servers.is_empty() { a.renaming = .None; a.note = "This can't be renamed"; return }
+    let t = a.files[a.here()].doc.text
+    a.token += 1
+    let line = t.line_of(n.at)
+    let col = t.col16(n.at)
+    a.servers[n.servers[0]].prepare_rename(n.path, line, col, a.token)
+}
+
+fn App.take_prepared(mut a: App, token: u64, at: Option<bolt.lsp.Span>, name: str) {
+    let .Some(n) = a.renaming.clone() else { return }
+    if token != a.token || n.open { return }
+    let i = a.here()
+    if a.files.is_empty() || a.files[i].path != n.path || a.files[i].doc.version != n.version { a.renaming = .None; return }
+    let n = n.clone()
+    let .Some(s) = at else {
+        let _ = n.servers.try_remove(0)
+        a.renaming = .Some(move n)
+        a.try_rename()
+        return
+    }
+    let t = a.files[i].doc.text
+    let from = t.at16(s.line, s.col)
+    n.old = if name.is_empty() { std.text.from_utf8_slice(t.bytes.view_of()[from..t.at16(s.end_line, s.end_col)]) ?? "" } else { name.clone() }
+    n.field.set(n.old)
+    n.field.select_all()
+    n.open = true
+    a.renaming = .Some(move n)
+}
+
+fn App.end_rename(mut a: App, yes: bool) {
+    let .Some(n) = std.mem.take(mut a.renaming) else { return }
+    a.lit_at = a.now
+    let name = n.field.value.trim().clone()
+    if !yes || name.is_empty() || name == n.old || a.files.is_empty() { return }
+    let i = a.here()
+    if a.files[i].path != n.path || a.files[i].doc.version != n.version { return }
+    a.token += 1
+    let t = a.files[i].doc.text
+    let line = t.line_of(n.at)
+    let col = t.col16(n.at)
+    a.servers[n.servers[0]].rename(n.path, line, col, name, a.token)
+    a.old_name = n.old.clone()
+    a.new_name = name.clone()
+    a.note = "Renaming '${n.old}' to '$name'…"
+}
+
+fn App.take_renamed(mut a: App, token: u64, changes: Vec<bolt.lsp.FileEdits>, wrong: str) {
+    if token != a.token { return }
+    a.note = ""
+    if !wrong.is_empty() || changes.is_empty() { a.warn(if wrong.is_empty() { "Nothing was renamed" } else { "Not renamed: $wrong" }); return }
+    if a.change_files(changes, "Renaming '${a.old_name}' to '${a.new_name}'") { a.note = if changes.len() == 1 { "Renamed in 1 file" } else { "Renamed in ${changes.len()} files" } }
+}
+
+/// Whether the active file is this one: opening it may have failed.
+pub fn App.shows(mut a: App, path: str) -> bool {
+    let yes = !a.files.is_empty() && a.files[a.here()].path == path
+    if !yes { a.traveling = false }
+    yes
+}

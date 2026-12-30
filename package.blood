@@ -1,0 +1,55 @@
+/// tree-sitter and its grammars are C: `script/vendor` downloads them, `native/shim.c` reads the
+/// results that need pointer arithmetic. Everything else is Blood.
+Package {
+    name: "bolt"
+    version: "0.1.0"
+    toolchain: "0.0.26"
+    entry: "bolt.main"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true },
+        Dep { name: "regex", source: .Blood },
+        Dep { name: "watch", source: .Blood, caps: [.Clock, .Env, .Fs], allow_ffi: true },
+        Dep { name: "walk", source: .Blood, caps: [.Env, .Fs], allow_ffi: true },
+        Dep { name: "git", source: .Blood, caps: [.Env, .Fs] },
+        Dep { name: "diff", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_diff_abi_version", "blood_diff_lines", "blood_diff_patch", "blood_diff_unified", "blood_differ_free", "blood_differ_lines", "blood_differ_new", "blood_differ_unified", "blood_edit_find", "blood_edit_replace"] },
+        Dep { name: "fuzzy", source: .Blood },
+        Dep { name: "image", source: .Blood },
+        Dep { name: "md", source: .Blood },
+        Dep { name: "svg", source: .Blood },
+        Dep { name: "ui.terminal", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true },
+        Dep { name: "vt", source: .Blood },
+        Dep { name: "pty", source: .Blood, allow_ffi: true },
+    ]
+    grants: [
+        // The terminal can also show a shell of another machine: nobody here calls that part.
+        Grant { via: ["ui.terminal", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+        Grant { via: ["ui.terminal", "http", "schedule"], caps: [.Clock] },
+        Grant { via: ["ui.terminal", "http", "tls"], caps: [.Fs] },
+        Grant { via: ["ui.terminal", "http", "tls.io"], caps: [.Fs, .Net] },
+    ]
+    ffi: Ffi {
+        symbols: ["ts_*", "tree_sitter_*", "bolt_*"]
+        common: Link {
+            c_sources: [
+                "native/shim.c", "vendor/tree-sitter/lib/src/lib.c",
+                "vendor/vue/src/parser.c", "vendor/vue/src/scanner.c",
+                "vendor/typescript/typescript/src/parser.c", "vendor/typescript/typescript/src/scanner.c",
+                "vendor/typescript/tsx/src/parser.c", "vendor/typescript/tsx/src/scanner.c",
+                "vendor/css/src/parser.c", "vendor/css/src/scanner.c",
+                "vendor/scss/src/parser.c", "vendor/scss/src/scanner.c",
+                "vendor/html/src/parser.c", "vendor/html/src/scanner.c",
+                "vendor/json/src/parser.c",
+                "vendor/yaml/src/parser.c", "vendor/yaml/src/scanner.c",
+                "vendor/markdown/tree-sitter-markdown/src/parser.c", "vendor/markdown/tree-sitter-markdown/src/scanner.c",
+                "vendor/markdown/tree-sitter-markdown-inline/src/parser.c", "vendor/markdown/tree-sitter-markdown-inline/src/scanner.c",
+                "vendor/bash/src/parser.c", "vendor/bash/src/scanner.c",
+                "vendor/toml/src/parser.c", "vendor/toml/src/scanner.c",
+                "vendor/dockerfile/src/parser.c", "vendor/dockerfile/src/scanner.c",
+            ]
+            include_dirs: ["vendor/tree-sitter/lib/include", "vendor/tree-sitter/lib/src", "vendor/typescript/typescript/src"]
+            c_flags: ["-O2", "-w"]
+        }
+        macos: Link { c_sources: ["native/menu.m", "native/smoothing.c", "native/feel.m", "native/cwd.c", "native/drop.m", "native/svg.m", "native/frame.m"], c_flags: ["-fobjc-arc"], frameworks: ["AppKit", "Carbon", "CoreText", "Quartz"] }
+    }
+}

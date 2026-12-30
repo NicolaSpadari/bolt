@@ -1,0 +1,96 @@
+/// Drawing the terminals: their panes, each with its bar and the shell it shows, and the line before the button of the status bar.
+namespace bolt.view
+
+const TERMINAL: u32 = 0xe181
+
+fn terminal(a: bolt.app.App, mut v: ui.View<bolt.app.Msg>) {
+    let rects = a.term_rects()
+    for p in 0..rects.len() {
+        let t = a.terms.panes[p].terms[a.terms.panes[p].at]
+        inset(mut v, "shell${t.id}", rects[p]) { mut v => ui.terminal.view_pane(t.state, mut v) }
+        let bar = a.term_pane(p)
+        inset(mut v, "bar$p", ui.Rect { h: std.num.min(bolt.app.PANEL_TOP, bar.h), ..bar }) { mut v => term_bar(a, p, mut v) }
+    }
+    v.stack("shells", ui.Box { h: .Fill }) { mut v =>
+        let r = a.panel_rect()
+        let line = a.theme.get("border")
+        rect(mut v, r.x, r.y, r.w, 1.0, line, 0.0)
+        // Over the tabs that go on under the buttons.
+        for p in 0..rects.len() {
+            let b = a.term_bar(p)
+            rect(mut v, b.x + b.w, b.y + 1.0, bolt.app.TERM_TOOLS, b.h - 2.0, a.theme.get("tab_bar.background"), 0.0)
+        }
+        for e in a.edges() { if e.at.y >= r.y { rect(mut v, e.at.x, e.at.y, e.at.w, e.at.h, line, 0.0) } }
+        if a.terms.goal is .Some(p) { if p < rects.len() { target(a, rects[p], mut v) } }
+        if a.terms.tab_goal is .Some(to) { if to.at.is_none() { let r = rects[to.pane]; target(a, if to.side is .Some(s) { half_of(r, s) } else { r }, mut v) } }
+    }
+}
+
+/// A part of the window that cuts what it draws at its edges and counts from its own corner.
+fn inset(mut v: ui.View<bolt.app.Msg>, key: str, r: ui.Rect, draw: |mut ui.View<bolt.app.Msg>| -> ()) {
+    let at = v.style(ui.Style { pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 } })
+    let cut = v.style(ui.Style { clip_children: true })
+    v.stack(key, ui.Box { h: .Fill, style: at }) { mut v => v.stack("in", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: cut }) { mut v => draw(mut v) } }
+}
+
+fn term_bar(a: bolt.app.App, p: u64, mut v: ui.View<bolt.app.Msg>) {
+    let own = a.terms.panes[p]
+    let r = a.term_pane(p)
+    let h = bolt.app.PANEL_TOP
+    let line = a.theme.get("border")
+    let muted = a.theme.get("text.muted")
+    let room = a.term_bar(p).w
+    let ground = a.theme.get("tab_bar.background")
+    rect(mut v, 0.0, 0.0, r.w, h, ground, 0.0)
+    rect(mut v, 0.0, h - 1.0, r.w, 1.0, line, 0.0)
+    for i in 0..own.terms.len() {
+        let x = a.term_tab_left(p, i) - r.x
+        let w = a.term_tab_w(p, i)
+        if x >= room || x + w <= 0.0 { continue }
+        let on = i == own.at
+        if on { rect(mut v, x, 0.0, w, h, a.theme.get("tab.active_background"), 0.0) }
+        rect(mut v, x + w - 1.0, 0.0, 1.0, h, line, 0.0)
+        // A task has a button there.
+        if own.terms[i].run.is_none() { glyph(mut v, TERMINAL, x + 9.38, 0.0, h, muted, FACE_ICONS) }
+        put(mut v, own.terms[i].name(), x + 30.0, 0.0, h - 1.0, if on { a.theme.get("text") } else { muted }, label(LABEL))
+        if a.terms.hover is .Some((q, k, on_close)) { if q == p && k == i {
+            let left = x + w - bolt.app.TAB_CLOSE + 2.0
+            if on_close { rect(mut v, left, 7.0, 16.0, 16.0, HOT, 3.75) }
+            glyph(mut v, CLOSE, left + 2.0, 7.0, 16.0, muted, FACE_ICONS, 12.0)
+        } }
+    }
+    if a.terms.tab_goal is .Some(to) { if to.pane == p { if to.at is .Some(k) { rect(mut v, std.num.max(a.term_tab_left(p, k) - r.x - 1.0, 0.0), 0.0, 2.0, h, a.theme.get("text.accent"), 0.0) } } }
+}
+
+/// The line before the button of the terminal.
+fn terminal_toggle(a: bolt.app.App, s: ui.Rect, mut v: ui.View<bolt.app.Msg>) {
+    let x = a.w - bolt.app.TOGGLE_W
+    rect(mut v, x, s.y + (s.h - 15.0) / 2.0, 1.0, 15.0, a.theme.get("border"), 0.0)
+}
+
+/// The field over the name of a tab.
+fn shell_name(a: bolt.app.App, r: ui.Rect, mut v: ui.View<bolt.app.Msg>) {
+    let .Some((_, name)) = a.terms.naming else { return }
+    v.stack("shell", ui.Box { h: .Fill }) { mut v =>
+        let pad = v.style(ui.Style { pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 } })
+        v.col("box", ui.Box { w: .Hug, h: .Hug, style: pad }) { mut v =>
+            let style = v.style(field(a, ui.Style { font: label(LABEL), color: .Some(a.theme.get("text")), bg: .Some(a.theme.get("editor.background")), border_w: 1.0, border: .Some(a.theme.get("text.accent")), radius: 2.0, pad: ui.Insets.xy(3.0, 0.0) }, r.h, LABEL))
+            v.text_field("field", "Name", name, ui.FieldSpec { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style }) { move c => .Typed(move c) }
+            v.on_key(.Enter, ui.Mods {}, .Pressed(.Enter))
+            v.on_key(.Escape, ui.Mods {}, .Pressed(.Escape))
+        }
+    }
+}
+
+/// The tip of a tab: the title, a line, the number of its shell. Above the tab, where it covers nothing of the shell.
+fn shell_tip(a: bolt.app.App, t: (str, str, ui.Rect), mut v: ui.View<bolt.app.Msg>) {
+    if t.1.is_empty() { tip(mut v, t.0, t.2.x, t.2.y - 30.0, a.w); return }
+    v.stack("tip", ui.Box { h: .Fill }) { mut v =>
+        let w = std.num.max(v.measure_text(t.0, label(LABEL)), v.measure_text(t.1, label(SMALL))) + 20.0
+        let at = ui.Rect { x: std.num.max(std.num.min(t.2.x, a.w - w - 4.0), 0.0), y: t.2.y - 60.0, w, h: 56.0 }
+        surface(a, mut v, at)
+        put(mut v, t.0, at.x + 10.0, at.y + 4.0, 22.0, a.theme.get("text"), label(LABEL))
+        rect(mut v, at.x + 10.0, at.y + 28.0, w - 20.0, 1.0, a.theme.get("border.variant"), 0.0)
+        put(mut v, t.1, at.x + 10.0, at.y + 30.0, 22.0, a.theme.get("text.muted"), label(SMALL))
+    }
+}

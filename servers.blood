@@ -1,0 +1,237 @@
+/// Which programs answer for which files, and the pipes to them.
+namespace bolt.servers
+
+/// The settings of the servers. The CSS ones must find an object, or they fail inside HTML.
+pub const CSS: str = r#"{"css":{"lint":{}},"scss":{"lint":{}},"less":{"lint":{}}}"#
+pub const HTML: str = r#"{"css":{"lint":{}},"html":{"format":{"wrapLineLength":120,"unformatted":"wbr","contentUnformatted":"pre,code,textarea","extraLiners":"head, body, /html","wrapAttributes":"auto"}},"javascript":{},"js/ts":{}}"#
+pub const YAML: str = r#"{"yaml":{"format":{"enable":true},"validate":true,"schemaStore":{"enable":true}},"[yaml]":{},"editor":{},"http":{},"redhat":{"telemetry":{"enabled":false}}}"#
+/// The server downloads the schemas by itself.
+pub const JSON: str = r#"{"json":{"validate":{"enable":true},"format":{"enable":true},"schemas":[{"fileMatch":["package.json"],"url":"https://www.schemastore.org/package.json"},{"fileMatch":["tsconfig.json","tsconfig.*.json"],"url":"https://www.schemastore.org/tsconfig.json"},{"fileMatch":["jsconfig.json"],"url":"https://www.schemastore.org/jsconfig.json"},{"fileMatch":[".eslintrc",".eslintrc.json"],"url":"https://www.schemastore.org/eslintrc.json"},{"fileMatch":[".prettierrc",".prettierrc.json"],"url":"https://www.schemastore.org/prettierrc.json"},{"fileMatch":[".stylelintrc",".stylelintrc.json"],"url":"https://www.schemastore.org/stylelintrc.json"}]}}"#
+/// `ui` is how Nuxt UI takes classes: as an attribute, and as an object in the code.
+pub const TAILWIND: str = r#"{"tailwindCSS":{"classAttributes":["class","className","ui"],"experimental":{"classRegex":[["ui:\\s*{([^)]*)\\s*}","(?:'|\"|`)([^']*)(?:'|\"|`)"]]}},"editor":{"tabSize":4}}"#
+
+/// Which hints the TypeScript server knows, all of them as in Bolt: they are asked only when the settings want them.
+const TIPS: str = r#"{"inlayHints":{"parameterNames":{"enabled":"all","suppressWhenArgumentMatchesName":false},"parameterTypes":{"enabled":true},"variableTypes":{"enabled":true,"suppressWhenTypeMatchesName":false},"propertyDeclarationTypes":{"enabled":true},"functionLikeReturnTypes":{"enabled":true},"enumMemberValues":{"enabled":true}}}"#
+
+/// How a server was started, to start it again, and when it stopped lately.
+struct Recipe { name: str, langs: Vec<str>, script: str, settings: str, linter: Option<bolt.lint.Linter>, sleeps: bool, stops: Vec<u64> = [] }
+
+/// `ids` are the numbers of the running programs, never used twice; `whose` the servers in the app they speak for.
+pub linear struct Links { priv running: Vec<bolt.program.Program>, priv ids: Vec<u64>, priv whose: Vec<u64>, priv recipes: Vec<Recipe>, priv next: u64, priv again: Vec<u64> }
+
+pub fn Links.new() -> Links { Links { running: Vec.new_linear(), ids: [], whose: [], recipes: [], next: 0, again: [] } }
+
+pub fn Links.close(move l: Links) needs { std.sys.ProcSys } {
+    let Links { running, .. } = move l
+    Vec.drain_with(move running) { move p => bolt.program.Program.stop(move p) }
+}
+
+/// Starts the servers of the active file that aren't running. `home` holds `node_modules`.
+pub fn attach(mut a: bolt.app.App, mut l: Links, mail: bolt.mail.Mail<bolt.mail.News>, home: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.ProcSys, std.sys.Threads } {
+    revive(mut a, mut l, mail)
+    if a.files.is_empty() { return }
+    let lang = a.files[a.here()].lang.clone()
+    let modules = "$home/node_modules"
+    let plain = "$modules/vscode-langservers-extracted/bin"
+    match lang {
+        "json" => start(mut a, mut l, mail, "json", ["json"], "$plain/vscode-json-language-server", JSON)
+        "yaml" => start(mut a, mut l, mail, "yaml", ["yaml"], "$modules/yaml-language-server/bin/yaml-language-server", YAML)
+        // The one of the other package lacks the names of the browser.
+        "html" => start(mut a, mut l, mail, "html", ["html"], "$modules/@zed-industries/vscode-langservers-extracted/bin/vscode-html-language-server", HTML)
+        _ => ()
+    }
+    if lang == "vue" { start(mut a, mut l, mail, "vue", ["vue"], "$modules/@vue/language-server/bin/vue-language-server.js", "{}") }
+    if lang == "vue" || lang == "typescript" || lang == "tsx" {
+        let plugin = "{\"name\":\"@vue/typescript-plugin\",\"location\":${bolt.lsp.quote("$modules/@vue/language-server")},\"languages\":[\"vue\"],\"configNamespace\":\"typescript\",\"enableForWorkspaceTypeScriptVersions\":true}"
+        start(mut a, mut l, mail, "vtsls", ["vue", "typescript", "tsx"], "$modules/@vtsls/language-server/bin/vtsls.js", "{\"vtsls\":{\"tsserver\":{\"globalPlugins\":[$plugin]}},\"typescript\":$TIPS,\"javascript\":$TIPS}")
+    }
+    // Looked at once for each folder and language.
+    let dir = std.path.parent(a.files[a.here()].path) ?? ""
+    if lang.is_empty() || a.looked.contains("$lang $dir") { return }
+    a.looked.push("$lang $dir")
+    let tailwind = bolt.lint.version(a.root, a.files[a.here()].path, "tailwindcss").is_some()
+    // Tailwind's own CSS server is the usual one that also knows `@theme` and `@apply`, but it can't format: for that the usual one is there too.
+    if tailwind && lang == "css" {
+        start(mut a, mut l, mail, "tailwindcss-css", ["css"], "$modules/@tailwindcss/language-server/bin/css-language-server", CSS)
+        start(mut a, mut l, mail, "css-format", ["css"], "$plain/vscode-css-language-server", CSS, .None, true)
+    } else if tailwind && lang == "scss" { start(mut a, mut l, mail, "scss", ["scss"], "$plain/vscode-css-language-server", CSS) } else if lang == "css" || lang == "scss" { start(mut a, mut l, mail, "css", ["css", "scss"], "$plain/vscode-css-language-server", CSS) }
+    if tailwind { start(mut a, mut l, mail, "tailwindcss", ["vue", "typescript", "tsx", "css", "html"], "$modules/@tailwindcss/language-server/bin/tailwindcss-language-server", TAILWIND) }
+    for x in bolt.lint.of(a.root, a.files[a.here()].path, home) {
+        start(mut a, mut l, mail, x.name, x.langs, x.script, x.settings, .Some(x.clone()))
+        for s in mut a.servers { if s.name == x.name { s.local.retain { l => l.0 != dir }; s.local.push((dir.clone(), std.json.Value.parse(x.settings) ?? std.json.Value.Null)) } }
+    }
+    // It formats with the project's Prettier, or with a command of the project's settings.
+    let pretty = bolt.lint.prettier(a.files[a.here()].path)
+    if pretty || a.steps(a.here(), false, false).view_of().any({ s => s is .Command { .. } }) { start(mut a, mut l, mail, "prettier", [lang.clone()], "$home/format/server.js", "{}", .None, true) }
+    for s in mut a.servers { if s.name == "prettier" { s.local.retain { x => x.0 != dir }; if pretty { s.local.push((dir.clone(), std.json.Value.Null)) } } }
+}
+
+priv fn start(mut a: bolt.app.App, mut l: Links, mail: bolt.mail.Mail<bolt.mail.News>, name: str, langs: Vec<str>, script: str, settings: str, linter: Option<bolt.lint.Linter> = .None, sleeps: bool = false) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.ProcSys, std.sys.Threads } {
+    let lang = a.files[a.here()].lang.clone()
+    let usual = langs.contains(lang)
+    let old = a.servers.view_of().find_index({ s => s.name == name })
+    if old is .Some(k) { if a.servers[k].langs.contains(lang) { return } }
+    if !a.project.wants(name, a.zed_lang(a.here()), usual) { return }
+    if old is .Some(k) { a.servers[k].langs.push(lang.clone()); l.recipes[k].langs.push(lang); return }
+    let all = langs.clone()
+    if !usual { all.push(lang) }
+    l.recipes.push(Recipe { name: name.clone(), langs: move all, script: script.clone(), settings: settings.clone(), linter: linter.clone(), sleeps })
+    a.servers.push(fresh(a, l.recipes[l.recipes.len() - 1]))
+    if !sleeps { launch(mut a, mut l, mail, a.servers.len() - 1) }
+}
+
+/// A server that has not been told anything yet.
+priv fn fresh(a: bolt.app.App, r: Recipe) -> bolt.lsp.Server needs { std.sys.Process } {
+    let s = bolt.lsp.Server.new(r.name, r.langs, a.root, std.sys.Process.pid(), "{\"provideFormatter\":true}", std.json.Value.parse(r.settings) ?? std.json.Value.Null, r.linter.is_some())
+    if r.linter is .Some(x) { s.answers = x.answers.clone(); s.cares = x.cares.clone() }
+    s.said = a.project.settings(r.name)
+    if r.sleeps { s.sleep() }
+    s
+}
+
+priv fn launch(mut a: bolt.app.App, mut l: Links, mail: bolt.mail.Mail<bolt.mail.News>, k: u64) needs { std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.ProcSys, std.sys.Threads } {
+    l.next += 1
+    try {
+        let node = bolt.node.find() ?? { a.servers[k].phase = .Gone; a.warn(bolt.node.MISSING); return }
+        let p = bolt.program.Program.start(l.next, mail, node, [l.recipes[k].script.clone(), "--stdio"], environment(), a.root)?
+        l.running.push_linear(move p)
+        l.ids.push(l.next)
+        l.whose.push(k)
+    } catch { std.os.Errno { .. } => {
+        a.servers[k].phase = .Gone
+        a.warn("Can't start the ${a.servers[k].name} language server")
+    } }
+}
+
+/// Kills the programs as a crash would, for the tests.
+fn Links.break_all(l: Links) needs { std.sys.ProcSys } { for p in l.running.view_linear() { p.kill() } }
+
+/// How often a server may stop in how long before it is left alone: the rule is that of VS Code's own client.
+const STOPS: u64 = 5
+const STOPS_NS: u64 = 180_000_000_000
+
+/// Whether a server that stopped now is to be started again.
+pub fn again(mut stops: Vec<u64>, now: u64) -> bool {
+    stops.push(now)
+    if stops.len() <= STOPS { return true }
+    if now - stops[0] <= STOPS_NS { return false }
+    let _ = stops.try_remove(0)
+    true
+}
+
+/// Starts again the ones that stopped, and the ones that slept until now. What they knew is told to them anew, file by file.
+priv fn revive(mut a: bolt.app.App, mut l: Links, mail: bolt.mail.Mail<bolt.mail.News>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.ProcSys, std.sys.Threads } {
+    if std.mem.replace(mut a.restart, false) {
+        a.looked.clear()
+        while l.running.len_linear() > 0 {
+            if l.running.try_remove(0) is .Some(p) { bolt.program.Program.stop(move p) }
+            let _ = l.ids.try_remove(0)
+            if l.whose.try_remove(0) is .Some(k) { a.forget_server(k); l.again.push(k) }
+        }
+        for k in 0..a.servers.len() {
+            if a.servers[k].phase is .Gone && !l.again.contains(k) { l.again.push(k) }
+            l.recipes[k].stops.clear()
+        }
+    }
+    for (k, again) in std.mem.take(mut a.renew) {
+        if k >= a.servers.len() { continue }
+        if l.whose.view_of().find_index({ n => n == k }) is .Some(i) {
+            if l.running.try_remove(i) is .Some(p) { bolt.program.Program.stop(move p) }
+            let _ = l.ids.try_remove(i)
+            let _ = l.whose.try_remove(i)
+        }
+        a.forget_server(k)
+        a.servers[k].phase = .Gone
+        l.again.retain { n => n != k }
+        l.recipes[k].stops.clear()
+        if again { l.again.push(k) }
+    }
+    for k in std.mem.take(mut l.again) {
+        let local = std.mem.take(mut a.servers[k].local)
+        let log = std.mem.take(mut a.servers[k].log)
+        a.servers[k] = fresh(a, l.recipes[k])
+        // It may say why the last one stopped.
+        a.servers[k].log = move log
+        a.servers[k].local = move local
+        if !l.recipes[k].sleeps { launch(mut a, mut l, mail, k) }
+    }
+    for k in 0..a.servers.len() { if a.servers[k].phase is .Starting && !l.whose.contains(k) { launch(mut a, mut l, mail, k) } }
+}
+
+/// Hands what the servers have to say to their threads.
+pub fn flush(mut a: bolt.app.App, l: Links) {
+    a.ask_linters()
+    a.tick_hover()
+    a.tick_byline()
+    a.tick_hint()
+    a.tick_traces()
+    a.tick_tips()
+    for k in 0..l.ids.len() {
+        let s = l.whose[k]
+        if !a.servers[s].out.is_empty() { l.running.view_linear()[k].send(std.mem.replace(mut a.servers[s].out, std.bytes.Bytes.new()).view_of().to_vec()) }
+    }
+}
+
+pub fn hear(mut a: bolt.app.App, mut l: Links, move news: bolt.mail.News) needs { std.sys.ProcSys, bolt.syntax.Sitter } {
+    match move news {
+        .Said { from, messages } => {
+            // What a program said before it was replaced is dropped.
+            let i = l.ids.view_of().find_index({ n => n == from }) ?? return
+            let k = l.whose[i]
+            let said = a.servers[k].hear(move messages)
+            a.hear(k, move said)
+        }
+        .Gone { from } => {
+            let i = l.ids.view_of().find_index({ n => n == from }) ?? return
+            let k = l.whose[i]
+            if l.running.try_remove(i) is .Some(p) { bolt.program.Program.stop(move p) }
+            let _ = l.ids.try_remove(i)
+            let _ = l.whose.try_remove(i)
+            a.servers[k].phase = .Gone
+            a.forget_server(k)
+            if again(mut l.recipes[k].stops, std.perf.now_ns()) { l.again.push(k) } else { a.warn("The ${a.servers[k].name} server crashed ${STOPS + 1} times in the last 3 minutes. The server will not be restarted.") }
+        }
+        .Files { list } => a.take_files(move list)
+        .Lines { texts } => a.take_lines(texts)
+        .Reached { token, found } => a.take_reach(token, found)
+        .Unopened { app } => a.warn("Can't open $app: see terminal.external.osxExec in the settings")
+        .Hits { id, found, end } => a.take_hits(id, move found, end)
+        .Rewrote { id, done, failed } => a.take_rewritten(id, done, failed)
+        .Swapped { id, back, changed } => a.take_swapped(id, back, changed)
+        .Picture { path, w, h, pixels, rest_ms, scale } => a.take_picture(path, w, h, move pixels, rest_ms, scale)
+        .Colors { path, said } => a.take_channels(path, said)
+        .Fetched { url, data } => a.take_fetched(url, move data)
+        .Git { marks } => a.take_git(marks)
+        .Repo { state } => a.take_source(move state)
+        .Acted { report, state } => a.take_acted(move report, move state)
+        .Refs { list } => a.take_refs(move list)
+        .Stashes { list } => a.take_stashes(move list)
+        .Sides { key, old, new } => a.take_sides(key, move old, move new)
+        .Blame { path, oid, commits, lines } => a.take_blame(path, oid, move commits, move lines)
+        .History { list } => a.take_history(move list)
+        .Touched { rev, list } => a.take_touched(rev, move list)
+        .Told { of } => a.take_told(move of)
+        .Glimpse { path, text } => a.take_glimpse(path, text)
+        .Tasks { kit } => a.take_kit(move kit)
+        .Ignored { list } => a.take_ignored(move list)
+        .Labelled { path, version, swaps, art } => a.take_labels(path, version, move swaps, move art)
+        .Did { op, outcome, back } => a.did(op, outcome, back)
+        .Changed { changes, lost } => a.changed(changes, lost)
+        .Listed { dir, real, entries } => {
+            let h = a.frame().side.h
+            a.tree.note_link(dir, real)
+            a.tree.hear(dir, move entries, h)
+        }
+    }
+}
+
+/// An app started from the Finder has a bare `PATH`. The hooks of git want Node too.
+pub fn environment() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let node = std.path.parent(bolt.node.find() ?? "") ?? ""
+    let home = std.sys.Env.var("HOME") ?? ""
+    let out: Vec<str> = []
+    for (key, value) in std.sys.Env.vars() {
+        if key == "PATH" { out.push("PATH=$value:/opt/homebrew/bin:/usr/local/bin:$home/.local/bin:$node:/usr/bin:/bin".replace("::", ":")) } else { out.push("$key=$value") }
+    }
+    out
+}
