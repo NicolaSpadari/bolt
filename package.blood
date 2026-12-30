@@ -2,7 +2,7 @@
 /// results that need pointer arithmetic. Everything else is Blood.
 Package {
     name: "bolt"
-    version: "2.0.1"
+    version: "2.0.2"
     toolchain: "0.0.27"
     src: "src"
     entry: "bolt.main"
