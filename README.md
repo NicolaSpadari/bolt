@@ -141,7 +141,7 @@ changes. The whole list is in [PROGRESS.md](PROGRESS.md#known-limits).
 
 ## Development
 
-It needs an Apple silicon Mac with macOS 15, Blood 0.0.26, the Xcode Command Line Tools and Node.
+It needs an Apple silicon Mac with macOS 15, Blood 0.0.27, the Xcode Command Line Tools and Node.
 
 ```sh
 ./script/vendor                       # tree-sitter and the grammars, at fixed commits

@@ -3,7 +3,7 @@
 Package {
     name: "bolt"
     version: "2.0.0"
-    toolchain: "0.0.26"
+    toolchain: "0.0.27"
     entry: "bolt.main"
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
@@ -23,10 +23,10 @@ Package {
     ]
     grants: [
         // The terminal can also show a shell of another machine: nobody here calls that part.
-        Grant { via: ["ui.terminal", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
-        Grant { via: ["ui.terminal", "http", "schedule"], caps: [.Clock] },
-        Grant { via: ["ui.terminal", "http", "tls"], caps: [.Fs] },
-        Grant { via: ["ui.terminal", "http", "tls.io"], caps: [.Fs, .Net] },
+        Grant { source: .Blood, via: ["ui.terminal", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+        Grant { source: .Blood, via: ["ui.terminal", "http", "schedule"], caps: [.Clock] },
+        Grant { source: .Blood, via: ["ui.terminal", "http", "tls"], caps: [.Fs] },
+        Grant { source: .Blood, via: ["ui.terminal", "http", "tls.io"], caps: [.Fs, .Net] },
     ]
     ffi: Ffi {
         symbols: ["ts_*", "tree_sitter_*", "bolt_*"]

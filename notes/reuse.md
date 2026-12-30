@@ -1,6 +1,6 @@
 # What to reuse, and where to leave Zed's path
 
-Checked 2026-12-29 with Blood 0.0.26 on macOS arm64. "Ran" = I compiled and ran it in a scratch package; "read" = from source only.
+Checked 2026-12-29 with Blood 0.0.26 (0.0.27 on 2026-12-30 asked for no change in our code) on macOS arm64. "Ran" = I compiled and ran it in a scratch package; "read" = from source only.
 All of `blood-src` (std, pkg, apps) is MIT, so its code can be copied. Paths without a prefix are inside `blood-src`.
 Timings are from one busy machine: use them for the order of magnitude. The scratch sources are in
 `experiments/` (`.txt`, so that Blood does not load them); `lab`, `lab2` below are `experiments/threads` and `experiments/icons`.
