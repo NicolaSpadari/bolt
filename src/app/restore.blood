@@ -97,12 +97,11 @@ pub fn App.restore(mut a: App, s: bolt.session.Session) needs { std.sys.Fs, bolt
     a.terms.left_at = at
     a.terms.left_grid = shells
     a.terms.shown = s.terms_shown && !a.terms.left.is_empty()
-    if s.view == "git" { a.view = .Git; a.want_files() }
+    if s.view == "git" { a.view = .Git }
     if s.view == "search" { a.view = .Search }
     a.source.message.set(s.message)
     a.glimpse.on = s.glimpse
     a.panel.h = std.num.max(s.panel_h.to_f32(), 100.0)
-    if a.panel.open && !a.terms.shown { a.want_files() }
     a.tree.reopen(s.folders)
     if s.placed { a.spot = .Some((s.x.to_f32(), s.y.to_f32())) }
     a.want_full = s.full

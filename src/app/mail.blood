@@ -71,6 +71,8 @@ pub enum News {
     /// The content of a folder.
     /// `real` is where the folder is, when a link leads there.
     Listed { dir: str, real: str, entries: Vec<bolt.scout.Entry> }
+    /// Which icon a name has.
+    Lore { lore: bolt.scout.Lore }
     /// All the files of the project.
     Files { list: Vec<bolt.scout.File> }
     Git { marks: Vec<bolt.scout.Mark> }

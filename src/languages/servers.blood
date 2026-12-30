@@ -191,6 +191,7 @@ pub fn hear(mut a: bolt.app.App, mut l: Links, move news: bolt.mail.News) needs 
             a.forget_server(k)
             if again(mut l.recipes[k].stops, std.perf.now_ns()) { l.again.push(k) } else { a.warn("The ${a.servers[k].name} server crashed ${STOPS + 1} times in the last 3 minutes. The server will not be restarted.") }
         }
+        .Lore { lore } => a.finder.lore = move lore
         .Files { list } => a.take_files(move list)
         .Lines { texts } => a.take_lines(texts)
         .Reached { token, found } => a.take_reach(token, found)

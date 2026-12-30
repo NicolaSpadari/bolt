@@ -115,7 +115,6 @@ fn App.toggle_problems(mut a: App) {
     a.terms.shown = false
     a.panel.typing = false
     a.seat = .Panel
-    a.want_files()
     let lines = a.problem_lines()
     if a.panel_pick(lines).is_none() && !lines.is_empty() { a.panel.pick = .Some(lines[0].mark.clone()) }
 }

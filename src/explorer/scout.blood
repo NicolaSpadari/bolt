@@ -534,6 +534,7 @@ linear struct Job { assets: str, queue: std.sync.Receiver<Ask>, post: bolt.mail.
 fn run(move j: Job) needs { bolt.iconify.Canvas, std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc } {
     let Job { assets, queue, post } = move j
     let lore = Lore.load(assets)
+    let _ = post.send(.Lore { lore: lore.clone() })
     let films: Vec<Film> = []
     loop {
         let ask = queue.recv() catch { std.sync.ChannelClosed { .. } => break }

@@ -371,8 +371,6 @@ fn App.show_view(mut a: App, v: View) {
     if !(v is .Files) { a.tree.end_edit() }
     a.seat = match v { .Files => .Side, .Search => .Search, .Git => .Git }
     if v is .Search && std.mem.replace(mut a.hunt.old, false) { a.start_hunt(true) }
-    // For the icons.
-    if v is .Git { a.want_files() }
     a.lit_at = a.now
 }
 

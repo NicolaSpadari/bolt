@@ -58,6 +58,8 @@ pub struct Finder {
     /// It has no field: the keys go to the list. `held`: Control was down when it opened.
     pub bare: bool = false
     pub held: bool = false
+    /// Sent by the scout as it starts.
+    pub lore: bolt.scout.Lore = bolt.scout.Lore {}
     pub files: Vec<bolt.scout.File> = []
     paths: Vec<str> = []
     /// The same without capitals.
@@ -104,13 +106,8 @@ pub fn Finder.set_files(mut f: Finder, move files: Vec<bolt.scout.File>) {
     f.files = move files
 }
 
-/// The icon of a file of the project; zero while the files are not known.
-pub fn Finder.icon_of(f: Finder, rel: str) -> u32 {
-    if f.paths.view_of().find_index({ p => p == rel }) is .Some(i) { return f.files[i].icon }
-    // One that was deleted looks like its kin.
-    let kin = ".${std.path.extension(rel) ?? ""}"
-    if f.paths.view_of().find_index({ p => p.ends_with(kin) }) is .Some(i) { f.files[i].icon } else { 0 }
-}
+/// The icon of a file, which may be deleted or not listed yet; zero until `lore` is here.
+pub fn Finder.icon_of(f: Finder, rel: str) -> u32 { f.lore.file_icon(std.path.file_name(rel) ?? "") }
 
 /// `name:12:5` is a file, a line and a column, counted from one; zero when not given.
 pub fn split(typed: str) -> (str, u64, u64) {

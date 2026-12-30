@@ -216,6 +216,18 @@ test "a tab goes where it is dropped" {
     }
 }
 
+test "a file has the icon of its name, whatever is listed" {
+    provide { std.sys.Host } {
+        let f = bolt.finder.Finder {}
+        assert f.icon_of("docs/new.md") == 0
+        let lore = bolt.scout.Lore.load("assets/explorer")
+        f.set_files([bolt.scout.File { rel: "CLAUDE.md", icon: lore.file_icon("CLAUDE.md") }])
+        f.lore = lore.clone()
+        assert f.icon_of("docs/new.md") == lore.file_icon("other.md")
+        assert f.icon_of("docs/new.md") != f.icon_of("CLAUDE.md")
+    }
+}
+
 test "the finder puts names before folders, and knows lines and commands" {
     let f = bolt.finder.Finder {}
     f.set_files([bolt.scout.File { rel: p.clone(), icon: 1 } for p in ["app/calendar/index.ts", "app/utils/date.ts", "app/Calendar.vue", "README.md"]])
