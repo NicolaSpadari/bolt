@@ -267,8 +267,8 @@ Branch pickers (merge:26-296), sorted by most recent commit:
 
 ### 2.11 Rejected by the user (do not add)
 View & Sort, tree view, Tags, Show Git Output, branch-picker extras, keyboard navigation in the list, partial-staging UX
-in the panel (P:126) · commit graph button (P:128) · Remote submenu (P:192) · a Commit ✓ in the header (P:400) · a status
-bar spinner for sync (P:166) · a separate three-way merge panel (P:410) · a "Commit Tracked" button (P:443) · AI
+in the panel (P:126) · commit graph button (P:128) · Remote submenu (P:192) · a Commit ✓ in the header (P:400) · a separate
+three-way merge panel (P:410) · a "Commit Tracked" button (P:443) · AI
 messages. `notes/vscode-scm-parity.md` lists more rows (multi-select, context menu, input validation) that were never
 built: do not treat ⏳ there as a request.
 
@@ -281,6 +281,7 @@ Status bar, bottom left (footer:9-110). In order:
 3. Sync or Publish, from the branch state only (local changes do not matter):
    - upstream: sync icon, plus `n↓ m↑` with **both** numbers when either is > 0. Click = Sync, rule 5.
    - no upstream: cloud-upload icon, tooltip `Publish Branch`.
+   - while a sync, pull or push runs (not a fetch): a spinner in place of the icon, tooltip `Synchronizing Changes…`.
    - Tooltips: `Synchronize Changes`, `Pull <n> commits from <r>/<b>`, `Push <m> commits to <r>/<b>`,
      `Pull <n> and push <m> commits between <r>/<b>`.
 4. GitHub / GitLab / Bitbucket icon, `Open Repository in Browser`: `origin` URL (else `upstream`) turned into

@@ -269,6 +269,9 @@ fn App.rest_git(mut a: App) { if a.source.rests is .Some(at) { if a.now >= at { 
 /// Git is talking to another machine.
 pub fn App.far_away(a: App) -> bool { !a.source.busy.is_empty() && a.source.busy != "Committing…" && a.source.busy != "Switching…" }
 
+/// Changes go to or come from the remote: the icon in the footer turns, by VS Code's rule. A fetch doesn't count.
+pub fn App.syncing(a: App) -> bool { a.source.busy == "Syncing…" || a.source.busy == "Pulling…" || a.source.busy == "Pushing…" }
+
 /// The menu beside the big button is open.
 pub fn App.commit_open(a: App) -> bool { if a.context is .Some(c) { c.items == COMMITS } else { false } }
 
@@ -613,7 +616,7 @@ pub fn App.foot_tip(a: App) -> Option<(str, ui.Rect)> {
         .Page => "Open Repository in Browser"
         .Search => "Project Search  ${a.signs(.Search(.Show))}"
         .Servers => "Language Servers"
-        .Sync => if s.upstream.is_empty() { "Publish Branch" } else if s.ahead > 0 && s.behind > 0 { "Pull ${s.behind} and push ${s.ahead} commits between $there" } else if s.ahead > 0 { "Push ${s.ahead} commits to $there" } else if s.behind > 0 { "Pull ${s.behind} commits from $there" } else { "Synchronize Changes" }
+        .Sync => if a.syncing() { "Synchronizing Changes…" } else if s.upstream.is_empty() { "Publish Branch" } else if s.ahead > 0 && s.behind > 0 { "Pull ${s.behind} and push ${s.ahead} commits between $there" } else if s.ahead > 0 { "Push ${s.ahead} commits to $there" } else if s.behind > 0 { "Pull ${s.behind} commits from $there" } else { "Synchronize Changes" }
     }
     .Some((said, a.foot_rects()[i]))
 }

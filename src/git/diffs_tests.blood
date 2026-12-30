@@ -193,7 +193,9 @@ test "find with the selection, the panel and the whole window by key; the bar of
             bolt.app.update(mut a, .Blink)
             out.push("${a.source.since.is_some()}")
             a.source.busy = "Fetching…"
-            out.push("${a.far_away()}")
+            out.push("${a.far_away()} ${a.syncing()}")
+            a.source.busy = "Syncing…"
+            out.push("${a.far_away()} ${a.syncing()}")
             bolt.source_tests.done(mut a)
             out
         }?
@@ -204,7 +206,8 @@ test "find with the selection, the panel and the whole window by key; the bar of
             "false false",
             "true false",
             "false",
-            "true",
+            "true false",
+            "true true",
         ]
     }
 }

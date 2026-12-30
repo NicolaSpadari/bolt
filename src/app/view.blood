@@ -426,7 +426,7 @@ fn chrome(a: bolt.app.App, mut v: ui.View<bolt.app.Msg>) {
         if part is .Page && (a.page() ?? "").contains("github") { icon = GITHUB }
         if part is .Sync && a.source.state.upstream.is_empty() { icon = CLOUD }
         if part is .Branch && !a.source.going.is_empty() { icon = LOADER }
-        glyph(mut v, icon, r.x + 6.0, f.status.y, f.status.h, muted, FACE_ICONS, 12.0)
+        if !(part is .Sync && a.syncing()) { glyph(mut v, icon, r.x + 6.0, f.status.y, f.status.h, muted, FACE_ICONS, 12.0) }
         put(mut v, said, r.x + 23.0, f.status.y, f.status.h, muted, label(SMALL))
     }
     let x = a.foot_end()
@@ -444,6 +444,15 @@ fn chrome(a: bolt.app.App, mut v: ui.View<bolt.app.Msg>) {
         let right = if t.is_prefs() { "" } else if t.picture is .Some(p) { "${(a.picture_scale(a.pane) * 100.0 + 0.5).to_u64()}%     ${t.portrait(p)}" } else { "" }
         put(mut v, right, a.w - bolt.app.TOGGLE_W - 11.0 - v.measure_text(right, label(SMALL)), f.status.y, f.status.h, bright, label(SMALL))
     }
+    // Last: what is painted after a node of the kit is lost.
+    if a.syncing() { for i in 0..std.num.min(places.len(), a.source.foot.len()) { if a.source.foot[i].0 is .Sync { turning(a, places[i].x + 6.0, f.status.y, f.status.h, muted, mut v) } } }
+}
+
+/// What turns while git talks to another machine. Who asked macOS for less motion gets a still icon.
+fn turning(a: bolt.app.App, x: f32, y: f32, h: f32, ink: ui.Color, mut v: ui.View<bolt.app.Msg>) {
+    if a.calm { glyph(mut v, LOADER, x, y, h, ink, FACE_ICONS, 12.0); return }
+    let pad = v.style(ui.Style { pad: ui.Insets { left: x, top: y + (h - 12.0) / 2.0, right: 0.0, bottom: 0.0 } })
+    v.col("turning", ui.Box { w: .Hug, h: .Hug, style: pad }) { mut v => ui.kit.spinner(mut v, "spinner", 12.0, ink) }
 }
 
 /// What is under the buttons of a tab with changes: the path ends there, lines part the groups, and at their left is how much changed.

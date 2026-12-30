@@ -142,10 +142,7 @@ fn message(a: bolt.app.App, mut v: ui.View<bolt.app.Msg>) {
     put(mut v, words, x + turns, p.main.y, p.main.h, ink, label(SMALL))
     glyph(mut v, if open { 0xe070 } else { CHEVRON_DOWN }, p.more.x + (p.more.w - SMALL) / 2.0, p.more.y, p.more.h, if a.git_busy() { a.theme.get("text.disabled") } else { muted }, FACE_ICONS, SMALL)
     // Last: what is painted after a node of the kit is lost.
-    if turns > 0.0 {
-        let pad = v.style(ui.Style { pad: ui.Insets { left: x, top: p.main.y + (p.main.h - 12.0) / 2.0, right: 0.0, bottom: 0.0 } })
-        if a.calm { glyph(mut v, LOADER, x, p.main.y, p.main.h, muted, FACE_ICONS, 13.13) } else { v.col("turning", ui.Box { w: .Hug, h: .Hug, style: pad }) { mut v => ui.kit.spinner(mut v, "spinner", 12.0, muted) } }
-    }
+    if turns > 0.0 { turning(a, x, p.main.y, p.main.h, muted, mut v) }
 }
 
 /// How many files changed, on the button of the activity bar.
