@@ -5,7 +5,7 @@ pub fn main() -> u8 {
 }
 
 /// The one of `package.blood`: a test compares them.
-pub const VERSION: str = "2.0.4"
+pub const VERSION: str = "2.0.5"
 /// The version of Blood it is built with: the `toolchain` of `package.blood`.
 pub const BLOOD: str = "0.0.27"
 
