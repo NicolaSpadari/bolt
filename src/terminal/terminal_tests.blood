@@ -34,7 +34,11 @@ fn wait(mut a: bolt.app.App, mut s: bolt.shells.Shells, done: |bolt.app.App| -> 
     let from = std.perf.now_ns()
     while std.perf.now_ns() - from < 20_000_000_000 {
         turn(mut a, mut s)
-        if done(a) { return true }
+        if done(a) {
+            // The last words are shown with the next picture.
+            while a.terms.panes.view_of().any({ p => p.terms[p.at].state.has_pending_snapshot() }) && !a.term_rects().is_empty() && std.perf.now_ns() - from < 20_000_000_000 { turn(mut a, mut s) }
+            return true
+        }
         if !a.terms.fds.is_empty() { let batch = std.os.poll_batch(a.terms.fds[0], 1); let _ = try std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), 10) }
     }
     false
@@ -90,6 +94,26 @@ test "a flood of text leaves the window its turns" {
             let done = wait(mut a, mut s, { a => { if screen(a).contains("0123456789\n") { turns += 1 }; screen(a).contains("flood") } })
             s.close()
             ["$done ${turns > 3}"]
+        }?
+        assert got == ["true true"]
+    }
+}
+
+test "a shell that never stops writing is drawn once per frame, and its last words are not lost" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = ready(dir)
+            a.run(.ToggleTerminal)
+            let id = a.terms.panes[0].terms[0].id
+            let pictures: u64 = 0
+            let from = std.perf.now_ns()
+            while std.perf.now_ns() - from < 160_000_000 { a.hear_shell(id, std.bytes.of_str("x\r\n").view_of()); if a.tick_shells() { pictures += 1 } }
+            a.hear_shell(id, std.bytes.of_str("last words").view_of())
+            let _ = a.tick_shells()
+            let due = a.next_shell() ?? 0
+            while std.perf.now_ns() < due {}
+            let _ = a.tick_shells()
+            ["${pictures > 1 && pictures <= 11} ${screen(a).contains("last words")}"]
         }?
         assert got == ["true true"]
     }

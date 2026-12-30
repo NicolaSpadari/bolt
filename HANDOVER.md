@@ -100,7 +100,8 @@ threads (servers, scout, watcher) -> mail (channel + one byte on a pipe) -> wind
   `unghost`): anything that touches the disk or the servers skips it (`File.is_ghost`). Old lines are rows of `Folds.gaps`: use `Folds.row` and `Folds.line`.
 - Search: `search.blood` is the engine (a thread, and a pool given by `main`), `hunt.blood` the panel. Results come in batches with the number of their search.
   Replacing goes through `App.change_files`; an edit that carries `was` is left out when the text has changed since.
-- Terminal: `shells.blood` holds the processes, `terminal.blood` the tabs; the loop waits on each shell with `sh.fd` and reads for 8 ms per turn. While a shell has
+- Terminal: `shells.blood` holds the processes, `terminal.blood` the tabs; the loop waits on each shell with `sh.fd` and reads for 8 ms per turn. The system gives 1 KB at a time and
+  every wake of `sh.fd` draws the window: `Shells.more` waits up to 1 ms for the next KB, and `App.tick_shells` shows the output every 16 ms at most. While a shell has
   the keyboard `Cmd.past_shell` says which keys stay ours. `App.writing_at` tells macOS where text goes: without it Option makes no characters.
 - Columns on screen are asked of `App.col_of`, `App.at_col`, `App.under` and `App.cells`, never of `Doc`: they know the labels and the icons
   (`File.tags.swaps`), and which lines show them. `Doc.col_of` is the column in the text. While the mouse button is down no line changes

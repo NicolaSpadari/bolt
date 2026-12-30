@@ -12,6 +12,9 @@ const TERM_NAME: u64 = 25
 pub const TERM_TOOLS: f32 = 56.0
 /// The button of the status bar, and the line before it.
 pub const TOGGLE_W: f32 = 36.0
+/// Between two pictures of what the shells write. The system hands it over 1 KB at a time: with a picture for each, a program that writes
+/// its whole screen again falls behind.
+const TERM_FRAME_NS: u64 = 16_000_000
 
 /// `own` is the name given by hand, `pid` the number of the shell.
 pub struct Term { pub id: u64, pub title: str = "", pub own: str = "", pub pid: i32 = 0, pub cwd: str = "", pub state: ui.terminal.PaneState, wheel: f32 = 0.0, size: (f32, f32), pub run: Option<Run> = .None }
@@ -40,6 +43,8 @@ pub struct Terms {
     pub fds: Vec<i32> = []
     /// A shell has not taken all that was sent.
     pub stuck: bool = false
+    /// When what they show last changed.
+    drawn: u64 = 0
     /// The pane and the tab under the pointer, and whether on its close button.
     pub hover: Option<(u64, u64, bool)> = .None
     /// Since when it is there; zero once it has been pressed.
@@ -513,6 +518,7 @@ pub fn App.tick_shells(mut a: App) -> bool {
     let keyed = a.has_shell() && a.focused && a.focus() is .Main
     let m = a.term_metrics()
     let fresh = false
+    let early = now < a.terms.drawn + TERM_FRAME_NS
     for k in 0..a.terms.panes.len() { for i in 0..a.terms.panes[k].terms.len() {
         let id = a.terms.panes[k].terms[i].id
         let acts: Vec<ui.terminal.PaneAction> = []
@@ -528,11 +534,14 @@ pub fn App.tick_shells(mut a: App) -> bool {
             }
             // The question about a paste takes Enter only after it was seen.
             a.terms.panes[k].terms[i].state.mark_presented()
-            a.terms.panes[k].terms[i].state.tick(now, mut acts)
-            if std.mem.replace(mut a.terms.panes[k].terms[i].state.dirty, false) { fresh = true }
+            if !early || !a.terms.panes[k].terms[i].state.has_pending_snapshot() {
+                a.terms.panes[k].terms[i].state.tick(now, mut acts)
+                if std.mem.replace(mut a.terms.panes[k].terms[i].state.dirty, false) { fresh = true }
+            }
         }
         a.do_acts(id, move acts)
     } }
+    if fresh { a.terms.drawn = now }
     fresh
 }
 
@@ -541,7 +550,11 @@ pub fn App.next_shell(a: App) -> Option<u64> {
     let now = std.perf.now_ns()
     let least: Option<u64> = if a.terms.stuck { .Some(now + 10_000_000) } else { .None }
     if a.term_rects().is_empty() { return least }
-    for p in a.terms.panes { let t = p.terms[p.at]; if t.state.next_tick_deadline_ns(now) is .Some(at) { least = .Some(std.num.min(least ?? at, at)) } }
+    for p in a.terms.panes {
+        let t = p.terms[p.at]
+        let next = if t.state.has_pending_snapshot() { Option<u64>.Some(a.terms.drawn + TERM_FRAME_NS) } else { t.state.next_tick_deadline_ns(now) }
+        if next is .Some(at) { least = .Some(std.num.min(least ?? at, at)) }
+    }
     least
 }
 

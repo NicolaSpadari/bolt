@@ -1,4 +1,4 @@
-/// The shells of a window: starting them, what they write and what they are sent. Nothing here waits.
+/// The shells of a window: starting them, what they write and what they are sent. Nothing here waits, but for the millisecond of `Shells.more`.
 namespace bolt.shells
 
 /// `native/cwd.c`.
@@ -11,6 +11,8 @@ pub extern service Whereabouts {
 /// How long one shell is read in one turn: the window draws in between.
 const TURN_NS: u64 = 8_000_000
 const WAIT_NS: u64 = 1_000_000_000
+/// Bytes in one turn that are more than the echo of a key: only then is it worth waiting for others.
+const MUCH: u64 = 512
 
 /// `ending` are closed at the next turn, when the loop no longer waits on them; `closers` are the threads that do it.
 /// `late` are the tasks whose shell is silent, but has not said yet how it ended, and since when.
@@ -113,15 +115,23 @@ priv fn Shells.entitle(s: Shells, i: u64, mut a: bolt.app.App) needs { Whereabou
 priv fn Shells.read(mut s: Shells, i: u64, mut a: bolt.app.App) -> bool needs { Whereabouts, pty.PtySys, std.os.Libc } {
     let from = std.perf.now_ns()
     let room = std.bytes.Bytes.new()
-    let heard = false
-    defer if heard { s.entitle(i, mut a) }
+    let heard: u64 = 0
+    defer if heard > 0 { s.entitle(i, mut a) }
     while std.perf.now_ns() - from < TURN_NS {
         room.clear()
         let got = s.open.items[i].poll_read(mut room) catch { std.sys.IoError { .. } => .Eof }
-        if !room.is_empty() { heard = true; a.hear_shell(s.ids[i], room.view_of()) }
-        match got { .Ready(_) => (), .Pending => return true, .Eof => return false }
+        if !room.is_empty() { heard += room.len(); a.hear_shell(s.ids[i], room.view_of()) }
+        match got { .Ready(_) => (), .Pending => if heard < MUCH || !s.more(i) { return true }, .Eof => return false }
     }
     true
+}
+
+/// Whether a shell that was writing goes on within a millisecond. The system hands over 1 KB at a time and each wake of the loop draws the
+/// window: without this wait a program that writes its whole screen again costs a picture for each KB.
+priv fn Shells.more(s: Shells, i: u64) -> bool needs { pty.PtySys, std.os.Libc } {
+    let .Some(fd) = s.open.view_linear()[i].wait_handle().as_raw_fd() else { return false }
+    let batch = std.os.poll_batch(fd, 1)
+    (try std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), 1)) is .Ok(n) && n > 0
 }
 
 /// A task whose shell is silent has to say how it ended: for a second it is asked every turn. False when there is nothing more to wait for.
