@@ -163,6 +163,36 @@ pub fn read(dir: str) -> State needs { std.sys.Fs, std.sys.Process } {
     s
 }
 
+/// How long git may take to change branch before what is halfway is shown. A lock older than this was left by a git that died.
+const HALFWAY_NS: u64 = 5_000_000_000
+const LOOK_AGAIN_MS: i64 = 10
+
+/// Git is changing the index, and maybe the files: until it has done, the new ones all look modified.
+fn halfway(repo: git.Repo) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let lock = std.sys.Fs.stat("${repo.git_dir}/index.lock") catch { _ => return false }
+    std.sys.Clock.wall().ns.to_u64() < lock.modified.ns.to_u64() + HALFWAY_NS
+}
+
+/// What a reading compares the files with: the index and the commit. Git moves the second just after the first.
+fn ground(repo: git.Repo) -> (u64, u64, str) needs { std.sys.Fs } {
+    let (at, len): (u64, u64) = if (try std.sys.Fs.stat("${repo.git_dir}/index")) is .Ok(x) { (x.modified.ns.to_u64(), x.len) } else { (0, 0) }
+    let head = try { git.refs.resolve_head(repo)? } catch { _ => .None }
+    (at, len, if head is .Some(o) { o.to_hex() } else { "" })
+}
+
+/// Reads when git isn't halfway through a change, and again when one came meanwhile. It waits, so never on the window's thread.
+pub fn settled<T>(dir: str, look: || -> T) -> T needs { std.sys.Fs, std.sys.Clock } {
+    let repo = git.index.resolve(dir) catch { _ => return look() }
+    let end = std.sys.Clock.now() + HALFWAY_NS
+    loop {
+        let late = std.sys.Clock.now() >= end
+        if !late && halfway(repo) { std.sys.Clock.sleep(std.time.millis(LOOK_AGAIN_MS)); continue }
+        let before = ground(repo)
+        let out = look()
+        if late || (!halfway(repo) && ground(repo) == before) { return out }
+    }
+}
+
 /// `ahead 2, behind 1`
 fn counts(track: str) -> (u64, u64) {
     let out: (u64, u64) = (0, 0)
@@ -543,12 +573,12 @@ fn Hand.close(move h: Hand) {
     std.sync.Shared.release_atomic(move pid)
 }
 
-fn run(move j: Job) needs { std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.ProcSys } {
+fn run(move j: Job) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, std.sys.ProcSys } {
     let Job { hand, queue, post } = move j
     loop {
         let ask = queue.recv() catch { std.sync.ChannelClosed { .. } => break }
         let sent = match move ask {
-            .Read(dir) => post.send(.Repo { state: read(dir) })
+            .Read(dir) => post.send(.Repo { state: settled(dir) { read(dir) } })
             .Refs(root) => post.send(.Refs { list: refs(root) })
             .Stashes(root) => post.send(.Stashes { list: stashes(root) })
             .Sides(dir, asked) => { let all = true; for (key, old, new) in move sides(dir, asked) { all = post.send(.Sides { key: move key, old: move old, new: move new }) && all }; all }
@@ -557,7 +587,7 @@ fn run(move j: Job) needs { std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Pr
             .Touched { dir, rev } => { let list = touched(dir, rev); post.send(.Touched { rev, list: move list }) }
             .Told { dir, oid } => post.send(.Told { of: account(dir, oid) })
             // The state after it comes with it: the list never shows a moment in between.
-            .Do(dir, act) => { let report = hand.act(dir, act); post.send(.Acted { report: move report, state: read(dir) }) }
+            .Do(dir, act) => { let report = hand.act(dir, act); post.send(.Acted { report: move report, state: settled(dir) { read(dir) } }) }
         }
         if !sent { break }
     }
@@ -574,7 +604,7 @@ fn drop_job(move j: Job) needs { std.os.Libc } {
 }
 
 /// `askpass` is the program git starts to ask for a password.
-pub fn Keeper.start(env: Vec<str>, askpass: str, mail: bolt.mail.Mail<bolt.mail.News>) -> Keeper needs { std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.ProcSys, std.sys.Threads } fails { std.os.Errno } {
+pub fn Keeper.start(env: Vec<str>, askpass: str, mail: bolt.mail.Mail<bolt.mail.News>) -> Keeper needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, std.sys.ProcSys, std.sys.Threads } fails { std.os.Errno } {
     let post = mail.post()?
     let ours: Vec<str> = ["LC_ALL=C", "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=$askpass", "SSH_ASKPASS=$askpass", "SSH_ASKPASS_REQUIRE=force", "GIT_EDITOR=true"]
     let names: Vec<str> = [o[0..(o.find("=") ?? 0) + 1].clone() for o in ours]

@@ -193,3 +193,36 @@ test "merges stay to be committed, conflicts stop a commit, stashes come back, r
         ]
     }
 }
+
+test "a reading waits for git to finish, and is done again when git moved meanwhile" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
+        let seen = with_repo() { top =>
+            let dir = begin(top)?
+            let lock = "$dir/.git/index.lock"
+            let out: Vec<str> = []
+            // The commit comes after the first reading, which saw a changed file.
+            put("$dir/a.ts", "other\n")?
+            let looks = std.sync.Shared.new_atomic(0u64)
+            let s = settled(dir) {
+                let n = looks.with { l => l.fetch_add(1, .Relaxed) }
+                let now = read(dir)
+                if n == 0 { let _: Option<str> = try git_in(dir, ["commit", "-qam", "second"]) }
+                now
+            }
+            out.push("${told(s)}| ${looks.with({ l => l.load(.Relaxed) })}")
+            std.sync.Shared.release_atomic(move looks)
+            // Held by a git that works: it waits for the lock to go.
+            put(lock, "")?
+            let _ = std.sys.Process.run(std.sys.Command { args: ["-c", "(sleep 0.3; rm '$lock') >/dev/null 2>&1 &"], ..std.sys.command("sh") })?
+            out.push("${settled(dir) { std.sys.Fs.exists(lock) ?? true }}")
+            // Left by one that died: nobody waits for it.
+            put(lock, "")?
+            let _ = std.sys.Process.run(std.sys.Command { args: ["-t", "202001010000", lock.clone()], ..std.sys.command("touch") })?
+            let from = std.sys.Clock.now()
+            let _ = settled(dir) { read(dir) }
+            out.push("${std.sys.Clock.now() - from < HALFWAY_NS / 2}")
+            out
+        }?
+        assert seen == ["| 2", "false", "true"]
+    }
+}

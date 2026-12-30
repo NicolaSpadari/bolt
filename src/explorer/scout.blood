@@ -531,7 +531,7 @@ fn is_svg(data: Vec<u8>) -> bool {
 
 linear struct Job { assets: str, queue: std.sync.Receiver<Ask>, post: bolt.mail.Post<bolt.mail.News> }
 
-fn run(move j: Job) needs { bolt.iconify.Canvas, std.sys.Fs, std.sys.Process, std.os.Libc } {
+fn run(move j: Job) needs { bolt.iconify.Canvas, std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc } {
     let Job { assets, queue, post } = move j
     let lore = Lore.load(assets)
     let films: Vec<Film> = []
@@ -558,7 +558,7 @@ fn run(move j: Job) needs { bolt.iconify.Canvas, std.sys.Fs, std.sys.Process, st
             .Swap { id, back, files } => { let changed = swap(files); post.send(.Swapped { id, back, changed: move changed }) }
             .Browse(url) => { let _: Option<()> = try run_quiet("/usr/bin/open", [url]); true }
             .Console { app, dir } => { let opened: Option<()> = try run_quiet("/usr/bin/open", ["-a", app.clone(), dir]); if opened.is_none() { post.send(.Unopened { app }) } else { true } }
-            .Git(root) => post.send(.Git { marks: marks(root) })
+            .Git(root) => post.send(.Git { marks: bolt.repo.settled(root) { marks(root) } })
             .Do(op) => { let (done, outcome, back) = perform(op); post.send(.Did { op: move done, outcome: move outcome, back: move back }) }
         }
         if !sent { break }
@@ -573,7 +573,7 @@ fn drop_job(move j: Job) needs { std.os.Libc } {
     bolt.mail.Post.close(move post)
 }
 
-pub fn Scout.start(assets: str, mail: bolt.mail.Mail<bolt.mail.News>) -> Scout needs { bolt.iconify.Canvas, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Threads } fails { std.os.Errno } {
+pub fn Scout.start(assets: str, mail: bolt.mail.Mail<bolt.mail.News>) -> Scout needs { bolt.iconify.Canvas, std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, std.sys.Threads } fails { std.os.Errno } {
     let post = mail.post()?
     let asks = std.sync.Channel.unbounded<Ask>()
     let queue = asks.with_receiver { rx => rx.share() }

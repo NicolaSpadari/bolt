@@ -59,6 +59,8 @@ Gaps to decide on:
 Left dock, `ctrl-shift-g` toggles focus (focus lands in the message input), tooltip "Source Control", default width 300,
 activity-bar badge = number of rows (a file both staged and changed counts twice) (scm:2310-2361, 654).
 No repository: `The folder currently open doesn't have a git repository.` (scm:2275).
+The status is never read halfway through a git command, also one from a terminal: while `.git/index.lock` is there the reading waits (5 s at most), and it is done
+again when the index or HEAD moved meanwhile. The explorer's colors follow the same rule.
 
 ### 2.1 Layout, top to bottom
 1. Header at tab-bar height: label "Changes", then Refresh, Undo Last Commit, Merge Branch
