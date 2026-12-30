@@ -190,7 +190,7 @@ Of our own, not compared with Bolt:
 - `⌘P` doesn't list linked files; the search looks into linked folders outside of the project once they are open in the explorer, ignored ones too.
 - The cursor of the terminal blinks every 530 ms and rests after a minute: it is how the package does it.
 - Words that differ are told in changes of up to five lines, as in Bolt, but not above 5,000 bytes a side.
-- The app's signature is ad hoc: it can't be given to others as it is.
+- Releases are signed with an Apple Development certificate (`BOLT_SIGN`) but not notarized: macOS blocks the first launch until the quarantine is removed.
 
 Chosen, most of them as VS Code:
 - Amending with nothing staged takes all the changes.

@@ -7,11 +7,12 @@
 **A lightweight, native IDE for the web, made for Vue and the frontend.**<br>
 The editor, the git panel and the search you use every day, and nothing you don't.
 
+[![Latest release](https://img.shields.io/github/v/release/NicolaSpadari/bolt?style=flat-square&color=22262d)](https://github.com/NicolaSpadari/bolt/releases/latest)
 ![macOS 15+](https://img.shields.io/badge/macOS-15%2B%20Apple%20Silicon-22262d?style=flat-square&logo=apple&logoColor=white)
 [![Blood](https://img.shields.io/badge/written%20in-Blood-b3202c?style=flat-square)](https://blood-lang.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22262d?style=flat-square)](LICENSE)
 
-[Features](#features) · [Speed](#speed) · [Install](#install) · [Settings](#settings) · [Limits](#limits) · [Development](#development)
+[Install](#install) · [Features](#features) · [Speed](#speed) · [Shortcuts](#shortcuts) · [Settings](#settings) · [Limits](#limits) · [Development](#development)
 
 <br>
 
@@ -30,20 +31,38 @@ code with it.
 
 ## Features
 
-- **Vue first**: completions, types, rename and automatic imports in script and template, from the standard language
-  servers. TypeScript, CSS, SCSS, Tailwind, HTML, JSON and YAML too.
-- **Source Control** as in VS Code: stage, commit, amend, sync, stashes, branches, conflicts, and each change staged or
-  taken back by itself.
-- **Search and replace** in the whole project, with live results.
-- **Linting and formatting**: ESLint, Stylelint and the project's own Prettier, by hand or on saving.
-- **Terminal** with tabs, splits and links, and **tasks** from `package.json`, `.vscode` or `.zed`.
-- **Translations in place**: `t('cart.title')` shows its text, and Iconify names show their icon.
-- **Explorer** with file nesting, drag and drop, and undo.
-- **Several carets, splits, folding**, a command palette, and sessions that come back as you left them.
+### Vue and the frontend
+
+- **Completions, types and rename** in script and template, with automatic imports of components, from the standard
+  language servers. Vue 3 and 2.7, TypeScript, CSS, SCSS, Tailwind, HTML, JSON and YAML.
+- **Linting and formatting**: ESLint, Stylelint and the project's own Prettier, by hand or on saving, with quick fixes.
+- **Translations in place**: `t('cart.title')` shows its text, placeholders included; the key is back on the line of the
+  caret and on hover.
+- **Iconify icons in place**: `i-lucide-check` shows the icon, read from the project's own packages.
+- **Tailwind colors** beside their classes and in the completions.
+
+### Git
+
+- **Source Control as in VS Code**: stage, commit, amend, sync, publish, stashes, branches and merges.
+- **Each change by itself**: stage it, or take it back, from the changes of a file or from its mark in the margin.
+- **Conflicts** with their three answers, who wrote each line, and the history of a file.
+
+### Everything else
+
+- **Search and replace** in the whole project, with live results, and undo.
+- **Terminal** with tabs, splits and links. **Tasks** from `package.json`, `.vscode` and `.zed`, with a button beside each script
+  and test.
+- **Explorer** with file nesting, drag and drop, git colors, and undo.
+- **Editing**: several carets, splits, folding, a selection that grows with the syntax, tag pairs, `.editorconfig`.
+- **Previews** of Markdown, scrolling with the text, SVGs and images.
+- **Nothing is lost**: tabs, carets and unsaved text come back as you left them.
+- **Minimal by default**: explorer, search, git and a small footer. The rest is a shortcut or a setting away.
 
 <div align="center">
 <img src="docs/screenshots/git.png" width="405" alt="The Source Control panel with the changes of a file">
 <img src="docs/screenshots/search.png" width="405" alt="Search in the project with live results">
+<img src="docs/screenshots/translations.png" width="405" alt="Translations shown in place of their keys">
+<img src="docs/screenshots/terminal.png" width="405" alt="The terminal under the text">
 <br><sub>A made-up project.</sub>
 </div>
 
@@ -54,26 +73,51 @@ code with it.
 | CPU for a key press | 0.8 ms |
 | From key to frame, at 120 Hz | 10 ms median, 10.7 ms p99 |
 | Searching 1,979 files | 37 ms, first result after 17 ms |
-| Memory, without language servers | about 100 MB |
+
+### Compared with the Rust version
+
+The first Bolt is a fork of Zed. The same files of a large Nuxt project, open in both for two minutes:
+
+| | Bolt | Bolt in Rust |
+| --- | --- | --- |
+| Memory of the editor, without language servers | **71 MB** | 210 MB |
+| Time to the window | **0.35 s** | 0.45 s |
+| Time to quit | **0.1 s** | 0.25 s |
+| Size of the app | **143 MB**, 120 of them language servers | 213 MB |
+| Extensions, other themes | no | Zed's |
+| License | MIT | GPL-3.0 |
 
 Measured on one Apple Silicon Mac, one run each. How to repeat them: [notes/measure.md](notes/measure.md).
 
 ## Install
 
-There is no download of this version yet, and the [releases](https://github.com/NicolaSpadari/bolt/releases) are those of
-the Rust one: build it from source. It needs an Apple silicon Mac with macOS 15, Blood 0.0.26, the Xcode
-Command Line Tools and Node, which the language servers use.
+1. Install [Node](https://nodejs.org) if you don't have it: the language servers need it. nvm, fnm, Volta, mise, asdf and
+   Homebrew are fine.
+2. Download `Bolt.app.zip` from the [latest release](https://github.com/NicolaSpadari/bolt/releases/latest), open it and
+   drag Bolt to Applications.
+3. The app is signed but not notarized, so macOS blocks the first launch. Allow it with:
 
-```sh
-./script/vendor             # tree-sitter and the grammars, at fixed commits
-(cd servers && npm ci)      # the language servers
-./script/bundle             # dist/Bolt.app
-```
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/Bolt.app
+   ```
 
-Then drag `dist/Bolt.app` to Applications. It is signed for the Mac that builds it, or with the identity in
-`BOLT_SIGN`.
+It replaces the Rust version, if you have it, but not its settings, which are in another format.
 
-To open files from a terminal, `./script/bolt PATH[:LINE[:COL]]`. Links like `bolt://file/PATH:LINE:COL` work too.
+Links like `bolt://file/PATH:LINE:COL` open in the app.
+
+## Shortcuts
+
+Those of VS Code, where there is one:
+
+| | | | |
+| --- | --- | --- | --- |
+| `⌘P` | Go to file | `⇧⌘P` | Commands |
+| `⇧⌘F` | Search the project | `⌃⇧G` | Source Control |
+| `⇧⌘O` | Symbols of the file | `⌘T` | Symbols of the project |
+| `F12` | Definition | `F2` | Rename |
+| `⌘.` | Quick fixes | `⇧⌥F` | Format |
+| ``⌃` `` | Terminal | `⇧⌘R` | Tasks |
+| `⌘D` | Next occurrence | `⌥Z` | Wrap long lines |
 
 ## Settings
 
@@ -97,10 +141,16 @@ changes. The whole list is in [PROGRESS.md](PROGRESS.md#known-limits).
 
 ## Development
 
+It needs an Apple silicon Mac with macOS 15, Blood 0.0.26, the Xcode Command Line Tools and Node.
+
 ```sh
+./script/vendor                       # tree-sitter and the grammars, at fixed commits
+(cd servers && npm ci)                # the language servers
 blood test
 blood build bolt.main -o dist/bolt
 ./dist/bolt PROJECT_FOLDER FILE...    # from this folder, or with BOLT_HOME set to it
+./script/bundle                       # dist/Bolt.app and its .zip, signed for this Mac or with the identity in BOLT_SIGN
+./script/bolt PATH[:LINE[:COL]]       # opens in the running app, or starts it
 ```
 
 `BOLT_CONFIG` and `BOLT_STATE` choose other folders for settings and sessions. What each source file does is in

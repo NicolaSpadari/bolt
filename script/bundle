@@ -1,5 +1,5 @@
 #!/bin/sh
-# Makes `dist/Bolt.app`, with all it needs but Node. BOLT_SIGN is the identity to sign with; without one the signature is ad hoc,
+# Makes `dist/Bolt.app` and its .zip, with all it needs but Node. BOLT_SIGN is the identity to sign with; without one the signature is ad hoc,
 # good for this Mac only.
 set -eu
 cd "$(dirname "$0")/.."
@@ -16,6 +16,10 @@ blood build bolt.main -o "$new/MacOS/bolt"
 cp -Rc assets "$new/Resources/"
 cp script/bolt "$new/Resources/bin/bolt"
 cp LICENSE "$new/Resources/"
+{
+	(cd "$HOME/.blood/default" && cat LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt)
+	find vendor -iname '*license*' -type f | sort | while read -r f; do printf '\n\n== %s\n\n' "$f"; cat "$f"; done
+} > "$new/Resources/THIRD_PARTY_LICENSES.txt"
 
 # The servers without what only the tests need, and without what no server reads: the files of TypeScript's command, the old
 # TypeScript of servers we don't start, source maps, types (but TypeScript's own and Vue's, which are what they work with), docs.
@@ -86,5 +90,6 @@ codesign --verify --strict "$work/Bolt.app"
 rm -rf "$app"
 mkdir -p dist
 mv "$work/Bolt.app" "$app"
+ditto -c -k --keepParent "$app" "$app.zip"
 size() { du -sh "$1" | cut -f1 | tr -d ' '; }
 echo "$app: $(size "$app") (binary $(size "$app/Contents/MacOS"), servers $(size "$app/Contents/Resources/servers"), assets $(size "$app/Contents/Resources/assets"))"
