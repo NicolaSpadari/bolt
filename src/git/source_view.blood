@@ -50,7 +50,8 @@ fn changes(a: bolt.app.App, mut v: ui.View<bolt.app.Msg>) {
         let icon = a.finder.icon_of(a.short(r.path))
         if icon > 0 { glyph(mut v, icon, x, y, h, muted, FACE_FILES, 13.13) }
         let (sign, ink): (u32, str) = match r.kind { .Added | .Untracked => (0xe13d, "version_control.added"), .Deleted => (0xe11c, "version_control.deleted"), .Renamed => (0xe049, "version_control.renamed"), .Conflict => (LEVELS[1], "version_control.conflict"), .Modified => (0xe076, "version_control.modified") }
-        glyph(mut v, sign, x + 18.8, y, h, a.theme.get(ink), FACE_ICONS, if r.kind is .Modified { 8.0 } else { 12.0 })
+        let size: f32 = if r.kind is .Modified { 8.0 } else { 12.0 }
+        glyph(mut v, sign, x + 18.8 + (12.0 - size) / 2.0, y, h, a.theme.get(ink), FACE_ICONS, size)
         let gone = r.kind is .Deleted
         let name = fit(mut v, std.path.file_name(r.rel) ?? r.rel.clone(), end - x - 37.0)
         put(mut v, name, x + 37.0, y, h, a.theme.get(if gone { "text.disabled" } else { "text" }), label(LABEL))
