@@ -385,6 +385,8 @@ None of the checked repos has stylelint: start it only if a config or the depend
 | Config present | stylelint |
 
 Buffer document events before `initialized`: at start send `didOpen` with the current text, not a replay. Stop a server some minutes after its last document closes (not vtsls while a .vue is open).
+TypeScript drops a project without open files when a file of another project opens, and reads it all again later: 9.5 s on a large Nuxt project, after a file of `server/`.
+So the last file closed of each project stays open in vtsls (`Server.keep`; `projectInfo` tells the project), until it changes on disk: 0.1 s [RUN]. Zed and VS Code just close.
 Shutdown: `shutdown`, `exit`, then kill after about 1 s. vtsls has 2 child tsservers: check that they are gone when killing.
 After a crash restart with a delay, at most about 5 times; then answer pending `tsserver/request` calls with `null`.
 

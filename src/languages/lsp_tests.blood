@@ -84,6 +84,52 @@ test "tokens come whole the first time and then as changes, and whole again when
     assert sent(mut s).contains("semanticTokens/full\"")
 }
 
+/// A TypeScript server that is ready.
+fn typescript() -> bolt.lsp.Server {
+    let s = bolt.lsp.Server.new("vtsls", ["typescript"], "/p", 1, "{}", std.json.Value.Null)
+    let _ = s.hear(heard(framed("{\"id\":1,\"result\":{\"capabilities\":{}}}")))
+    let _ = sent(mut s)
+    s
+}
+
+test "the last file of each project stays open, until it changes" {
+    let s = typescript()
+    for path in ["/p/a.ts", "/p/b.ts", "/p/c.ts", "/p/d.ts"] { s.did_open(path, "typescript", 1, "x") }
+    let _ = sent(mut s)
+    s.keep("/p/a.ts")
+    let asked = sent(mut s)
+    assert asked.contains("projectInfo") && !asked.contains("didClose") && !s.open.contains("/p/a.ts")
+    let _ = s.hear(heard(framed("{\"id\":2,\"result\":{\"body\":{\"configFileName\":\"/p/app.json\"}}}")))
+    assert !sent(mut s).contains("didClose")
+    // Another of the same project takes its place.
+    s.keep("/p/b.ts")
+    let _ = sent(mut s)
+    let _ = s.hear(heard(framed("{\"id\":3,\"result\":{\"body\":{\"configFileName\":\"/p/app.json\"}}}")))
+    let one = sent(mut s)
+    assert one.contains("didClose") && one.contains("/p/a.ts") && !one.contains("/p/b.ts")
+    // One of another project does not, and one without a project is closed.
+    s.keep("/p/c.ts")
+    s.keep("/p/d.ts")
+    let _ = sent(mut s)
+    let _ = s.hear(heard(framed("{\"id\":4,\"result\":{\"body\":{\"configFileName\":\"/p/server.json\"}}}")))
+    assert !sent(mut s).contains("didClose")
+    let _ = s.hear(heard(framed("{\"id\":5,\"result\":{\"body\":{\"configFileName\":\"/dev/null/inferredProject1*\"}}}")))
+    assert sent(mut s).contains("/p/d.ts")
+    s.did_change_files([bolt.mail.Change { path: "/p/c.ts", kind: 2 }])
+    assert sent(mut s).contains("didClose")
+    // Shown again it is told anew, with the text it has now.
+    s.did_open("/p/b.ts", "typescript", 4, "y")
+    let again = sent(mut s)
+    assert again.find("didClose")? < again.find("didOpen")?
+    s.keep("/p/b.ts")
+    let _ = sent(mut s)
+    s.did_open("/p/b.ts", "typescript", 5, "z")
+    let _ = sent(mut s)
+    // Its project comes late: it is shown already.
+    let _ = s.hear(heard(framed("{\"id\":6,\"result\":{\"body\":{}}}")))
+    assert sent(mut s).is_empty() && s.open.contains("/p/b.ts")
+}
+
 test "a parameter named by its text is a whole word of the signature" {
     let s = server()
     let _ = s.hear(heard(framed("{\"id\":1,\"result\":{\"capabilities\":{\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\"]}}}}")))

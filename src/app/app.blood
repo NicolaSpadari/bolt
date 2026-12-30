@@ -632,7 +632,7 @@ pub fn App.changed(mut a: App, changes: Vec<bolt.mail.Change>, lost: bool) {
         if c.kind != 2 { a.files_old = true }
     }
     a.hunt_changed(changes, lost)
-    for s in mut a.servers { s.did_change_files(changes) }
+    for s in mut a.servers { if lost { s.drop_kept() }; s.did_change_files(changes) }
     if lost || a.files.view_of().any({ t => changes.view_of().any({ c => c.path == t.path || c.path == t.real || t.path.starts_with("${c.path}/") }) }) { a.effects.push(.Recheck) }
 }
 

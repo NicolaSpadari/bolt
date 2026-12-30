@@ -182,7 +182,9 @@ fn App.discard(mut a: App, p: u64, i: u64) needs { bolt.syntax.Sitter } {
 /// Lets go of a file that no tab shows any more.
 fn App.release(mut a: App, f: u64) needs { bolt.syntax.Sitter } {
     if a.panes.view_of().any({ p => p.tabs.view_of().any({ t => t.file == f }) }) { return }
-    for s in mut a.servers { if s.open.contains(a.files[f].path) { s.did_close(a.files[f].path) } }
+    // Only a file whose text is that on disk, and whose changes there are heard of.
+    let keeps = !a.files[f].doc.is_dirty() && !a.files[f].gone && a.files[f].place() == a.files[f].path && under(a.files[f].path, a.root) && !a.files[f].path.contains("/node_modules/")
+    for s in mut a.servers { if s.open.contains(a.files[f].path) { if keeps { s.keep(a.files[f].path) } else { s.did_close(a.files[f].path) } } }
     a.files[f].tree.close()
     if a.files[f].picture is .Some(p) { if p.image is .Some(id) { a.unused.push(id) }; a.asks.push(.Still(a.files[f].path.clone())) }
     let _ = a.files.try_remove(f)

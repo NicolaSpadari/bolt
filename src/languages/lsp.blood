@@ -5,7 +5,7 @@ namespace bolt.lsp
 pub enum Phase { Asleep, Starting, Ready, Gone }
 
 /// What an answer is for.
-pub enum Ask { Start, Complete { path: str, version: u64 }, Detail { token: u64 }, Relay { id: str }, Pull { path: str }, Fix { path: str, version: u64 }, Actions { token: u64 }, Resolve, Hover { token: u64, expand: str }, Expand { token: u64 }, Places { token: u64 }, Prepare { token: u64 }, Rename { token: u64 }, Symbols { path: str, version: u64 }, Signs { token: u64 }, Format { token: u64, part: u64 }, Tokens { path: str, version: u64, part: bool }, Find, Other, Uses { token: u64 }, Colors { path: str, version: u64 }, Hints { path: str, version: u64 }, Tidy }
+pub enum Ask { Start, Complete { path: str, version: u64 }, Detail { token: u64 }, Relay { id: str }, Project { path: str }, Pull { path: str }, Fix { path: str, version: u64 }, Actions { token: u64 }, Resolve, Hover { token: u64, expand: str }, Expand { token: u64 }, Places { token: u64 }, Prepare { token: u64 }, Rename { token: u64 }, Symbols { path: str, version: u64 }, Signs { token: u64 }, Format { token: u64, part: u64 }, Tokens { path: str, version: u64, part: bool }, Find, Other, Uses { token: u64 }, Colors { path: str, version: u64 }, Hints { path: str, version: u64 }, Tidy }
 
 struct Wait { id: u64, ask: Ask }
 
@@ -228,6 +228,8 @@ pub struct Server {
     colors_part: bool = false
     delta: bool = false
     tinted: Vec<(str, str, Vec<u32>)> = []
+    /// Files that no tab shows and that stay open here, each with its project, empty until it is known. See `keep`.
+    kept: Vec<(str, str)> = []
     /// It knows the symbols of a file, and those of the project.
     pub lists: bool = false
     pub finds: bool = false
@@ -306,6 +308,7 @@ pub fn Server.notify(mut s: Server, method: str, params: str) {
 
 pub fn Server.did_open(mut s: Server, path: str, lang: str, version: u64, text: str) {
     if s.open.contains(path) { return }
+    if s.kept.view_of().any({ k => k.0 == path }) { s.did_close(path) }
     s.open.push(path.clone())
     s.notify("textDocument/didOpen", "{\"textDocument\":{\"uri\":${quote(uri_of(path))},\"languageId\":${quote(lang)},\"version\":$version,\"text\":${quote(text)}}}")
 }
@@ -324,6 +327,7 @@ pub fn Server.did_save(mut s: Server, path: str) { s.notify("textDocument/didSav
 
 /// What a server asked to watch is not looked at: it gets every change and picks.
 pub fn Server.did_change_files(mut s: Server, changes: Vec<bolt.mail.Change>) {
+    for path in [k.0.clone() for k in s.kept if changes.view_of().any({ c => k.0 == c.path || k.0.starts_with("${c.path}/") })] { s.did_close(path) }
     let cares = s.cares
     let all = s.watches
     let list: Vec<str> = ["{\"uri\":${quote(uri_of(c.path))},\"type\":${c.kind}}" for c in changes if all || cares.view_of().any({ n => (std.path.file_name(c.path) ?? "").starts_with(n) })]
@@ -331,8 +335,30 @@ pub fn Server.did_change_files(mut s: Server, changes: Vec<bolt.mail.Change>) {
     s.notify("workspace/didChangeWatchedFiles", "{\"changes\":[${std.text.join(list, ",")}]}")
 }
 
+/// A file that no tab shows any more, with the text it has on disk. TypeScript drops a project without open files as soon as one of another project
+/// opens, and reading it again takes seconds: so the last file of each stays open, until it changes on disk.
+pub fn Server.keep(mut s: Server, path: str) {
+    if s.name != "vtsls" || !(s.phase is .Ready) { s.did_close(path); return }
+    s.open.retain { p => p != path }
+    s.kept.push((path.clone(), ""))
+    s.request("workspace/executeCommand", "{\"command\":\"typescript.tsserverRequest\",\"arguments\":[\"projectInfo\",{\"file\":${quote(path)},\"needFileNameList\":false}]}", .Project { path: path.clone() })
+}
+
+/// One file for each project is enough, and one without a project keeps nothing.
+priv fn Server.take_project(mut s: Server, path: str, project: str) {
+    if !s.kept.view_of().any({ k => k.0 == path }) { return }
+    if project.is_empty() || project.starts_with("/dev/null/") { s.did_close(path); return }
+    for old in [k.0.clone() for k in s.kept if k.1 == project] { if old != path { s.did_close(old) } }
+    let i = s.kept.view_of().find_index({ k => k.0 == path }) ?? return
+    s.kept[i].1 = project.clone()
+}
+
+/// Closes the files that `keep` left open.
+pub fn Server.drop_kept(mut s: Server) { for path in [k.0.clone() for k in s.kept] { s.did_close(path) } }
+
 pub fn Server.did_close(mut s: Server, path: str) {
     s.open.retain { p => p != path }
+    s.kept.retain { k => k.0 != path }
     s.told.retain { p => p != path }
     s.tinted.retain { t => t.0 != path }
     s.notify("textDocument/didClose", "{\"textDocument\":{\"uri\":${quote(uri_of(path))}}}")
@@ -775,6 +801,11 @@ priv fn Server.answered(mut s: Server, ask: Ask, v: std.json.Value, mut news: Ve
             let body = "null"
             if v.get_view("result") is .Some(r) { if r.get_view("body") is .Some(b) { body = b.encode() } }
             news.push(.Relayed { id: id.clone(), body })
+        }
+        .Project { path } => {
+            let project = ""
+            if v.get_view("result") is .Some(r) { if r.get_view("body") is .Some(b) { project = text_at(b, "configFileName") } }
+            s.take_project(path, project)
         }
         // It lost the numbers that the changes are for.
         .Tokens { path, version, part } => if !part && s.tinted.view_of().any({ t => t.0 == path }) { s.tinted.retain { t => t.0 != path }; s.tokens(path, version, .None) }
