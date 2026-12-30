@@ -185,8 +185,8 @@ The window opens with the system's animation, as the user wants: its speed is no
 
 ### Key files
 - PROGRESS.md: decisions, what is there, measures, limits
-- notes/map.md: what each source file does
-- app.blood, `tabs.blood`, `view.blood`, `panels.blood`, `panes.blood`, `main.blood`: state, drawing, loop
+- notes/map.md: the folders of `src` and what each file does
+- src/app: `app.blood`, `tabs.blood`, `view.blood`, `panels.blood`, `panes.blood`, `main.blood`: state, drawing, loop
 - notes/ui.md: measures and colors of Bolt, from its source
 - notes/features.md: Bolt's own features, git safety rules, defects marked [CHECK]
 - notes/servers.md: every server, [RUN] tried and [READ] only read

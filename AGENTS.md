@@ -16,5 +16,6 @@
 - The window thread only handles input and draws: no waiting, no timers that poll.
 - Before finishing: `blood check`, `blood test`, a try with the probe (`--headless-daemon`: a real window only after asking the user), and `dist/bench` when `text`, `doc`, `edit` or
   `syntax` change.
-- The Blood version is pinned. Move it only by itself, not in the middle of a feature, together with the `blood` skill.
+- The Blood version is pinned. Move it only by itself, not in the middle of a feature, together with the `blood` skill and `BLOOD` in `main.blood`.
+- A new file goes in the folder of `src` of its area, with its tests beside it, and in `notes/map.md`.
 - A finished step is committed, pushed and fast-forwarded into `main`: the user agreed. Anything else only when asked. Never force-push.

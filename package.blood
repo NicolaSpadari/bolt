@@ -4,6 +4,7 @@ Package {
     name: "bolt"
     version: "2.0.0"
     toolchain: "0.0.27"
+    src: "src"
     entry: "bolt.main"
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },

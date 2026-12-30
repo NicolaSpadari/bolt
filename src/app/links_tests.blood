@@ -16,7 +16,7 @@ test "a file goes to the window of its project, a folder becomes a project" {
         d.front = 1
         let _ = d.place("bolt://file$root/servers/package.json:2")
         let first = d.front
-        let _ = d.place("$root/app.blood")
+        let _ = d.place("$root/src/app/app.blood")
         let _ = d.place("$root/notes")
         let _ = d.place("$root/nothing")
         assert first == 3 && d.front == 2

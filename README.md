@@ -45,7 +45,7 @@ code with it.
 
 - **Source Control as in VS Code**: stage, commit, amend, sync, publish, stashes, branches and merges.
 - **Each change by itself**: stage it, or take it back, from the changes of a file or from its mark in the margin.
-- **Conflicts** with their three answers, who wrote each line, and the history of a file.
+- **Conflicts** in the text, with Accept Current, Incoming or Both; who wrote each line, and the history of a file.
 
 ### Everything else
 
@@ -136,8 +136,8 @@ The project's `.zed/settings.json` comes over them for indentation, saving, form
 
 ## Limits
 
-macOS on Apple Silicon only, and still young. There are no extensions, no debugger and no side by side view of the
-changes. The whole list is in [PROGRESS.md](PROGRESS.md#known-limits).
+macOS on Apple Silicon only, and still young. There are no extensions and no debugger. Changes show inline, old
+lines above the new ones: there is no view in two columns, and no merge editor in three panels. The whole list is in [PROGRESS.md](PROGRESS.md#known-limits).
 
 ## Development
 
