@@ -27,11 +27,8 @@ fn find_bar(a: bolt.app.App, at: bolt.app.Frame, mut v: ui.View<bolt.app.Msg>) {
             put(mut v, said, p.count.x, p.count.y, p.count.h, a.theme.get(if f.hits.is_empty() && !f.what.value.is_empty() { "error" } else { "text.muted" }), label(SMALL))
         }
         find_field(a, mut v, at.pane, "what", .What, f.what, p.what, f.hits.is_empty() && !f.what.value.is_empty())
-        for k in [(ui.Mods {}, bolt.app.Cmd.FindNext), (ui.Mods { shift: true }, bolt.app.Cmd.FindPrevious), (ui.Mods { opt: true }, bolt.app.Cmd.FindAll)] { v.on_key(.Enter, k.0, .RunIn(at.pane, k.1)) }
-        for k in [ui.KeyIn.Up, ui.KeyIn.Down] { v.on_key(k, ui.Mods {}, .Pressed(k)) }
         if f.replacing {
             find_field(a, mut v, at.pane, "with", .With, f.with, p.with, false)
-            for k in [(ui.Mods {}, bolt.app.Cmd.ReplaceOne), (ui.Mods { cmd: true }, bolt.app.Cmd.ReplaceAll)] { v.on_key(.Enter, k.0, .RunIn(at.pane, k.1)) }
         }
         v.stack("toggles", ui.Box { h: .Fill }) { mut v => for b in p.buttons {
             if !(b.0 is .FindCase | .FindWord | .FindRegex | .ReplaceCase) { continue }
@@ -47,12 +44,19 @@ fn find_field(a: bolt.app.App, mut v: ui.View<bolt.app.Msg>, pane: u64, key: str
     let on = a.panes[pane].find.focus == .Some(b)
     let at = v.style(ui.Style { pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 } })
     let style = v.style(field(a, ui.Style { font: ui.Font.sized(LABEL, FACE_CODE), color: .Some(a.theme.get(if f.value.is_empty() { "text.placeholder" } else { "text" })), bg: .Some(a.theme.get("editor.background")), border_w: 1.0, border: .Some(a.theme.get(if wrong { "error" } else if on { "text.accent" } else { "border.focused" })), radius: 3.75, pad: ui.Insets { left: 6.0, right: if b is .What { 70.0 } else { 26.0 }, top: 0.0, bottom: 0.0 } }, r.h, LABEL))
-    v.col(key, ui.Box { w: .Hug, h: .Hug, style: at }) { mut v => v.text_field("field", if b is .What { "Find" } else { "Replace" }, f, ui.FieldSpec { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style }) { move c => .Sought(pane, b, move c) } }
-    v.on_key(.Escape, ui.Mods {}, .RunIn(pane, .CloseFind))
-    v.on_key(.Tab, ui.Mods {}, .Pressed(.Tab))
-    // In here these are the box's, as in VS Code: elsewhere some of them copy paths.
-    let own: Vec<(u32, bolt.app.Cmd)> = [('c', .FindCase), ('w', .FindWord), ('r', .FindRegex), ('l', .FindSelection), ('p', .ReplaceCase)]
-    let held = ui.Mods { cmd: true, opt: true }
-    for k in own { v.on_key(.Char { ch: k.0 }, held, .RunIn(pane, k.1)) }
-    for k in a.field_keys() { if !own.view_of().any({ o => k.1 == held && k.0 == (ui.KeyIn.Char { ch: o.0 }) }) { v.on_key(k.0, k.1, .RunIn(pane, k.2)) } }
+    v.col(key, ui.Box { w: .Hug, h: .Hug, style: at }) { mut v =>
+        v.text_field("field", if b is .What { "Find" } else { "Replace" }, f, ui.FieldSpec { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style }) { move c => .Sought(pane, b, move c) }
+        // A key bound outside of here is of the box, which never has the keyboard: it would not be heard.
+        if b is .What {
+            for k in [(ui.Mods {}, bolt.app.Cmd.FindNext), (ui.Mods { shift: true }, bolt.app.Cmd.FindPrevious), (ui.Mods { opt: true }, bolt.app.Cmd.FindAll)] { v.on_key(.Enter, k.0, .RunIn(pane, k.1)) }
+            for k in [ui.KeyIn.Up, ui.KeyIn.Down] { v.on_key(k, ui.Mods {}, .Pressed(k)) }
+        } else { for k in [(ui.Mods {}, bolt.app.Cmd.ReplaceOne), (ui.Mods { cmd: true }, bolt.app.Cmd.ReplaceAll)] { v.on_key(.Enter, k.0, .RunIn(pane, k.1)) } }
+        v.on_key(.Escape, ui.Mods {}, .RunIn(pane, .CloseFind))
+        v.on_key(.Tab, ui.Mods {}, .Pressed(.Tab))
+        // In here these are the box's, as in VS Code: elsewhere some of them copy paths.
+        let own: Vec<(u32, bolt.app.Cmd)> = [('c', .FindCase), ('w', .FindWord), ('r', .FindRegex), ('l', .FindSelection), ('p', .ReplaceCase)]
+        let held = ui.Mods { cmd: true, opt: true }
+        for k in own { v.on_key(.Char { ch: k.0 }, held, .RunIn(pane, k.1)) }
+        for k in a.field_keys() { if !own.view_of().any({ o => k.1 == held && k.0 == (ui.KeyIn.Char { ch: o.0 }) }) { v.on_key(k.0, k.1, .RunIn(pane, k.2)) } }
+    }
 }
