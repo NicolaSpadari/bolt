@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # BOLT: merges a Zed stable release into Bolt, following notes/upstream-sync.md.
-# `main` = plain Zed (only moved to stable tags), `bolt` = Bolt. The merge happens on `sync/<tag>`; `bolt`
+# `zed-main` = plain Zed (only moved to stable tags), `bolt-rust` = Bolt. The merge happens on `sync/<tag>`; `bolt-rust`
 # moves only at --finish, after the checks pass. `bolt-pre-<tag>` is the rollback point.
 #
 # Usage:
-#   script/bolt-sync [vX.Y.Z]   start: fetch, move main to the tag, tag, merge on sync/<tag> (default: latest stable tag)
+#   script/bolt-sync [vX.Y.Z]   start: fetch, move zed-main to the tag, tag, merge on sync/<tag> (default: latest stable tag)
 #   script/bolt-sync --continue after resolving conflicts: commit the merge, bump .bolt-zed-version, run the checks
-#   script/bolt-sync --finish   fast-forward bolt to sync/<tag>, delete the branch, print the push command
-#   script/bolt-sync --abort    undo a sync in progress (merge, sync branch, rollback tag, main)
+#   script/bolt-sync --finish   fast-forward bolt-rust to sync/<tag>, delete the branch, print the push command
+#   script/bolt-sync --abort    undo a sync in progress (merge, sync branch, rollback tag, zed-main)
 #   script/bolt-sync --check    only the touch-point and marker checks against the current base
 set -euo pipefail
 
@@ -106,7 +106,7 @@ start() {
     local old_tag
     old_tag="$(current_base)"
 
-    [[ "$(git branch --show-current)" == "bolt" ]] || fail "run from the bolt branch"
+    [[ "$(git branch --show-current)" == "bolt-rust" ]] || fail "run from the bolt-rust branch"
     require_clean_tree
     git config rerere.enabled true
     git config rerere.autoupdate true
@@ -115,8 +115,8 @@ start() {
     # --force: upstream moves `nightly` / `collab-staging`; without it the fetch is rejected ("would clobber").
     git fetch upstream --tags --force --quiet
 
-    [[ "$(git rev-parse main)" == "$(git rev-parse "$old_tag^{commit}")" ]] ||
-        fail "main is not at $old_tag (.bolt-zed-version). main must be plain Zed: git branch -f main $old_tag"
+    [[ "$(git rev-parse zed-main)" == "$(git rev-parse "$old_tag^{commit}")" ]] ||
+        fail "zed-main is not at $old_tag (.bolt-zed-version). zed-main must be plain Zed: git branch -f zed-main $old_tag"
 
     if [[ -z "$new_tag" ]]; then
         new_tag="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)"
@@ -130,15 +130,15 @@ start() {
 
     echo "Zed $old_tag → $new_tag ($(git rev-list --count "$old_tag..$new_tag") upstream commits)"
 
-    step "Moving main to $new_tag"
-    git branch -f main "$new_tag"
+    step "Moving zed-main to $new_tag"
+    git branch -f zed-main "$new_tag"
 
     step "Tagging the rollback point bolt-pre-$new_tag"
-    git tag "bolt-pre-$new_tag" bolt
+    git tag "bolt-pre-$new_tag" bolt-rust
 
     step "Merging on sync/$new_tag"
-    git switch --quiet -c "sync/$new_tag" bolt
-    if git merge --no-ff --no-edit main -m "Merge Zed $new_tag into Bolt"; then
+    git switch --quiet -c "sync/$new_tag" bolt-rust
+    if git merge --no-ff --no-edit zed-main -m "Merge Zed $new_tag into Bolt"; then
         continue_sync
         return
     fi
@@ -224,11 +224,11 @@ finish() {
     require_clean_tree
     [[ "$(current_base)" == "$new_tag" ]] || fail "run --continue first"
 
-    git switch --quiet bolt
+    git switch --quiet bolt-rust
     git merge --ff-only --quiet "sync/$new_tag"
     git branch -d "sync/$new_tag"
-    echo "bolt is on Zed $new_tag. Publish with:"
-    echo "  git push origin bolt bolt-pre-$new_tag && git push --force-with-lease origin main"
+    echo "bolt-rust is on Zed $new_tag. Publish with:"
+    echo "  git push origin bolt-rust bolt-pre-$new_tag && git push --force-with-lease origin zed-main"
 }
 
 abort() {
@@ -239,11 +239,11 @@ abort() {
     if git rev-parse --verify --quiet MERGE_HEAD > /dev/null; then
         git merge --abort
     fi
-    git switch --quiet bolt
+    git switch --quiet bolt-rust
     git branch -D "sync/$new_tag"
     git tag -d "bolt-pre-$new_tag"
-    git branch -f main "$old_tag"
-    echo "Sync to $new_tag aborted: bolt untouched, main back on $old_tag."
+    git branch -f zed-main "$old_tag"
+    echo "Sync to $new_tag aborted: bolt-rust untouched, zed-main back on $old_tag."
 }
 
 case "${1:-}" in

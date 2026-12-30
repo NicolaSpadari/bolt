@@ -47,8 +47,8 @@ Status legend: ✅ done · 🚧 in progress · ⏳ todo · ⛔ out of scope
 - Default icon theme: **Material Icon Theme bundled natively** (no extension), copied from
   `zed-extensions/material-icon-theme` (Apache-2.0, LICENSE shipped next to it). Rendered in color straight from the
   embedded assets (no extraction to disk). Refreshed with `script/bolt-update-icons`, `crates/bolt_scm/`, `assets/icons/bolt/git_merge.svg` (Lucide, ISC), `script/bolt-update-file-nesting`, `crates/project_panel/src/bolt_nesting*` (code, antfu block verbatim `.jsonc`, MIT LICENSE), `script/bolt-generate-icons.swift` (gradient tile since 2026-10-14), `crates/zed/resources/bolt-icon.*`, `crates/bolt_iconify/`, `script/bolt-theme-from-vscode`, app-icon PNGs (replaced), independent of upstream syncs.
-- Branches (2026-10-15, user decision): `bolt` = all Bolt work (GitHub default branch); `main` = plain Zed, only
-  fast-forwarded to Zed stable tags, never committed to. Syncs merge `main` into `bolt` (`notes/upstream-sync.md`).
+- Branches (renamed 2026-12-30, user decision; before: `bolt` and `main`): `bolt-rust` = all work on the Rust Bolt; `zed-main` = plain Zed, only
+  fast-forwarded to Zed stable tags, never committed to. Syncs merge `zed-main` into `bolt-rust` (`notes/upstream-sync.md`).
 
 ## Open decisions (ask the user before acting)
 - none
@@ -152,6 +152,8 @@ file is upstream's hottest (46 commits / 3 months).
   explorer decorations (user request 2026-10-17). Verified by the user.
 
 ### Backlog (on request)
+- [ ] Rename the bundle ID to `com.nicolaspadari.bolt` (now `com.spadari.bolt`, dev `com.spadari.bolt.dev`), all lowercase like
+  Onyx. Check what is tied to the old ID first: Keychain items, permissions, caches.
 - ✅ **SCM panel round 2** (2026-10-15, verified by the user on cb-frontend): logic copied from VS Code's git
   extension source (`actionButton.ts`, `statusbar.ts`, `repository.ts` `_sync`, `git.ts` `branch`), see
   `notes/vscode-scm-parity.md` rows 7 and 20.

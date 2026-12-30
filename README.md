@@ -1,4 +1,7 @@
-# Bolt
+# Bolt (Rust)
+
+> This branch is the first Bolt, a fork of Zed. The current one, written in Blood, is on
+> [`main`](https://github.com/NicolaSpadari/bolt).
 
 Bolt is a personal fork of [Zed](https://github.com/zed-industries/zed): Zed's speed and native UI, with the parts of
 the VS Code experience I rely on, and without the features I don't use.
