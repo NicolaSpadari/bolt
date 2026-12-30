@@ -6,6 +6,8 @@ pub fn main() -> u8 {
 
 /// The one of `package.blood`: a test compares them.
 pub const VERSION: str = "2.0.0"
+/// The version of Blood it is built with: the `toolchain` of `package.blood`.
+pub const BLOOD: str = "0.0.27"
 
 /// What runs beside a window: the servers and the threads of its project.
 linear struct Work { links: bolt.servers.Links, mail: bolt.mail.Mail<bolt.mail.News>, scout: bolt.scout.Scout, watcher: bolt.watcher.Watcher, reader: bolt.repo.Keeper, doer: bolt.repo.Keeper, scholar: bolt.repo.Keeper, shells: bolt.shells.Shells, searcher: bolt.search.Searcher, clerk: bolt.clerk.Clerk, web: bolt.web.Web }
@@ -523,7 +525,7 @@ priv fn tend(mut d: bolt.desk.Desk, i: u64, mut w: Work, mut works: Vec<Work>, m
             .Pick => bolt.desk.Menus.pick(true)
             .Look(path) => bolt.desk.Menus.look(std.bytes.of_str(path))
             .Drop { paths, goal } => d.apps[i].open_dropped(paths, goal)
-            .About => bolt.desk.Menus.about(std.bytes.of_str("Version $VERSION"))
+            .About => bolt.desk.Menus.about(std.bytes.of_str("Version $VERSION\nBlood $BLOOD"))
             .Folder(root) => open_project(mut d, mut works, sh, i, root)
             .Window => { let _ = open_window(mut d, mut works, sh, "") }
             .QuitAll => d.quitting = true

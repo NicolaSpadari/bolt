@@ -209,3 +209,10 @@ test "the space bar writes a space, in a text and in the message of a commit" {
         assert got == ["a b| |"]
     }
 }
+
+test "About tells the versions of the manifest" {
+    provide { std.sys.Host } {
+        let manifest = std.sys.Fs.read_text("package.blood")?
+        assert manifest.contains("version: \"${bolt.VERSION}\"") && manifest.contains("toolchain: \"${bolt.BLOOD}\"")
+    }
+}
