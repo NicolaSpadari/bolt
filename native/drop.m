@@ -2,13 +2,13 @@
  * loop asks. One word on the pipe of the menus is enough for all the moves since the last time. Also files dragged out, and those that
  * another app has copied. */
 #import <AppKit/AppKit.h>
-#import <QuartzCore/CAMetalLayer.h>
 #include <objc/runtime.h>
 
 enum { DRAGGED = -5 };
 enum { AWAY, OVER, DROPPED, BACK };
 
 void bolt_tell(int what);
+void bolt_pace(CALayer *layer);
 
 static bool told;
 static int phase = AWAY;
@@ -79,8 +79,7 @@ static BOOL performed(NSView *self, SEL name, id<NSDraggingInfo> info) {
 static void welcome(NSView *view, Class kind) {
   if ([view isKindOfClass:kind]) {
     [view registerForDraggedTypes:@[ NSPasteboardTypeFileURL ]];
-    /* The loop draws at each event, more often than the screen shows: waiting for the screen each time, the wheel falls behind. */
-    ((CAMetalLayer *)view.layer).displaySyncEnabled = NO;
+    bolt_pace(view.layer);
   }
   for (NSView *inner in view.subviews) welcome(inner, kind);
 }

@@ -187,9 +187,12 @@ test "the wheel goes one way at a time, and not past the longest line" {
                 let (top, left) = a.scrolled(a.pane)
                 out.push("$n $top ${left > 0.0} ${left < 3000.0}")
             }
+            // By whole pixels, and what is less than one is not lost.
+            for _ in 0..5 { bolt.files_tests.mouse(mut a, .Wheel { dx: 0.0, dy: 0.3125, precise: true }, 700.0, 400.0) }
+            out.push("${a.scrolled(a.pane).0}")
             out
         }?
-        assert got == ["b 10.0 false true", "a 10.0 true true"]
+        assert got == ["b 10.0 false true", "a 10.0 true true", "11.5"]
     }
 }
 

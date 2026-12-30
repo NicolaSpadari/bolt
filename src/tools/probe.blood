@@ -2,7 +2,7 @@
 /// With `BOLT_PROBE_AT=text` it types a dot after that text instead, waits for completions and takes the picture; `BOLT_PROBE_WAIT` is how long the servers get to start.
 /// With `BOLT_PROBE_ASK=x,y` it types a letter, asks to quit, takes the picture of the question and clicks at that point.
 /// With `BOLT_PROBE_CLICK="STEP STEP"` it does one step every half second, then takes the picture. A step is
-/// `x,y` click, `*x,y` move, `!x,y` right click, `@x,y,x,y` press, drag and hold, `x,y,dy` scroll down, `=a` type a letter,
+/// `x,y` click, `*x,y` move, `!x,y` right click, `@x,y,x,y` press, drag and hold, `x,y,dy` scroll down, also by a part of a point, `=a` type a letter,
 /// `#N` a key by its code, `^N` with ⌘, `~N` with ⇧⌘, `%N` with ⌥. Codes: 13 Enter, 27 Escape, 9 Tab, 127 Backspace,
 /// 63232 to 63235 up, down, left, right, and letters by their own (112 is p).
 /// `--headless-daemon` as the last argument draws without a window: nobody is disturbed, and nobody's keys get in.
@@ -124,7 +124,7 @@ priv fn Probe.click(mut p: Probe, a: bolt.app.App, mut r: ui.app.Runner<u64, bol
         let _ = r.with_window(a.win) { mut sh => { let _ = sh.post_event(ui.engine.EV_TEXT, 0, 0, letter) } }
         return true
     }
-    let n: Vec<i32> = [(std.num.parse_i64(s) ?? 0).to_i32() * 16 for s in steps[p.asked].split(",")]
+    let n: Vec<i32> = [((std.num.parse_f64(s) ?? 0.0) * 16.0).to_i32() for s in steps[p.asked].split(",")]
     p.asked += 1
     let _ = r.with_window(a.win) { mut sh =>
         let _ = sh.post_event(ui.engine.EV_MOVE, 0, n[0], n[1])

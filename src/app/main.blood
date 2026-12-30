@@ -299,7 +299,7 @@ priv fn run() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdi
             bolt.desk.Menus.watch_frames()
             bolt.desk.menus(d.apps[0])
         }
-        if heed(mut d, menu) is .Some(win) { r.invalidate(win); r.wake_now() }
+        if heed(mut d, menu) { r.invalidate_all(); r.wake_now() }
         let i: u64 = 0
         while i < d.apps.len() {
             // Each window's threads are taken out of the list while they are used, and put back at its end.
@@ -367,17 +367,19 @@ priv fn close_all(move works: Vec<Work>, mut late: Vec<std.sys.Thread<()>>) need
 
 priv fn join(move late: Vec<std.sys.Thread<()>>) { Vec.drain_with(move late) { move t => std.sys.Thread.join(move t) } }
 
-/// Takes what was chosen in the menu bar and in the panel that picks folders, and files dragged in. Answers with the window to draw again.
-priv fn heed(mut d: bolt.desk.Desk, menu: i32) -> Option<u64> needs { bolt.desk.Menus, bolt.syntax.Sitter, std.sys.Fs, std.os.Libc } {
+/// Takes what was chosen in the menu bar and in the panel that picks folders, and files dragged in. Says whether to draw again.
+priv fn heed(mut d: bolt.desk.Desk, menu: i32) -> bool needs { bolt.desk.Menus, bolt.syntax.Sitter, std.sys.Fs, std.os.Libc } {
     let junk: [u8; 64] = [0; 64]
     let _ = try std.os.Libc.read(menu, mut junk)
-    let shown: Option<u64> = .None
+    let stale = false
     loop {
         let tag = bolt.desk.Menus.take()
         if tag == -1 || d.apps.is_empty() { break }
         if tag == -3 { d.receive(); continue }
-        if tag == -5 { shown = d.drag_in(); continue }
-        if tag == -6 { for a in mut d.apps { a.look_at_window = true }; shown = .Some(d.front); continue }
+        if tag == -5 { stale = d.drag_in().is_some() || stale; continue }
+        if tag == -6 { for a in mut d.apps { a.look_at_window = true }; stale = true; continue }
+        // A picture was left out, see `native/pace.m`.
+        if tag == -7 { stale = true; continue }
         let i = d.at_front()
         if tag >= 0 { if bolt.app.tagged(tag) is .Some(c) { if d.apps[i].ask.is_none() { bolt.app.update(mut d.apps[i], .Run(c)) } }; continue }
         let room: Vec<u8> = Vec.filled(4096, 0)
@@ -389,7 +391,7 @@ priv fn heed(mut d: bolt.desk.Desk, menu: i32) -> Option<u64> needs { bolt.desk.
         let dir = if found is .Ok(s) { s.kind is .Dir } else { false }
         d.apps[i].effects.push(if dir { .Move(path) } else { .Open { path, keep: true, line: 0, col: 0 } })
     }
-    shown
+    stale
 }
 
 /// What the shells on screen need from the window: their images. And where text is being written, for the system's input methods:

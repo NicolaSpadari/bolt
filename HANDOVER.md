@@ -102,7 +102,8 @@ threads (servers, scout, watcher) -> mail (channel + one byte on a pipe) -> wind
   Replacing goes through `App.change_files`; an edit that carries `was` is left out when the text has changed since.
 - Terminal: `shells.blood` holds the processes, `terminal.blood` the tabs; the loop waits on each shell with `sh.fd` and reads for 8 ms per turn. The system gives 1 KB at a time and
   every wake of `sh.fd` draws the window: `Shells.more` waits up to 1 ms for the next KB, and `App.tick_shells` shows the output every 16 ms at most. Each event draws too:
-  `native/drop.m` turns off `displaySyncEnabled`, or the thread waits for the screen at every picture (seen only in a real window, never in the probe without one). While a shell has
+  `native/pace.m` leaves out the pictures the screen has no turn for and has the last one drawn again. Without it the thread waits for the screen at every picture and terminals lag;
+  with `displaySyncEnabled` off the text tears while it scrolls. Both are seen only in a real window: measure `presentedTime`, in the text and in a terminal. While a shell has
   the keyboard `Cmd.past_shell` says which keys stay ours. `App.writing_at` tells macOS where text goes: without it Option makes no characters.
 - Columns on screen are asked of `App.col_of`, `App.at_col`, `App.under` and `App.cells`, never of `Doc`: they know the labels and the icons
   (`File.tags.swaps`), and which lines show them. `Doc.col_of` is the column in the text. While the mouse button is down no line changes

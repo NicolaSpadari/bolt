@@ -18,6 +18,7 @@ call files by name alone. Tests are beside their file, in `*_tests.blood`.
 | `links`, `node` | What the Finder, the Dock and links ask to open; where Node is |
 | `program`, `mail` | Child processes on threads; waking the window |
 | `zoom` | Images and code larger and smaller |
+| `native/pace.m` | One picture for each turn of the screen, without waiting for it |
 | `native/feel.m`, `native/frame.m`, `native/smoothing.c` | Symbols of the prompts, the italic, redrawing during a resize, About; place and full screen of the window; text as thick as in the other Mac apps |
 
 ## `src/editor`: the text

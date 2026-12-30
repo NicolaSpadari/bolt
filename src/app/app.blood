@@ -252,6 +252,9 @@ pub struct App {
     /// Where the pointer is, and whether the Mac is asked to move things less.
     pub px: f32 = -1.0
     pub py: f32 = -1.0
+    /// What the wheel asked for and is less than half a point: it goes with the next turn.
+    slack_x: f32 = 0.0
+    slack_y: f32 = 0.0
     pub calm: bool = false
     /// A key was pressed: the pointer can go away until it moves.
     pub typing: bool = false
@@ -831,7 +834,7 @@ fn App.scroll_to(mut a: App, p: u64, top: f32, left: f32) {
     let left = if a.panes[p].tabs[i].folds.wraps.cols > 0 { 0.0 } else { left }
     let most = a.last_row(p).to_f32() * a.settings.line_height
     // The first lines can come out from under the find box, as in VS Code.
-    a.panes[p].tabs[i].top = std.num.clamp(top, 0.0 - a.frame_of(p).find.h, most)
+    a.panes[p].tabs[i].top = half(std.num.clamp(top, 0.0 - a.frame_of(p).find.h, most))
     a.panes[p].tabs[i].left = std.num.max(left, 0.0)
 }
 
@@ -935,7 +938,7 @@ pub fn update(mut a: App, move m: Msg) needs { bolt.syntax.Sitter, std.sys.Fs } 
         .Input(ev) => {
             if ev.rect.w > 0.0 { a.w = ev.rect.w; a.h = ev.rect.h }
             if ev.kind is .Move | .Down { .. } | .Up { .. } | .Wheel { .. } { a.px = ev.x; a.py = ev.y } else if ev.kind is .Leave { a.px = -1.0; a.py = -1.0 }
-            a.take(ev)
+            a.take(a.on_halves(ev))
         }
     }
     a.leave_trail()
@@ -943,6 +946,22 @@ pub fn update(mut a: App, move m: Msg) needs { bolt.syntax.Sitter, std.sys.Fs } 
     if a.saves_itself() && was.is_some() && a.typing_in() != was { a.effects.push(.Keep(was ?? "")) }
     a.settle()
 }
+
+/// The wheel turns by halves of a point, a pixel of the screen. Between two pixels text and the rectangles behind it round apart, and tremble by one
+/// against each other while they scroll.
+fn App.on_halves(mut a: App, ev: ui.InputEvent) -> ui.InputEvent {
+    let ev = ev.clone()
+    if ev.kind is .Wheel { dx, dy, precise } {
+        let (x, y) = (dx + a.slack_x, dy + a.slack_y)
+        let (whole_x, whole_y) = (half(x), half(y))
+        a.slack_x = x - whole_x
+        a.slack_y = y - whole_y
+        ev.kind = .Wheel { dx: whole_x, dy: whole_y, precise }
+    }
+    ev
+}
+
+fn half(v: f32) -> f32 { std.f32.round(v * 2.0) / 2.0 }
 
 /// How long a message stays.
 const TOAST_MS: u32 = 8000

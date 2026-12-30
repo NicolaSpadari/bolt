@@ -51,6 +51,6 @@ Package {
             include_dirs: ["vendor/tree-sitter/lib/include", "vendor/tree-sitter/lib/src", "vendor/typescript/typescript/src"]
             c_flags: ["-O2", "-w"]
         }
-        macos: Link { c_sources: ["native/menu.m", "native/smoothing.c", "native/feel.m", "native/cwd.c", "native/drop.m", "native/svg.m", "native/frame.m"], c_flags: ["-fobjc-arc"], frameworks: ["AppKit", "Carbon", "CoreText", "Quartz"] }
+        macos: Link { c_sources: ["native/menu.m", "native/smoothing.c", "native/feel.m", "native/cwd.c", "native/drop.m", "native/pace.m", "native/svg.m", "native/frame.m"], c_flags: ["-fobjc-arc"], frameworks: ["AppKit", "Carbon", "CoreText", "Quartz"] }
     }
 }
