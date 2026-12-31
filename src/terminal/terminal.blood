@@ -467,6 +467,8 @@ fn App.tell_shell(mut a: App, input: ui.terminal.PaneInput) {
     let i = a.terms.panes[k].at
     let acts: Vec<ui.terminal.PaneAction> = []
     a.terms.panes[k].terms[i].state.handle_input(input, a.now, mut acts)
+    // More lines are pasted as they are: the widget asks first, but what it sends has no codes that could do harm.
+    if input is .Paste(_) { a.terms.panes[k].terms[i].state.confirm_paste(mut acts) }
     a.do_acts(a.terms.panes[k].terms[i].id, move acts)
 }
 

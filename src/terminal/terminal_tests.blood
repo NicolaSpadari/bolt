@@ -161,6 +161,21 @@ test "keys are divided between the shell and the app" {
     }
 }
 
+test "more lines are pasted at once" {
+    provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
+        let got = bolt.files_tests.seen() { dir =>
+            let a = ready(dir)
+            a.run(.ToggleTerminal)
+            a.hear_shell(1, std.bytes.of_str("\x1b[?2004h"))
+            let _ = a.tick_shells()
+            let _ = sent(mut a)
+            a.paste("one\ntwo\x1b[201~")
+            [sent(mut a), "${a.terms.panes[0].terms[0].state.overlay is .None}"]
+        }?
+        assert got == ["\x1b[200~one\ntwo [201~\x1b[201~", "true"]
+    }
+}
+
 test "a selection is copied, a link opens, the panel shows terminals or problems" {
     provide { std.sys.Host, std.os.Libc, bolt.syntax.Sitter } {
         let got = bolt.files_tests.seen() { dir =>
