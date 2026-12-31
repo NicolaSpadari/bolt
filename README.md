@@ -141,7 +141,7 @@ lines above the new ones: there is no view in two columns, and no merge editor i
 
 ## Development
 
-It needs an Apple silicon Mac with macOS 15, Blood 0.0.27, the Xcode Command Line Tools and Node.
+It needs an Apple silicon Mac with macOS 15, Blood 0.0.28, the Xcode Command Line Tools and Node.
 
 ```sh
 ./script/vendor                       # tree-sitter and the grammars, at fixed commits

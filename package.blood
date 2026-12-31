@@ -3,7 +3,7 @@
 Package {
     name: "bolt"
     version: "2.0.5"
-    toolchain: "0.0.27"
+    toolchain: "0.0.28"
     src: "src"
     entry: "bolt.main"
     deps: [

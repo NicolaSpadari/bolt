@@ -951,7 +951,7 @@ pub fn update(mut a: App, move m: Msg) needs { bolt.syntax.Sitter, std.sys.Fs } 
 /// against each other while they scroll.
 fn App.on_halves(mut a: App, ev: ui.InputEvent) -> ui.InputEvent {
     let ev = ev.clone()
-    if ev.kind is .Wheel { dx, dy, precise } {
+    if ev.kind is .Wheel { dx, dy, precise, .. } {
         let (x, y) = (dx + a.slack_x, dy + a.slack_y)
         let (whole_x, whole_y) = (half(x), half(y))
         a.slack_x = x - whole_x

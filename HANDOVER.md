@@ -5,7 +5,7 @@
 (Vue, Nuxt, TypeScript). It ports the first Bolt, their Zed fork on the branch `bolt-rust` of this repository, with a cleanup. In these notes
 "Bolt", as what to compare with, is that one. macOS, Apple Silicon.
 Branch: `main` | Remote: `github.com/NicolaSpadari/bolt`, **public**: no names of work projects, no private data | License: MIT
-Language: Blood 0.0.27 (pinned) | Interface: `pkg/ui` | Parser: tree-sitter (C) | Servers: Node, in `servers/`
+Language: Blood 0.0.28 (pinned) | Interface: `pkg/ui` | Parser: tree-sitter (C) | Servers: Node, in `servers/`
 
 ### Start here
 1. Load the `blood` and `keep-it-simple` skills. Read `AGENTS.md`, `PROGRESS.md`, then the note of the feature at hand.

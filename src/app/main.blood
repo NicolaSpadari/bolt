@@ -7,7 +7,7 @@ pub fn main() -> u8 {
 /// The one of `package.blood`: a test compares them.
 pub const VERSION: str = "2.0.5"
 /// The version of Blood it is built with: the `toolchain` of `package.blood`.
-pub const BLOOD: str = "0.0.27"
+pub const BLOOD: str = "0.0.28"
 
 /// What runs beside a window: the servers and the threads of its project.
 linear struct Work { links: bolt.servers.Links, mail: bolt.mail.Mail<bolt.mail.News>, scout: bolt.scout.Scout, watcher: bolt.watcher.Watcher, reader: bolt.repo.Keeper, doer: bolt.repo.Keeper, scholar: bolt.repo.Keeper, shells: bolt.shells.Shells, searcher: bolt.search.Searcher, clerk: bolt.clerk.Clerk, web: bolt.web.Web }
